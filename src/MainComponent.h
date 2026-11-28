@@ -18,6 +18,7 @@
 #include "RpgSoundboardComponent.h"
 #include "GhostTutorComponent.h"
 #include "UiSoundService.h"
+#include "PluginLinksComponent.h"
 #include "ScriptPrompterComponent.h"
 #include "StudioLookAndFeel.h"
 #include "StudioPluginWindow.h"
@@ -157,6 +158,7 @@ private:
     juce::TextButton countInButton     { "Count-In" };
     juce::TextButton autoToggleButton  { "Auto" };
     juce::TextButton scanPluginsButton { "Scan VST3" };
+    juce::TextButton getMorePluginsButton { "Get More Plugins" };
     juce::TextButton mixerToggleButton   { "Mixer" };
     juce::TextButton rackToggleButton     { "Rack" };
     juce::TextButton keysToggleButton     { "Keys" };

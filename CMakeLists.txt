@@ -167,6 +167,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/GhostTutorComponent.cpp
         src/UiSoundService.h
         src/UiSoundService.cpp
+        src/PluginLinksComponent.h
+        src/PluginLinksComponent.cpp
         src/MidiKeyboardDock.h
         src/MidiKeyboardDock.cpp
         src/ScriptPrompterComponent.h

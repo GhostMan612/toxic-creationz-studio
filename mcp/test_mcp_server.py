@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -1311,6 +1312,17 @@ class McpWorkerTests(unittest.TestCase):
         server = (root / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
         for method in ("sfx.render_ui_bank", "sfx.set_ui_sounds"):
             self.assertIn(method, server)
+
+
+    def test_wo031_plugin_link_parity(self) -> None:
+        root = _MCP_DIR.parent
+        doc = (root / "docs" / "PLUGIN_LINKS.md").read_text(encoding="utf-8")
+        ui = (root / "src" / "PluginLinksComponent.cpp").read_text(encoding="utf-8")
+        pattern = r"https://[a-zA-Z0-9][^\s\"|]*"
+        doc_urls = {u.rstrip(",") for u in re.findall(pattern, doc)}
+        ui_urls = {u.rstrip(",") for u in re.findall(pattern, ui)}
+        self.assertEqual(len(doc_urls), 8)
+        self.assertEqual(doc_urls, ui_urls)
 
 
 if __name__ == "__main__":
