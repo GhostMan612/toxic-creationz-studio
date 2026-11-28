@@ -1304,5 +1304,53 @@ async def remix_from_snatched_riff(
     return {"identification": ident, "plan": remix_plan, "arrangement": arrangement}
 
 
+@mcp.tool()
+async def render_mix_cd_blend(
+    tracks: list[dict[str, Any]],
+    output_path: str,
+    crossfade_sec: float = 4.0,
+    harmonic_reorder: bool = True,
+) -> dict[str, Any]:
+    """Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV."""
+    return await send_daw_rpc("mixcd.render_blend", {
+        "tracks": list(tracks),
+        "output_path": output_path,
+        "crossfade_sec": max(0.2, min(16.0, float(crossfade_sec))),
+        "harmonic_reorder": bool(harmonic_reorder),
+    })
+
+
+@mcp.tool()
+async def get_vo_academy_quiz(question_index: int = 0) -> dict[str, Any]:
+    """Fetch a curated Voice Acting Academy quiz question (ACX specs, ADR, vocal health, 5-P)."""
+    from vo_academy_worker import get_vo_quiz
+
+    return await asyncio.to_thread(get_vo_quiz, question_index)
+
+
+@mcp.tool()
+async def grade_vo_academy_quiz(question_id: str, choice_index: int) -> dict[str, Any]:
+    """Grade a Voice Acting Academy quiz response and return the industry explanation."""
+    from vo_academy_worker import grade_vo_quiz
+
+    return await asyncio.to_thread(grade_vo_quiz, question_id, choice_index)
+
+
+@mcp.tool()
+async def get_vo_tryout_drill(drill_index: int = 0) -> dict[str, Any]:
+    """Fetch a daily vocal warm-up + emotional-switch cold-read drill."""
+    from vo_academy_worker import get_vo_tryout_drill as _drill
+
+    return await asyncio.to_thread(_drill, drill_index)
+
+
+@mcp.tool()
+async def get_vo_career_resources() -> list[dict[str, str]]:
+    """Return official curated links for voiceover career roadmaps, auditions, ACX specs, and rates."""
+    from vo_academy_worker import get_vo_career_resources as _res
+
+    return await asyncio.to_thread(_res)
+
+
 if __name__ == "__main__":
     mcp.run()

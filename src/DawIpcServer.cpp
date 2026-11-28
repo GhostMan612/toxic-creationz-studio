@@ -19,6 +19,7 @@
 #include "VocalChannelPlugin.h"
 #include "WaveformEditorComponent.h"
 #include "FxFingerprintAnalyzer.h"
+#include "MixCdBlender.h"
 
 #include <algorithm>
 #include <array>
@@ -3605,6 +3606,41 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         auto* res = new juce::DynamicObject();
         res->setProperty ("track_index", trackIdx);
         res->setProperty ("plugins_inserted", inserted);
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    // WO-035: mixcd.render_blend
+    if (method == "mixcd.render_blend")
+    {
+        const auto* arr = params.getProperty ("tracks", juce::var()).getArray();
+        const juce::String outPath = params.getProperty ("output_path", "").toString().trim();
+        if (arr == nullptr || arr->isEmpty() || outPath.isEmpty())
+            return makeErrorResponse (id, -32602, "tracks array and output_path are required");
+
+        std::vector<tcs::MixTrackEntry> tracksIn;
+        tracksIn.reserve (static_cast<size_t> (arr->size()));
+        for (const auto& item : *arr)
+        {
+            tcs::MixTrackEntry e;
+            e.wavFile = juce::File (item.getProperty ("file_path", "").toString());
+            e.bpm     = static_cast<double> (item.getProperty ("bpm", 120.0));
+            e.keyName = item.getProperty ("key", "C").toString().toStdString();
+            e.isMajor = static_cast<bool> (item.getProperty ("is_major", true));
+            tracksIn.push_back (std::move (e));
+        }
+        const double xfade = static_cast<double> (params.getProperty ("crossfade_sec", 4.0));
+        const bool reorder = static_cast<bool> (params.getProperty ("harmonic_reorder", true));
+        const auto blended = tcs::MixCdBlender::renderSeamlessMixCd (
+            tracksIn, juce::File (outPath), xfade, reorder);
+        if (! blended.success)
+            return makeErrorResponse (id, -32603, "Failed to render seamless Mix-CD blend");
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("success", true);
+        res->setProperty ("output_path", blended.outputFile.getFullPathName());
+        res->setProperty ("tracks_blended", blended.tracksBlended);
+        res->setProperty ("total_duration_sec", blended.totalDurationSec);
+        res->setProperty ("peak_db", static_cast<double> (blended.peakDb));
         return makeResultResponse (id, juce::var (res));
     }
 

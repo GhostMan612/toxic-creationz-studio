@@ -1581,6 +1581,44 @@ class McpWorkerTests(unittest.TestCase):
             self.assertEqual(res["arrangement"]["total_notes"], 48)
             self.assertEqual(mock_rpc.await_args.args[0], "midi.generate_song_arrangement")
 
+    def test_wo035_vo_academy_quiz_and_grading(self) -> None:
+        import vo_academy_worker as va
+
+        q = va.get_vo_quiz(0)
+        self.assertEqual(q["id"], "acx_peak")
+        graded = va.grade_vo_quiz("acx_peak", 2)
+        self.assertTrue(graded["correct"])
+        self.assertIn("-3.0 dBFS", graded["explanation"])
+
+    def test_wo035_vo_tryout_drill_and_career_links(self) -> None:
+        import vo_academy_worker as va
+
+        drill = va.get_vo_tryout_drill(0)
+        self.assertIn("emotions", drill)
+        self.assertTrue(len(drill["warmup_checklist"]) >= 3)
+        links = va.get_vo_career_resources()
+        urls = {item["url"] for item in links}
+        self.assertIn("https://iwanttobeavoiceactor.com/", urls)
+        self.assertIn("https://www.acx.com/", urls)
+
+    def test_wo035_render_mix_cd_blend_wrapper(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"success": True, "tracks_blended": 2})
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.render_mix_cd_blend(
+                [{"file_path": "a.wav", "bpm": 124, "key": "C", "is_major": True},
+                 {"file_path": "b.wav", "bpm": 125, "key": "G", "is_major": True}],
+                "mix.wav", crossfade_sec=2.0))
+        self.assertTrue(res["success"])
+        self.assertEqual(mock_rpc.await_args.args[0], "mixcd.render_blend")
+
+    def test_wo035_vo_academy_mcp_tools_forward(self) -> None:
+        srv = _load_daw_mcp_server()
+        quiz = asyncio.run(srv.get_vo_academy_quiz(1))
+        self.assertEqual(quiz["id"], "adr_skill")
+        res = asyncio.run(srv.get_vo_career_resources())
+        self.assertEqual(len(res), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

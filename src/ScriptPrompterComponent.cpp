@@ -10,6 +10,38 @@ const juce::Identifier propFontSize { "fontSize" };
 const juce::Identifier propAdrEnabled { "adrEnabled" };
 const juce::Identifier propAdrBeep { "adrBeepIntervalSec" };
 const juce::Identifier propAdrLine { "adrLineSec" };
+
+struct AcademyQuizItem
+{
+    const char* question;
+    const char* choices[4];
+    int answerIndex;
+    const char* explanation;
+};
+
+const AcademyQuizItem kQuizBank[] = {
+    { "ACX Audiobook Max Peak?", { "-0.1 dBFS", "-1.0 dBFS", "-3.0 dBFS", "-6.0 dBFS" }, 2,
+      "ACX requires peaks <= -3.0 dBFS, RMS -23 to -18 dB, noise floor <= -60 dB." },
+    { "Primary Anime ADR timing constraint?", { "Speak fast", "Match lip-flaps naturally", "Whisper lines", "No headphones" }, 1,
+      "Match animated mouth flaps while keeping emotional pauses believable." },
+    { "Which strains vocal cords MORE than soft speech?", { "Lip trills", "Hydration", "Whispering", "Hiss breathing" }, 2,
+      "Whispering squeezes the vocal folds tightly; gentle normal speech or rest is safer." },
+    { "5-P Character Creation System dials?", { "Pitch/Pace/Placement/Posture/Personality", "Power/Plosive/Preamp/Pop/Pan", "Phase/Peak/Pitch/Pause/Polish", "Projection/Presence/Proximity" }, 0,
+      "Pitch, Pace, Placement, Posture, Personality build distinct characters safely." }
+};
+
+struct CareerResourceLink
+{
+    const char* label;
+    const char* url;
+};
+
+const CareerResourceLink kCareerResources[4] = {
+    { "VO Roadmap (DBB)", "https://iwanttobeavoiceactor.com/" },
+    { "Casting Call Club", "https://www.castingcall.club/" },
+    { "ACX Audiobooks", "https://www.acx.com/" },
+    { "GVAA Rate Guide", "https://globalvoiceacademy.com/gvaa-rate-guide-2/" }
+};
 }
 
 ScriptPrompterComponent::ScriptPrompterComponent()
@@ -73,12 +105,86 @@ ScriptPrompterComponent::ScriptPrompterComponent()
     addAndMakeVisible (wpmLabel);
     addAndMakeVisible (statusLabel);
 
+    modePrompterButton.setClickingTogglesState (true);
+    modeAcademyButton.setClickingTogglesState (true);
+    modePrompterButton.setToggleState (true, juce::dontSendNotification);
+    modePrompterButton.onClick = [this] { setAcademyMode (false); };
+    modeAcademyButton.onClick  = [this] { setAcademyMode (true); };
+    addAndMakeVisible (modePrompterButton);
+    addAndMakeVisible (modeAcademyButton);
+
+    warmupChecklistLabel.setText (
+        "Daily Warm-Up Checklist: [1] 4-2-15s diaphragmatic hiss x3   [2] Lip trill pitch sirens x5   [3] Red leather, yellow leather x5",
+        juce::dontSendNotification);
+    warmupChecklistLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
+    warmupChecklistLabel.setColour (juce::Label::textColourId, juce::Colour (0xff94a3b8));
+    addChildComponent (warmupChecklistLabel);
+
+    loadDrillButton.onClick = [this]
+    {
+        static const char* drills[2] = {
+            "[DRILL 1 - 25s Cold Read Switch: terrified -> furious -> trying not to laugh -> calmly threatening]\nI left the keys on the kitchen table.",
+            "[DRILL 2 - 30s Cold Read Switch: betrayed -> exhausted -> manic villain -> whispering secret -> heroic]\nYou told me the gate would hold until sunrise."
+        };
+        auto nextState = getScriptState();
+        nextState.title = "VO Academy Cold-Read Drill #" + juce::String ((drillIndex % 2) + 1);
+        nextState.text = drills[drillIndex % 2];
+        ++drillIndex;
+        setScript (nextState, edit != nullptr);
+        setAcademyMode (false);
+    };
+    addChildComponent (loadDrillButton);
+
+    quizQuestionLabel.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
+    addChildComponent (quizQuestionLabel);
+    quizFeedbackLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
+    quizFeedbackLabel.setColour (juce::Label::textColourId, juce::Colour (0xff38bdf8));
+    addChildComponent (quizFeedbackLabel);
+    for (int i = 0; i < 4; ++i)
+    {
+        quizChoiceButtons[static_cast<size_t> (i)].onClick = [this, i]
+        {
+            const auto& q = kQuizBank[quizIndex % 4];
+            const bool right = (i == q.answerIndex);
+            quizFeedbackLabel.setText ((right ? "Correct! " : "Not quite — ") + juce::String (q.explanation),
+                                       juce::dontSendNotification);
+        };
+        addChildComponent (quizChoiceButtons[static_cast<size_t> (i)]);
+    }
+    nextQuizButton.onClick = [this] { ++quizIndex; loadQuizCard (quizIndex); };
+    addChildComponent (nextQuizButton);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        careerResourceButtons[static_cast<size_t> (i)].setButtonText (kCareerResources[i].label);
+        careerResourceButtons[static_cast<size_t> (i)].onClick = [i]
+        {
+            juce::URL (kCareerResources[i].url).launchInDefaultBrowser();
+        };
+        addChildComponent (careerResourceButtons[static_cast<size_t> (i)]);
+    }
+
+    prompterControls = { &scriptEditor, &dropCueButton, &warmupButton, &adrToggleButton,
+                         &fontSizeSlider, &wpmSlider, &fontSizeLabel, &wpmLabel };
+    academyControls = { &warmupChecklistLabel, &loadDrillButton, &quizQuestionLabel,
+                        &quizChoiceButtons[0], &quizChoiceButtons[1], &quizChoiceButtons[2],
+                        &quizChoiceButtons[3], &nextQuizButton, &quizFeedbackLabel,
+                        &careerResourceButtons[0], &careerResourceButtons[1],
+                        &careerResourceButtons[2], &careerResourceButtons[3] };
+    loadQuizCard (0);
+
     startTimerHz (20);
 }
 
 ScriptPrompterComponent::~ScriptPrompterComponent()
 {
     stopTimer();
+    modePrompterButton.onClick = nullptr;
+    modeAcademyButton.onClick = nullptr;
+    loadDrillButton.onClick = nullptr;
+    nextQuizButton.onClick = nullptr;
+    for (auto& b : quizChoiceButtons) b.onClick = nullptr;
+    for (auto& b : careerResourceButtons) b.onClick = nullptr;
     fontSizeSlider.onValueChange = nullptr;
     wpmSlider.onValueChange = nullptr;
     adrToggleButton.onClick = nullptr;
@@ -255,20 +361,66 @@ void ScriptPrompterComponent::paint (juce::Graphics& g)
     }
 }
 
+void ScriptPrompterComponent::setAcademyMode (bool showAcademy)
+{
+    academyMode = showAcademy;
+    modePrompterButton.setToggleState (! showAcademy, juce::dontSendNotification);
+    modeAcademyButton.setToggleState (showAcademy, juce::dontSendNotification);
+    for (auto* c : prompterControls)
+        if (c != nullptr) c->setVisible (! showAcademy);
+    for (auto* c : academyControls)
+        if (c != nullptr) c->setVisible (showAcademy);
+    resized();
+    repaint();
+}
+
+void ScriptPrompterComponent::loadQuizCard (int idx)
+{
+    const auto& q = kQuizBank[idx % 4];
+    quizQuestionLabel.setText (juce::String ("Quiz ") + juce::String ((idx % 4) + 1) + "/4: " + q.question,
+                               juce::dontSendNotification);
+    for (int i = 0; i < 4; ++i)
+        quizChoiceButtons[static_cast<size_t> (i)].setButtonText (q.choices[i]);
+    quizFeedbackLabel.setText ("Pick an answer to check ACX / ADR / 5-P fundamentals.", juce::dontSendNotification);
+}
+
 void ScriptPrompterComponent::resized()
 {
     auto area = getLocalBounds().reduced (6);
     area.removeFromBottom (32);
 
     auto controls = area.removeFromTop (28);
-    fontSizeLabel.setBounds (controls.removeFromLeft (38));
-    fontSizeSlider.setBounds (controls.removeFromLeft (110));
-    wpmLabel.setBounds (controls.removeFromLeft (38));
-    wpmSlider.setBounds (controls.removeFromLeft (110));
-    adrToggleButton.setBounds (controls.removeFromLeft (96));
-    dropCueButton.setBounds (controls.removeFromLeft (130));
-    warmupButton.setBounds (controls.removeFromLeft (110));
-    statusLabel.setBounds (controls);
+    modePrompterButton.setBounds (controls.removeFromLeft (72).reduced (1));
+    modeAcademyButton.setBounds (controls.removeFromLeft (68).reduced (1));
+    controls.removeFromLeft (6);
 
-    scriptEditor.setBounds (area);
+    if (! academyMode)
+    {
+        fontSizeLabel.setBounds (controls.removeFromLeft (38));
+        fontSizeSlider.setBounds (controls.removeFromLeft (104));
+        wpmLabel.setBounds (controls.removeFromLeft (36));
+        wpmSlider.setBounds (controls.removeFromLeft (104));
+        adrToggleButton.setBounds (controls.removeFromLeft (86));
+        dropCueButton.setBounds (controls.removeFromLeft (120));
+        warmupButton.setBounds (controls.removeFromLeft (104));
+        statusLabel.setBounds (controls);
+        scriptEditor.setBounds (area);
+    }
+    else
+    {
+        loadDrillButton.setBounds (controls.removeFromLeft (130).reduced (1));
+        nextQuizButton.setBounds (controls.removeFromLeft (90).reduced (1));
+        statusLabel.setBounds (controls);
+        warmupChecklistLabel.setBounds (area.removeFromTop (20));
+        quizQuestionLabel.setBounds (area.removeFromTop (20));
+        auto qRow = area.removeFromTop (26);
+        const int cw = std::max (80, qRow.getWidth() / 4);
+        for (int i = 0; i < 4; ++i)
+            quizChoiceButtons[static_cast<size_t> (i)].setBounds (qRow.removeFromLeft (cw).reduced (2));
+        quizFeedbackLabel.setBounds (area.removeFromTop (20));
+        auto resRow = area.removeFromTop (26);
+        const int rw = std::max (80, resRow.getWidth() / 4);
+        for (int i = 0; i < 4; ++i)
+            careerResourceButtons[static_cast<size_t> (i)].setBounds (resRow.removeFromLeft (rw).reduced (2));
+    }
 }
