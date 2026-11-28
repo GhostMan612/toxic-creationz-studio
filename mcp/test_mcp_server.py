@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -1323,6 +1325,133 @@ class McpWorkerTests(unittest.TestCase):
         ui_urls = {u.rstrip(",") for u in re.findall(pattern, ui)}
         self.assertEqual(len(doc_urls), 8)
         self.assertEqual(doc_urls, ui_urls)
+
+
+    def test_wo032_llm_router_hybrid_and_no_key_leak(self) -> None:
+        import llm_router
+
+        class _Response:
+            def __init__(self, text: str):
+                self._text = text.encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self._text
+
+        calls: list[str] = []
+
+        def _opener(request, timeout):
+            calls.append(request.full_url)
+            return _Response('{"choices":[{"message":{"content":"answered"}}]}')
+
+        cfg = {"routing_mode": "hybrid", "provider": "openrouter"}
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "supersecret"}):
+            fast = llm_router.route_chat("hello", "fast", cfg, "C:/nonexistent-wo032.json", _opener)
+            heavy = llm_router.route_chat("plan an arrangement", "heavy", cfg,
+                                          "C:/nonexistent-wo032.json", _opener)
+        self.assertEqual(fast["provider_used"], "ollama")
+        self.assertEqual(heavy["provider_used"], "openrouter")
+        self.assertNotIn("supersecret", str(fast))
+        self.assertNotIn("supersecret", str(heavy))
+        self.assertTrue(any("openrouter.ai" in url for url in calls))
+
+    def test_wo032_llm_router_falls_back_to_ollama(self) -> None:
+        import llm_router
+        import urllib.error
+
+        def _opener(request, timeout):
+            if "openrouter.ai" in request.full_url:
+                raise urllib.error.URLError("429")
+            return self._fake_response("local answer")
+
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "supersecret"}):
+            result = llm_router.route_chat(
+                "plan a remix", "heavy",
+                {"routing_mode": "cloud_primary", "provider": "openrouter"},
+                "C:/nonexistent-wo032.json", _opener,
+            )
+        self.assertEqual(result["provider_used"], "ollama")
+        self.assertEqual(result["fallback_reason"], "URLError")
+        self.assertEqual(result["text"], "local answer")
+
+    def test_wo032_discover_uvr5_models(self) -> None:
+        import ai_audio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            models.mkdir()
+            (models / "model_mdx.onnx").write_bytes(b"x")
+            (models / "model_roformer.pth").write_bytes(b"x")
+            (models / "ignored.txt").write_text("no", encoding="utf-8")
+            result = ai_audio_worker.discover_uvr5_models(str(models))
+        self.assertEqual(len(result["models"]), 2)
+        self.assertEqual({m["arch"] for m in result["models"]}, {"MDX-Net", "BS-RoFormer"})
+
+    def test_wo032_configure_ai_brain_persistence(self) -> None:
+        srv = _load_daw_mcp_server()
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = str(Path(tmp) / "brain.json")
+            result = asyncio.run(srv.configure_ai_brain(
+                "hybrid", "openrouter", "https://example.test/v1",
+                "openrouter/free", "C:/models", "supersecret", cfg_file))
+            self.assertTrue(result["configured"])
+            self.assertEqual(result["uvr5_models_dir"], "C:/models")
+            self.assertNotIn("api_key", result)
+            self.assertNotIn("supersecret", str(result))
+            saved = json.loads(Path(cfg_file).read_text(encoding="utf-8"))
+            self.assertEqual(saved["provider"], "openrouter")
+            self.assertNotIn("api_key", saved)
+
+    def test_wo032_deconstruct_and_list_uvr5_wrappers(self) -> None:
+        import ai_audio_worker
+        import audio_identify_worker
+
+        srv = _load_daw_mcp_server()
+        split = {"backend_used": "uvr5", "fallback_reason": "",
+                 "stems": ["C:/stems/vocals.wav", "C:/stems/guitar.wav"]}
+        with patch.object(ai_audio_worker, "separate_stems", return_value=split) as mock_split, \
+             patch.object(audio_identify_worker, "identify_clip", return_value={"key": "C"}), \
+             patch.object(srv, "send_daw_rpc", new_callable=AsyncMock) as mock_rpc:
+            mock_rpc.side_effect = [
+                {"imported": 2},
+                {"clip": "guitar"},
+                {"clip": "vocals"},
+            ]
+            result = asyncio.run(srv.deconstruct_song_to_midi("C:/song.wav"))
+            self.assertEqual(result["backend_used"], "uvr5")
+            self.assertEqual(len(result["transcriptions"]), 2)
+            methods = [call.args[0] for call in mock_rpc.await_args_list]
+            self.assertEqual(methods[0], "audio.import_arrangement")
+            self.assertEqual(methods[1:], ["audio.transcribe_to_midi", "audio.transcribe_to_midi"])
+            self.assertTrue(all(call.args[1]["polyphonic"] for call in mock_rpc.await_args_list[1:]))
+            mock_split.assert_called_once()
+
+        with patch.object(ai_audio_worker, "discover_uvr5_models",
+                          return_value={"models_dir": "C:/models", "models": []}) as mock_discover:
+            listed = asyncio.run(srv.list_uvr5_models("C:/models"))
+        self.assertEqual(listed["models_dir"], "C:/models")
+        mock_discover.assert_called_once_with("C:/models")
+
+    def _fake_response(self, text: str):
+        class _Response:
+            def __init__(self, value: str):
+                self._value = value.encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return self._value
+
+        return _Response('{"choices":[{"message":{"content":"' + text + '"}}]}')
 
 
 if __name__ == "__main__":

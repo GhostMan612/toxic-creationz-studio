@@ -63,6 +63,7 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 | **WO-029 (Phase 12)** | True-to-hardware faceplates: 11-column TR-808 with bound voice levels and display-only step LEDs, SP-1200 4×4 pad grid/LCD, rotating tape reels, hardware comp and vocal strips. |
 | **WO-030 (Phase 13)** | SFX Forge panel with seven deterministic UI touch sounds, lock-free `UiSoundService` one-shot monitoring, app-level mute/volume and `sfx.*` RPC/MCP tools. |
 | **WO-031 (Phase 14)** | In-app "Get More Plugins" dialog with eight curated free/open-source VST3 links, explicit license badges, tap-only browser launch and rescan convenience. |
+| **WO-032 (Phase 15)** | Hybrid cloud/local LLM router with Ollama fallback, local UVR5 model reuse, song-to-MIDI deconstruction and a secret-free AI Brain settings dialog. |
 
 ### Free Plugins
 
