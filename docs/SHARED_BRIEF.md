@@ -54,6 +54,9 @@
   with seven deterministic touch-sound presets and `UiSoundService` lock-free
   one-shot monitoring, app-level mute/volume settings and `sfx.*` RPCs; Python
   73/73.
+- Phase 14 In-App Free Plugin Discovery (WO-031) adds a dark `Get More Plugins`
+  dialog with eight curated VST3 links, explicit license badges, tap-only browser
+  launch and rescan convenience; doc/UI URL parity is enforced by unit test.
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android

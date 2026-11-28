@@ -62,6 +62,14 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 | **WO-028 (Phase 11)** | GhostBrain Co-Producer: deterministic audio identification, strictly local voice prints with explicit consent, reference-conditioned multi-stem generation and one-undo arrangement import. |
 | **WO-029 (Phase 12)** | True-to-hardware faceplates: 11-column TR-808 with bound voice levels and display-only step LEDs, SP-1200 4×4 pad grid/LCD, rotating tape reels, hardware comp and vocal strips. |
 | **WO-030 (Phase 13)** | SFX Forge panel with seven deterministic UI touch sounds, lock-free `UiSoundService` one-shot monitoring, app-level mute/volume and `sfx.*` RPC/MCP tools. |
+| **WO-031 (Phase 14)** | In-app "Get More Plugins" dialog with eight curated free/open-source VST3 links, explicit license badges, tap-only browser launch and rescan convenience. |
+
+### Free Plugins
+
+The **Get More Plugins** button in the studio header opens a curated list of
+free and open-source VST3 plugins. The full table, licenses and official links
+are in [docs/PLUGIN_LINKS.md](docs/PLUGIN_LINKS.md). Links open only on tap in
+your own browser — the app never downloads or runs installers.
 
 ---
 

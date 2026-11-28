@@ -13,6 +13,7 @@
 #include "RpgSoundboardPlugin.h"
 #include "GhostTutorComponent.h"
 #include "UiSoundService.h"
+#include "PluginLinksComponent.h"
 #include "SfxForgeEngine.h"
 #include "StudioPluginWindow.h"
 #include "VocalChannelPlugin.h"
@@ -5131,6 +5132,48 @@ int MainComponent::runHeadlessSmokeTest()
         std::cout << "[SMOKE_TEST] WO-030 UI sound bank, monitor mute & forge panel PASS" << std::endl;
     }
 
+    //===========================================================================
+    // WO-031: In-app free plugin discovery
+    //===========================================================================
+    {
+        const auto& links = PluginLinksComponent::getEntries();
+        if (links.size() != 8)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-031 curated list did not contain 8 entries" << std::endl;
+            return 1;
+        }
+        for (const auto& entry : links)
+        {
+            const juce::String url (entry.url);
+            const auto host = url.substring (8).upToFirstOccurrenceOf ("/", false, false);
+            if (! url.startsWith ("https://") || host.isEmpty()
+                || ! juce::URL (url).isWellFormed() || juce::String (entry.license).isEmpty())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-031 malformed link " << entry.name << std::endl;
+                return 1;
+            }
+        }
+        const auto& tal = links.back();
+        if (juce::String (tal.name) != "TAL-NoiseMaker" || tal.openSource
+            || juce::String (tal.license) != "Freeware")
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-031 freeware plugin mislabelled as open source" << std::endl;
+            return 1;
+        }
+
+        {
+            PluginLinksComponent panel;
+            panel.setSize (640, 460);
+            if (panel.getWidth() != 640 || panel.getHeight() != 460)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-031 panel size mismatch" << std::endl;
+                return 1;
+            }
+        }
+
+        std::cout << "[SMOKE_TEST] WO-031 curated plugin links & dialog PASS" << std::endl;
+    }
+
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
     app.startVst3Scan();
     app.stopVst3Scan (10000);
@@ -5183,7 +5226,8 @@ int MainComponent::runHeadlessSmokeTest()
                  "and the WO-027 Ghost Tutor bundle answers, proposed actions and state persistence, "
                  "and the WO-028 one-undo multi-stem arrangement and clip-info resolution, "
                  "and the WO-029 true-to-hardware faceplates and display-only playhead sync, "
-                 "and the WO-030 UI sound bank, monitor mute and forge naming verified."
+                 "and the WO-030 UI sound bank, monitor mute and forge naming, "
+                 "and the WO-031 curated plugin links/freeware badge verified."
               << std::endl;
     return 0;
 }
