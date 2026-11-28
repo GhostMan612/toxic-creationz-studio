@@ -11,6 +11,8 @@
 #include "MusicTheoryEngine.h"
 #include "RpgSoundboardPlugin.h"
 #include "SfxForgeEngine.h"
+#include "GuitarTabSolver.h"
+#include "GuitarPedalPlugins.h"
 #include "VocalChannelPlugin.h"
 
 namespace tcs
@@ -26,6 +28,12 @@ namespace core
         ids.sidechain  = SidechainCompressorPlugin::xmlTypeName;
         ids.vocal      = VocalChannelPlugin::xmlTypeName;
         ids.transcriber = "AudioToMidiTranscriber";
+        ids.guitarTab    = "GuitarTabSolver";
+        ids.pedalOverdrive = PedalOverdrivePlugin::xmlTypeName;
+        ids.pedalChorus    = PedalChorusPlugin::xmlTypeName;
+        ids.pedalDelay     = PedalDelayPlugin::xmlTypeName;
+        ids.pedalReverb    = PedalReverbPlugin::xmlTypeName;
+        ids.pedalCabSim    = PedalCabSimPlugin::xmlTypeName;
         return ids;
     }
 }

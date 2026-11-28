@@ -1,8 +1,10 @@
 #include "MixerComponent.h"
 #include "AutomationManager.h"
 #include "CvRackPlugins.h"
+#include "GuitarPedalPlugins.h"
 #include "HardwareRackPlugins.h"
 #include "PluginPresetManager.h"
+#include "RpgSoundboardPlugin.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalChannelPlugin.h"
 
@@ -425,6 +427,14 @@ void MixerComponent::ChannelStrip::showAddPluginMenu()
     menu.addItem (18, "Analog Tape Deck");
     menu.addItem (19, "Sidechain Compressor");
     menu.addItem (20, "Vocal Booth Strip");
+    menu.addItem (26, "RPG Live Soundboard");
+    menu.addSeparator();
+    menu.addSectionHeader ("Guitar Pedalboard");
+    menu.addItem (21, "Pedal: Tube Overdrive");
+    menu.addItem (22, "Pedal: Analog Chorus");
+    menu.addItem (23, "Pedal: Stereo Delay");
+    menu.addItem (24, "Pedal: Spring Reverb");
+    menu.addItem (25, "Pedal: 4x12 Cab Sim");
     menu.addSeparator();
     menu.addSectionHeader ("Built-In Effects");
     menu.addItem (2, "4-Band Equaliser (EQ)");
@@ -522,6 +532,23 @@ void MixerComponent::ChannelStrip::showAddPluginMenu()
             safeThis->edit.getUndoManager().beginNewTransaction ("Add Vocal Booth Strip");
             if (auto vocal = safeThis->edit.getPluginCache().createNewPlugin (VocalChannelPlugin::xmlTypeName, {}))
                 tr->pluginList.insertPlugin (vocal, MixerComponent::getInsertIndexForNewPlugin (*tr), nullptr);
+        }
+        else if (chosenId == 26)
+        {
+            safeThis->edit.getUndoManager().beginNewTransaction ("Add RPG Live Soundboard");
+            if (auto rpg = safeThis->edit.getPluginCache().createNewPlugin (RpgSoundboardPlugin::xmlTypeName, {}))
+                tr->pluginList.insertPlugin (rpg, MixerComponent::getInsertIndexForNewPlugin (*tr), nullptr);
+        }
+        else if (chosenId >= 21 && chosenId <= 25)
+        {
+            const char* pedalTypes[5] = {
+                PedalOverdrivePlugin::xmlTypeName, PedalChorusPlugin::xmlTypeName,
+                PedalDelayPlugin::xmlTypeName, PedalReverbPlugin::xmlTypeName,
+                PedalCabSimPlugin::xmlTypeName
+            };
+            safeThis->edit.getUndoManager().beginNewTransaction ("Add Guitar Pedal");
+            if (auto pedal = safeThis->edit.getPluginCache().createNewPlugin (pedalTypes[chosenId - 21], {}))
+                tr->pluginList.insertPlugin (pedal, MixerComponent::getInsertIndexForNewPlugin (*tr), nullptr);
         }
         else if (chosenId >= 16 && chosenId <= 18)
         {

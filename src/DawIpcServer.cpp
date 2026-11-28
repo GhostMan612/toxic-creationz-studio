@@ -13,6 +13,8 @@
 #include "GhostKnowledge.h"
 #include "RpgSoundboardPlugin.h"
 #include "UiSoundService.h"
+#include "GuitarTabSolver.h"
+#include "GuitarPedalPlugins.h"
 #include "SfxForgeEngine.h"
 #include "VocalChannelPlugin.h"
 #include "WaveformEditorComponent.h"
@@ -1566,6 +1568,12 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         else if (rawType == "cv_step" || rawType == "cv_step_modulator") xmlType = CvStepModulatorPlugin::xmlTypeName;
         else if (rawType == "sidechain_comp") xmlType = SidechainCompressorPlugin::xmlTypeName;
         else if (rawType == "vocal_strip") xmlType = VocalChannelPlugin::xmlTypeName;
+        else if (rawType == "pedal_overdrive") xmlType = PedalOverdrivePlugin::xmlTypeName;
+        else if (rawType == "pedal_chorus") xmlType = PedalChorusPlugin::xmlTypeName;
+        else if (rawType == "pedal_delay") xmlType = PedalDelayPlugin::xmlTypeName;
+        else if (rawType == "pedal_reverb") xmlType = PedalReverbPlugin::xmlTypeName;
+        else if (rawType == "pedal_cabsim") xmlType = PedalCabSimPlugin::xmlTypeName;
+        else if (rawType == "rpg_soundboard" || rawType == "rpg") xmlType = RpgSoundboardPlugin::xmlTypeName;
         else
             return makeErrorResponse (id, -32602, "Unsupported machine_type: " + rawType);
 
@@ -1641,6 +1649,11 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         else if (rawType == "sidechain_comp")            xmlType = SidechainCompressorPlugin::xmlTypeName;
         else if (rawType == "vocal_strip")               xmlType = VocalChannelPlugin::xmlTypeName;
         else if (rawType == "rpg_soundboard" || rawType == "rpg") xmlType = RpgSoundboardPlugin::xmlTypeName;
+        else if (rawType == "pedal_overdrive")           xmlType = PedalOverdrivePlugin::xmlTypeName;
+        else if (rawType == "pedal_chorus")              xmlType = PedalChorusPlugin::xmlTypeName;
+        else if (rawType == "pedal_delay")               xmlType = PedalDelayPlugin::xmlTypeName;
+        else if (rawType == "pedal_reverb")              xmlType = PedalReverbPlugin::xmlTypeName;
+        else if (rawType == "pedal_cabsim")              xmlType = PedalCabSimPlugin::xmlTypeName;
         else
             return makeErrorResponse (id, -32602, "Unsupported module_type: " + rawType);
 
@@ -3362,6 +3375,132 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         auto* res = new juce::DynamicObject();
         res->setProperty ("seed", seed);
         res->setProperty ("sounds", juce::var (sounds));
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    // WO-033: guitar.solve_tab / guitar.build_pedalboard
+    if (method == "guitar.solve_tab")
+    {
+        const int trackIdx = static_cast<int> (params.getProperty ("track_index", -1));
+        const int clipIdx  = static_cast<int> (params.getProperty ("clip_index", -1));
+        auto tracks = te::getAudioTracks (*edit);
+        if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+            return makeErrorResponse (id, -32602, "Invalid track_index");
+
+        std::vector<tcs::TabNoteInput> inputs;
+        const auto& clips = tracks[trackIdx]->getClips();
+        for (int cIdx = 0; cIdx < clips.size(); ++cIdx)
+        {
+            if (clipIdx >= 0 && cIdx != clipIdx)
+                continue;
+            if (auto* midiClip = dynamic_cast<te::MidiClip*> (clips[cIdx]))
+            {
+                const double offset = edit->tempoSequence
+                    .toBeats (midiClip->getPosition().getStart()).inBeats();
+                for (auto* note : midiClip->getSequence().getNotes())
+                    inputs.push_back ({ note->getNoteNumber(),
+                                        offset + note->getStartBeat().inBeats(),
+                                        note->getLengthBeats().inBeats(),
+                                        note->getVelocity() });
+            }
+        }
+
+        const auto tuning = tcs::GuitarTabSolver::findTuningByName (
+            params.getProperty ("tuning", "Standard E").toString().toStdString());
+        const auto solved = tcs::GuitarTabSolver::solveMidiToTab (inputs, tuning);
+        const auto ascii = tcs::GuitarTabSolver::renderAsciiTab (solved, tuning);
+
+        juce::Array<juce::var> notes;
+        for (const auto& n : solved)
+        {
+            auto* obj = new juce::DynamicObject();
+            obj->setProperty ("string", n.stringIndex);
+            obj->setProperty ("fret", n.fret);
+            obj->setProperty ("midi", n.midiNote);
+            obj->setProperty ("start_beat", n.startBeat);
+            obj->setProperty ("duration_beats", n.durationBeats);
+            notes.add (juce::var (obj));
+        }
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("tuning", juce::String (tuning.name));
+        res->setProperty ("notes", juce::var (notes));
+        res->setProperty ("ascii_tab", juce::String (ascii));
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    if (method == "guitar.build_pedalboard")
+    {
+        const int trackIdx = static_cast<int> (params.getProperty ("track_index", -1));
+        auto tracks = te::getAudioTracks (*edit);
+        if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+            return makeErrorResponse (id, -32602, "Invalid track_index");
+
+        const juce::String preset = params.getProperty ("preset", "vintage_crunch").toString().trim().toLowerCase();
+        const char* types[5] = {
+            PedalOverdrivePlugin::xmlTypeName, PedalChorusPlugin::xmlTypeName,
+            PedalDelayPlugin::xmlTypeName, PedalReverbPlugin::xmlTypeName,
+            PedalCabSimPlugin::xmlTypeName
+        };
+
+        int count[5] = { 1, 0, 1, 1, 1 }; // default: vintage_crunch
+        if (preset == "clean_ambient")
+        {
+            count[0] = 0; count[1] = 1; count[2] = 1; count[3] = 1; count[4] = 1;
+        }
+        else if (preset == "metal_high_gain")
+        {
+            count[0] = 1; count[1] = 0; count[2] = 0; count[3] = 1; count[4] = 1;
+        }
+        else if (preset == "full_board")
+        {
+            count[0] = 1; count[1] = 1; count[2] = 1; count[3] = 1; count[4] = 1;
+        }
+
+        auto* track = tracks[trackIdx];
+        edit->getUndoManager().beginNewTransaction ("MCP Build Guitar Pedalboard");
+        const auto setParam = [] (te::Plugin& p, const char* pid, float val)
+        {
+            if (auto ap = p.getAutomatableParameterByID (pid))
+                ap->setParameter (val, juce::sendNotification);
+        };
+
+        int inserted = 0;
+        for (int i = 0; i < 5; ++i)
+        {
+            for (int k = 0; k < count[i]; ++k)
+            {
+                if (auto plugin = edit->getPluginCache().createNewPlugin (types[i], {}))
+                {
+                    if (i == 0 && preset == "metal_high_gain")
+                    {
+                        setParam (*plugin, "drive", 14.5f);
+                        setParam (*plugin, "tone", 4200.0f);
+                        setParam (*plugin, "level", 0.85f);
+                    }
+                    else if (i == 0)
+                    {
+                        setParam (*plugin, "drive", 5.5f);
+                        setParam (*plugin, "tone", 3200.0f);
+                        setParam (*plugin, "level", 0.78f);
+                    }
+                    else if (i == 3 && preset == "clean_ambient")
+                    {
+                        setParam (*plugin, "roomSize", 0.78f);
+                        setParam (*plugin, "mix", 0.45f);
+                    }
+                    track->pluginList.insertPlugin (plugin,
+                        getInsertIndexBeforeTerminalPlugins (*track), nullptr);
+                    ++inserted;
+                }
+            }
+        }
+        if (onEditMutatedByRpc)
+            onEditMutatedByRpc ("MCP built " + preset + " guitar pedalboard");
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("track_index", trackIdx);
+        res->setProperty ("preset", preset);
+        res->setProperty ("plugins_inserted", inserted);
         return makeResultResponse (id, juce::var (res));
     }
 

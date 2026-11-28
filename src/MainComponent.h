@@ -20,7 +20,10 @@
 #include "UiSoundService.h"
 #include "PluginLinksComponent.h"
 #include "AiBrainSettingsComponent.h"
+#include "GuitarPedalPlugins.h"
+#include "GuitarTabRollComponent.h"
 #include "ScriptPrompterComponent.h"
+#include "AdrCueGenerator.h"
 #include "StudioLookAndFeel.h"
 #include "StudioPluginWindow.h"
 
@@ -125,7 +128,56 @@ private:
     tcs::game::GameForgeComponent gameForgeComponent;
     RpgSoundboardComponent rpgSoundboardComponent;
     GhostTutorComponent ghostTutorComponent;
+    GuitarTabRollComponent guitarTabRoll;
     tcs::ui::UiSoundService uiSoundService;
+
+    struct StudioMonitorCallback : public juce::AudioIODeviceCallback
+    {
+        tcs::ui::UiSoundService& sounds;
+        ScriptPrompterComponent& prompter;
+        std::atomic<double> transportSec { 0.0 };
+        std::atomic<bool> transportPlaying { false };
+        double sampleRate { 44100.0 };
+
+        StudioMonitorCallback (tcs::ui::UiSoundService& s, ScriptPrompterComponent& p)
+            : sounds (s), prompter (p) {}
+
+        void audioDeviceAboutToStart (juce::AudioIODevice* device) override
+        {
+            if (device != nullptr && device->getCurrentSampleRate() > 0.0)
+                sampleRate = device->getCurrentSampleRate();
+        }
+
+        void audioDeviceStopped() override {}
+
+        void audioDeviceIOCallbackWithContext (const float* const*, int,
+                                               float* const* outputs, int numOutputs,
+                                               int numSamples,
+                                               const juce::AudioIODeviceCallbackContext&) override
+        {
+            sounds.renderCallbackBlock (outputs, numOutputs, numSamples);
+            ScriptPrompterComponent::MonitorSnapshot snap;
+            prompter.getMonitorSnapshot (snap);
+            if (snap.enabled && transportPlaying.load (std::memory_order_acquire)
+                && numOutputs > 0 && outputs != nullptr && numSamples > 0)
+            {
+                const double startCursorSec = transportSec.load (std::memory_order_relaxed);
+                const double dt = 1.0 / std::max (8000.0, sampleRate);
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float beep = tcs::vo::AdrCueGenerator::getMonitorSample (
+                        startCursorSec + static_cast<double> (i) * dt, snap.lineStartSec, snap.config);
+                    if (beep != 0.0f)
+                        for (int ch = 0; ch < numOutputs; ++ch)
+                            if (outputs[ch] != nullptr)
+                                outputs[ch][i] += beep;
+                }
+            }
+        }
+    };
+
+    StudioMonitorCallback studioMonitorCallback { uiSoundService, scriptPrompter };
+    bool monitorCallbackRegistered = false;
 
     juce::File currentEditFile;
     bool sessionUntitled = false;
@@ -161,6 +213,7 @@ private:
     juce::TextButton scanPluginsButton { "Scan VST3" };
     juce::TextButton getMorePluginsButton { "Get More Plugins" };
     juce::TextButton aiBrainButton { "AI Brain" };
+    juce::TextButton guitarTabToggleButton { "Guitar Tab" };
     juce::TextButton mixerToggleButton   { "Mixer" };
     juce::TextButton rackToggleButton     { "Rack" };
     juce::TextButton keysToggleButton     { "Keys" };

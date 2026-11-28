@@ -15,6 +15,8 @@
 #include "UiSoundService.h"
 #include "PluginLinksComponent.h"
 #include "AiBrainSettingsComponent.h"
+#include "GuitarTabSolver.h"
+#include "GuitarPedalPlugins.h"
 #include "SfxForgeEngine.h"
 #include "StudioPluginWindow.h"
 #include "VocalChannelPlugin.h"
@@ -5165,9 +5167,9 @@ int MainComponent::runHeadlessSmokeTest()
         {
             PluginLinksComponent panel;
             panel.setSize (640, 460);
-            if (panel.getWidth() != 640 || panel.getHeight() != 460)
+            if (panel.getWidth() != 640 || panel.getHeight() != 460 || ! panel.areAllButtonsVisible())
             {
-                std::cerr << "[SMOKE_TEST] FAIL: WO-031 panel size mismatch" << std::endl;
+                std::cerr << "[SMOKE_TEST] FAIL: WO-031 panel size or hidden row button" << std::endl;
                 return 1;
             }
         }
@@ -5209,6 +5211,127 @@ int MainComponent::runHeadlessSmokeTest()
         brainSession.deleteFile();
 
         std::cout << "[SMOKE_TEST] WO-032 AI Brain settings & no secret leakage PASS" << std::endl;
+    }
+
+    //===========================================================================
+    // WO-033: Guitar tablature roll & digital pedalboard
+    //===========================================================================
+    {
+        const auto tuning = tcs::GuitarTabSolver::findTuningByName ("Drop D");
+        std::vector<tcs::TabNoteInput> riff;
+        for (double beat : { 0.0, 1.0, 2.0, 3.0 })
+        {
+            riff.push_back ({ 38, beat, 0.5, 100 });
+            riff.push_back ({ 45, beat, 0.5, 96 });
+            riff.push_back ({ 50, beat, 0.5, 92 });
+        }
+        const auto solved = tcs::GuitarTabSolver::solveMidiToTab (riff, tuning);
+        const auto ascii = tcs::GuitarTabSolver::renderAsciiTab (solved, tuning);
+        bool tabOk = solved.size() == riff.size() && ascii.length() > 40;
+        for (const auto& note : solved)
+            if (note.fret < 0 || note.fret > 22 || note.stringIndex < 0 || note.stringIndex > 5)
+                tabOk = false;
+        for (size_t i = 0; tabOk && i + 1 < solved.size(); ++i)
+        {
+            if (std::abs (solved[i].startBeat - solved[i + 1].startBeat) < 0.04
+                && solved[i].stringIndex == solved[i + 1].stringIndex)
+                tabOk = false;
+        }
+        if (! tabOk)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-033 Drop D tab solution invalid" << std::endl;
+            return 1;
+        }
+
+        const char* pedalTypes[5] = {
+            PedalOverdrivePlugin::xmlTypeName, PedalChorusPlugin::xmlTypeName,
+            PedalDelayPlugin::xmlTypeName, PedalReverbPlugin::xmlTypeName,
+            PedalCabSimPlugin::xmlTypeName
+        };
+        te::PluginInitialisationInfo info { tracktion::TimePosition::fromSeconds (0.0), 44100.0, 512 };
+        for (const char* type : pedalTypes)
+        {
+            auto plugin = app.edit->getPluginCache().createNewPlugin (type, {});
+            if (plugin == nullptr)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-033 pedal missing: " << type << std::endl;
+                return 1;
+            }
+            plugin->initialise (info);
+            juce::AudioBuffer<float> buffer (2, 512);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                    buffer.setSample (ch, i, 0.28f * std::sin (juce::MathConstants<float>::twoPi
+                                        * 220.0f * static_cast<float> (i) / 44100.0f));
+            te::PluginRenderContext ctx (&buffer, 0, 512, nullptr, 0.0, {},
+                                         true, false, false, false);
+            plugin->applyToBuffer (ctx);
+            plugin->deinitialise();
+            plugin->applyToBuffer (ctx);
+            const float rms = buffer.getRMSLevel (0, 0, 512);
+            if (! std::isfinite (rms) || rms <= 1.0e-6f)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-033 pedal rendered silent: " << type << std::endl;
+                return 1;
+            }
+        }
+
+        auto* req = new juce::DynamicObject();
+        req->setProperty ("jsonrpc", "2.0");
+        req->setProperty ("id", 330);
+        req->setProperty ("method", "guitar.build_pedalboard");
+        auto* rpcParams = new juce::DynamicObject();
+        rpcParams->setProperty ("track_index", 0);
+        rpcParams->setProperty ("preset", "metal_high_gain");
+        req->setProperty ("params", juce::var (rpcParams));
+        juce::var parsed;
+        const auto response = app.ipcServer.executeJsonRpcOnMessageThread (
+            juce::JSON::toString (juce::var (req), true));
+        const int inserted = juce::JSON::parse (response, parsed).wasOk() && parsed.isObject()
+            ? static_cast<int> (parsed.getProperty ("result", juce::var())
+                .getProperty ("plugins_inserted", 0)) : 0;
+        if (inserted < 4)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-033 pedalboard RPC inserted only " << inserted << std::endl;
+            return 1;
+        }
+
+        const auto boardSession = tempDir.getChildFile ("aidaw_wo033_board.tracktionedit");
+        app.currentEditFile = boardSession;
+        app.sessionUntitled = false;
+        app.saveSession();
+        if (! app.loadSessionFromFileSafely (boardSession))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-033 pedalboard save/reload failed" << std::endl;
+            return 1;
+        }
+        boardSession.deleteFile();
+
+        // Milestone 1 De-Stubbing verification: Ghost walkthroughs, UiSound custom slot,
+        // and VintageSampler audition trigger
+        if (ghost::allWalkthroughs() == nullptr || ghost::allWalkthroughCount() != 4)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: ghost walkthrough table is null" << std::endl;
+            return 1;
+        }
+        app.uiSoundService.setEnabled (true);
+        if (auto vs = dynamic_cast<VintageSamplerPlugin*> (
+                app.edit->getPluginCache().createNewPlugin (VintageSamplerPlugin::xmlTypeName, {}).get()))
+        {
+            vs->initialise (info);
+            vs->triggerAudition (60);
+            juce::AudioBuffer<float> padBuf (2, 256);
+            padBuf.clear();
+            te::PluginRenderContext padCtx (&padBuf, 0, 256, nullptr, 0.0, {}, true, false, false, false);
+            vs->applyToBuffer (padCtx);
+            if (padBuf.getRMSLevel (0, 0, 256) <= 1.0e-5f)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: VintageSampler audition pad silent" << std::endl;
+                return 1;
+            }
+        }
+
+        std::cout << "[SMOKE_TEST] WO-033 six-string tab & five native pedals PASS" << std::endl;
     }
 
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
@@ -5265,7 +5388,8 @@ int MainComponent::runHeadlessSmokeTest()
                  "and the WO-029 true-to-hardware faceplates and display-only playhead sync, "
                  "and the WO-030 UI sound bank, monitor mute and forge naming, "
                  "and the WO-031 curated plugin links/freeware badge, "
-                 "and the WO-032 AI Brain settings & no secret leakage verified."
+                 "and the WO-032 AI Brain settings & no secret leakage, "
+                 "and the WO-033 six-string tab & five native pedals verified."
               << std::endl;
     return 0;
 }

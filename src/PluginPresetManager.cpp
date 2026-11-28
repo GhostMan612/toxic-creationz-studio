@@ -269,6 +269,21 @@ juce::StringArray PluginPresetManager::getFactoryPresetNames (te::Plugin& plugin
         return { "ACX Audiobook", "Anime / Cartoon Lead", "Commercial Bright",
                  "Deep Trailer / Villain", "Closet Booth Cleanup" };
 
+    if (dynamic_cast<PedalOverdrivePlugin*> (&plugin) != nullptr)
+        return { "Blues Breakup", "Classic Crunch", "High-Gain Tight" };
+
+    if (dynamic_cast<PedalChorusPlugin*> (&plugin) != nullptr)
+        return { "Shimmer Clean", "80s Lush Ensemble" };
+
+    if (dynamic_cast<PedalDelayPlugin*> (&plugin) != nullptr)
+        return { "Slapback Rock", "Ambient Quarter Echo" };
+
+    if (dynamic_cast<PedalReverbPlugin*> (&plugin) != nullptr)
+        return { "Surf Spring", "Arena Wash" };
+
+    if (dynamic_cast<PedalCabSimPlugin*> (&plugin) != nullptr)
+        return { "4x12 Vintage Mic", "Dark Warm Cab" };
+
     if (dynamic_cast<te::ReverbPlugin*> (&plugin) != nullptr)
         return { "Tight Room", "Cyber Hall", "Ambient Wash" };
 
@@ -859,6 +874,113 @@ bool PluginPresetManager::applyFactoryPreset (te::Plugin& plugin, const juce::St
             setParamIfPresent (*vocal, "deEssAmount", 0.55f);
             setParamIfPresent (*vocal, "ceilingDb", -3.0f);
             setParamIfPresent (*vocal, "outputGainDb", 6.0f);
+            return true;
+        }
+        return false;
+    }
+
+    if (auto* od = dynamic_cast<PedalOverdrivePlugin*> (&plugin))
+    {
+        um.beginNewTransaction ("Load Preset: " + trimmed);
+        if (trimmed == "Blues Breakup")
+        {
+            setParamIfPresent (*od, "drive", 3.2f);
+            setParamIfPresent (*od, "tone", 2800.0f);
+            setParamIfPresent (*od, "level", 0.85f);
+            return true;
+        }
+        if (trimmed == "Classic Crunch")
+        {
+            setParamIfPresent (*od, "drive", 6.5f);
+            setParamIfPresent (*od, "tone", 3400.0f);
+            setParamIfPresent (*od, "level", 0.78f);
+            return true;
+        }
+        if (trimmed == "High-Gain Tight")
+        {
+            setParamIfPresent (*od, "drive", 15.0f);
+            setParamIfPresent (*od, "tone", 4500.0f);
+            setParamIfPresent (*od, "level", 0.70f);
+            return true;
+        }
+        return false;
+    }
+
+    if (auto* ch = dynamic_cast<PedalChorusPlugin*> (&plugin))
+    {
+        um.beginNewTransaction ("Load Preset: " + trimmed);
+        if (trimmed == "Shimmer Clean")
+        {
+            setParamIfPresent (*ch, "rate", 0.75f);
+            setParamIfPresent (*ch, "depth", 0.35f);
+            setParamIfPresent (*ch, "mix", 0.42f);
+            return true;
+        }
+        if (trimmed == "80s Lush Ensemble")
+        {
+            setParamIfPresent (*ch, "rate", 1.85f);
+            setParamIfPresent (*ch, "depth", 0.65f);
+            setParamIfPresent (*ch, "mix", 0.60f);
+            return true;
+        }
+        return false;
+    }
+
+    if (auto* pd = dynamic_cast<PedalDelayPlugin*> (&plugin))
+    {
+        um.beginNewTransaction ("Load Preset: " + trimmed);
+        if (trimmed == "Slapback Rock")
+        {
+            setParamIfPresent (*pd, "timeMs", 115.0f);
+            setParamIfPresent (*pd, "feedback", 0.14f);
+            setParamIfPresent (*pd, "mix", 0.32f);
+            return true;
+        }
+        if (trimmed == "Ambient Quarter Echo")
+        {
+            setParamIfPresent (*pd, "timeMs", 420.0f);
+            setParamIfPresent (*pd, "feedback", 0.52f);
+            setParamIfPresent (*pd, "mix", 0.44f);
+            return true;
+        }
+        return false;
+    }
+
+    if (auto* rv = dynamic_cast<PedalReverbPlugin*> (&plugin))
+    {
+        um.beginNewTransaction ("Load Preset: " + trimmed);
+        if (trimmed == "Surf Spring")
+        {
+            setParamIfPresent (*rv, "roomSize", 0.45f);
+            setParamIfPresent (*rv, "damping", 0.25f);
+            setParamIfPresent (*rv, "mix", 0.36f);
+            return true;
+        }
+        if (trimmed == "Arena Wash")
+        {
+            setParamIfPresent (*rv, "roomSize", 0.88f);
+            setParamIfPresent (*rv, "damping", 0.55f);
+            setParamIfPresent (*rv, "mix", 0.48f);
+            return true;
+        }
+        return false;
+    }
+
+    if (auto* cab = dynamic_cast<PedalCabSimPlugin*> (&plugin))
+    {
+        um.beginNewTransaction ("Load Preset: " + trimmed);
+        if (trimmed == "4x12 Vintage Mic")
+        {
+            setParamIfPresent (*cab, "lowCut", 95.0f);
+            setParamIfPresent (*cab, "highCut", 4800.0f);
+            setParamIfPresent (*cab, "presence", 0.58f);
+            return true;
+        }
+        if (trimmed == "Dark Warm Cab")
+        {
+            setParamIfPresent (*cab, "lowCut", 120.0f);
+            setParamIfPresent (*cab, "highCut", 3200.0f);
+            setParamIfPresent (*cab, "presence", 0.28f);
             return true;
         }
         return false;

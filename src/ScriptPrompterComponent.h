@@ -8,6 +8,8 @@
 
 #include "AdrCueGenerator.h"
 
+#include <atomic>
+
 namespace te = tracktion::engine;
 
 class ScriptPrompterComponent : public juce::Component,
@@ -27,6 +29,22 @@ public:
         double adrBeepIntervalSec = 0.65;
         double adrLineSec = 4.0;
     };
+
+    struct MonitorSnapshot
+    {
+        bool enabled = false;
+        double lineStartSec = 0.0;
+        tcs::vo::AdrCueConfig config;
+    };
+
+    void getMonitorSnapshot (MonitorSnapshot& out) const noexcept
+    {
+        out.enabled = monitorAdrEnabled.load (std::memory_order_acquire);
+        out.lineStartSec = monitorLineStartSec.load (std::memory_order_relaxed);
+        out.config.enabled = out.enabled;
+        out.config.beepIntervalSec = monitorBeepIntervalSec.load (std::memory_order_relaxed);
+        out.config.lineDurationSec = monitorLineDurationSec.load (std::memory_order_relaxed);
+    }
 
     void setEdit (te::Edit* newEdit);
     void setScript (const ScriptState& state, bool persist = true);
@@ -51,6 +69,10 @@ private:
     double warmupStartedSec = 0.0;
     double lineStartSec = 0.0;
     int scrollLine = 0;
+    std::atomic<bool> monitorAdrEnabled { false };
+    std::atomic<double> monitorLineStartSec { 0.0 };
+    std::atomic<double> monitorBeepIntervalSec { 0.65 };
+    std::atomic<double> monitorLineDurationSec { 4.0 };
 
     juce::TextEditor scriptEditor;
     juce::TextButton dropCueButton   { "+ Drop Cue Marker" };

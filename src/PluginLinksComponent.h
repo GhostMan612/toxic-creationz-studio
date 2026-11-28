@@ -25,6 +25,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool areAllButtonsVisible() const noexcept;
 
     static const std::array<Entry, 8>& getEntries();
 

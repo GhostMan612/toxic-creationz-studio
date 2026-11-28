@@ -2,10 +2,12 @@
 
 #include "SfxForgeEngine.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_data_structures/juce_data_structures.h>
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace tcs
 {
@@ -88,6 +90,7 @@ int UiSoundService::durationMs (const juce::String& name)
 void UiSoundService::renderBank (int seed)
 {
     lastSeed = seed;
+    std::array<juce::AudioBuffer<float>, numSounds> nextBank;
     for (int i = 0; i < numSounds; ++i)
     {
         const auto& spec = specs[static_cast<size_t> (i)];
@@ -95,8 +98,10 @@ void UiSoundService::renderBank (int seed)
         params.seed = static_cast<std::uint64_t> (juce::jmax (0, seed)) + static_cast<std::uint64_t> (spec.seed);
         params.durationSec = spec.durationSec;
         params.peakDb = -1.0;
-        bank[static_cast<size_t> (i)] = tcs::game::SfxForgeEngine::renderSfx (spec.category, params);
+        nextBank[static_cast<size_t> (i)] = tcs::game::SfxForgeEngine::renderSfx (spec.category, params);
     }
+    const juce::SpinLock::ScopedLockType lock (bankLock);
+    bank = std::move (nextBank);
 }
 
 void UiSoundService::play (const juce::String& name)
@@ -113,6 +118,35 @@ void UiSoundService::play (const juce::String& name)
     voice.velocity.store (1.0f, std::memory_order_release);
 }
 
+bool UiSoundService::loadCustomSlot (int customIdx, const juce::File& wavFile)
+{
+    if (customIdx < 0 || customIdx >= numCustomSlots || ! wavFile.existsAsFile())
+        return false;
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (wavFile));
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return false;
+    const int n = static_cast<int> (std::min<juce::int64> (reader->lengthInSamples, 44100 * 30));
+    juce::AudioBuffer<float> loaded (1, n);
+    loaded.clear();
+    reader->read (&loaded, 0, n, 0, true, false);
+    const juce::SpinLock::ScopedLockType lock (bankLock);
+    customSlots[static_cast<size_t> (customIdx)] = std::move (loaded);
+    return true;
+}
+
+void UiSoundService::playCustomSlot (int customIdx)
+{
+    if (! enabled.load (std::memory_order_acquire) || customIdx < 0 || customIdx >= numCustomSlots)
+        return;
+    const int slot = nextVoice.fetch_add (1, std::memory_order_relaxed) % maxVoices;
+    auto& voice = voices[static_cast<size_t> (slot)];
+    voice.sound.store (numSounds + customIdx, std::memory_order_release);
+    voice.position.store (0, std::memory_order_release);
+    voice.velocity.store (1.0f, std::memory_order_release);
+}
+
 void UiSoundService::renderCallbackBlock (float* const* outputs, int numChannels, int numSamples) noexcept
 {
     if (outputs == nullptr || numChannels <= 0 || numSamples <= 0)
@@ -124,15 +158,21 @@ void UiSoundService::renderCallbackBlock (float* const* outputs, int numChannels
     if (! enabled.load (std::memory_order_acquire))
         return;
 
+    const juce::SpinLock::ScopedTryLockType tryLock (bankLock);
+    if (! tryLock.isLocked())
+        return;
+
     const float gain = static_cast<float> (std::pow (10.0,
         juce::jlimit (-60.0, 0.0, volumeDb.load (std::memory_order_relaxed)) / 20.0));
 
     for (auto& voice : voices)
     {
         const int soundIndex = voice.sound.load (std::memory_order_acquire);
-        if (soundIndex < 0 || soundIndex >= numSounds)
+        if (soundIndex < 0 || soundIndex >= (numSounds + numCustomSlots))
             continue;
-        const auto& buffer = bank[static_cast<size_t> (soundIndex)];
+        const auto& buffer = (soundIndex < numSounds)
+            ? bank[static_cast<size_t> (soundIndex)]
+            : customSlots[static_cast<size_t> (soundIndex - numSounds)];
         if (buffer.getNumSamples() <= 0 || buffer.getNumChannels() <= 0)
             continue;
 
@@ -157,13 +197,11 @@ void UiSoundService::renderCallbackBlock (float* const* outputs, int numChannels
 void UiSoundService::setEnabled (bool value) noexcept
 {
     enabled.store (value, std::memory_order_release);
-    saveSettings();
 }
 
 void UiSoundService::setVolumeDb (double db) noexcept
 {
     volumeDb.store (juce::jlimit (-60.0, 0.0, db), std::memory_order_release);
-    saveSettings();
 }
 
 void UiSoundService::saveSettings() const

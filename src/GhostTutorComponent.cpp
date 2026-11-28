@@ -18,10 +18,10 @@ GhostTutorComponent::GhostTutorComponent()
 
     walkthroughButton.onClick = [this]
     {
-        walkthroughIndex = (walkthroughIndex + 1) % 4;
+        walkthroughIndex = (walkthroughIndex + 1) % ghost::allWalkthroughCount();
         walkthroughStep = 0;
-        appendMessage ("GHOST", juce::String ("Walkthrough: ")
-            + ghost::walkthroughFor ("x").title + " — step 1 is proposed below.");
+        const auto& w = ghost::allWalkthroughs()[walkthroughIndex];
+        appendMessage ("GHOST", juce::String ("Walkthrough: ") + w.title + " — step 1 is proposed below.");
         startWalkthrough (walkthroughIndex);
     };
 
@@ -44,6 +44,8 @@ GhostTutorComponent::GhostTutorComponent()
             onAction (pendingMethod, pendingParams);
         pendingMethod = "";
         actionChip.setVisible (false);
+        if (walkthroughIndex >= 0 && walkthroughIndex < ghost::allWalkthroughCount())
+            advanceWalkthrough();
     };
 
     const char* copilotQuestions[3] = {
@@ -81,14 +83,14 @@ GhostTutorComponent::~GhostTutorComponent()
 void GhostTutorComponent::setEdit (te::Edit* newEdit)
 {
     edit = newEdit;
+    state = juce::ValueTree();
     if (edit == nullptr)
         return;
     state = edit->state.getChildWithName ("GHOST_TUTOR");
-    proactive = static_cast<bool> (state.getProperty ("proactive", false));
+    proactive = state.isValid() ? static_cast<bool> (state.getProperty ("proactive", false)) : false;
     proactiveToggle.setToggleState (proactive, juce::dontSendNotification);
-    walkthroughIndex = static_cast<int> (state.getProperty ("walkthrough_id", -1));
-    walkthroughStep = static_cast<int> (state.getProperty ("walkthrough_step", 0));
-    persistState();
+    walkthroughIndex = state.isValid() ? static_cast<int> (state.getProperty ("walkthrough_id", -1)) : -1;
+    walkthroughStep = state.isValid() ? static_cast<int> (state.getProperty ("walkthrough_step", 0)) : 0;
 }
 
 void GhostTutorComponent::paint (juce::Graphics& g)
@@ -163,12 +165,12 @@ void GhostTutorComponent::ask (const juce::String& question, bool useLlm)
                         "Relevant sections: " + top.joinIntoString (", ")
                         + ". Live session: " + sessionSnapshot();
     brain.requestAsync (question, prompt, useLlm,
-        [safePtr = juce::Component::SafePointer<GhostTutorComponent> (this)] (const GhostBrain::Reply& reply)
+        [safePtr = juce::Component::SafePointer<GhostTutorComponent> (this), question] (const GhostBrain::Reply& reply)
         {
             if (auto* panel = safePtr.getComponent())
             {
                 panel->appendMessage ("GHOST", reply.text);
-                const auto knowledge = GhostKnowledge::answer (reply.fromOllama ? panel->input.getText() : reply.detail);
+                const auto knowledge = GhostKnowledge::answer (reply.fromOllama ? question : reply.detail);
                 if (knowledge.actionMethod.isNotEmpty())
                     panel->showActionChip ("Want me to do it for you? " + knowledge.actionLabel,
                                            knowledge.actionMethod, knowledge.actionParamsJson);
@@ -188,26 +190,9 @@ void GhostTutorComponent::showActionChip (const juce::String& label, const juce:
 
 void GhostTutorComponent::startWalkthrough (int index)
 {
-    const auto& item = [index] () -> const ghost::Walkthrough&
-    {
-        static const ghost::Walkthrough fallback { "record-first-take", "", nullptr, 0 };
-        switch (index)
-        {
-            case 1: {
-                static const ghost::Walkthrough w { "make-808-beat", "", ghost::beatSteps, 3 };
-                return w;
-            }
-            case 2: {
-                static const ghost::Walkthrough w { "mix-vocal-booth", "", ghost::vocalSteps, 3 };
-                return w;
-            }
-            case 3: {
-                static const ghost::Walkthrough w { "export-first-mixdown", "", ghost::exportSteps, 2 };
-                return w;
-            }
-            default: return fallback;
-        }
-    }();
+    const int clamped = juce::jlimit (0, ghost::allWalkthroughCount() - 1, index);
+    walkthroughIndex = clamped;
+    const auto& item = ghost::allWalkthroughs()[clamped];
     walkthroughStep = 0;
     if (item.steps != nullptr && item.stepCount > 0)
         showActionChip (item.steps[0].label, item.steps[0].method, item.steps[0].paramsJson);
@@ -217,6 +202,22 @@ void GhostTutorComponent::startWalkthrough (int index)
 void GhostTutorComponent::advanceWalkthrough()
 {
     ++walkthroughStep;
+    if (walkthroughIndex >= 0 && walkthroughIndex < ghost::allWalkthroughCount())
+    {
+        const auto& item = ghost::allWalkthroughs()[walkthroughIndex];
+        if (walkthroughStep < item.stepCount && item.steps != nullptr)
+        {
+            const auto& step = item.steps[walkthroughStep];
+            if (juce::String (step.method).isNotEmpty())
+                showActionChip (step.label, step.method, step.paramsJson);
+            else
+                appendMessage ("GHOST", step.label);
+        }
+        else
+        {
+            appendMessage ("GHOST", juce::String ("Walkthrough complete: ") + item.title + ". Boo.");
+        }
+    }
     persistState();
 }
 
@@ -230,7 +231,11 @@ void GhostTutorComponent::setProactive (bool enabled)
 void GhostTutorComponent::persistState()
 {
     if (! state.isValid())
-        return;
+    {
+        if (edit == nullptr)
+            return;
+        state = edit->state.getOrCreateChildWithName ("GHOST_TUTOR", nullptr);
+    }
     state.setProperty ("proactive", proactive, nullptr);
     state.setProperty ("walkthrough_id", walkthroughIndex, nullptr);
     state.setProperty ("walkthrough_step", walkthroughStep, nullptr);

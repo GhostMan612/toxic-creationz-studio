@@ -109,11 +109,16 @@ MainComponent::MainComponent()
         juce::JUCEApplicationBase::getCommandLineParameters().contains ("--smoke-test");
 
     if (! headlessSmokeTest)
+    {
         engine.getDeviceManager().initialise (2, 2);
+        engine.getDeviceManager().deviceManager.addAudioCallback (&studioMonitorCallback);
+        monitorCallbackRegistered = true;
+    }
 
     registerCvRackPlugins (engine);
     registerHardwareRackPlugins (engine);
     registerDynamicsPlugins (engine);
+    registerGuitarPedalPlugins (engine);
     loadCachedPlugins();
 
     // Provision the starter riff pack once for interactive sessions. The
@@ -262,6 +267,8 @@ MainComponent::MainComponent()
     addAndMakeVisible (scanPluginsButton);
     addAndMakeVisible (getMorePluginsButton);
     addAndMakeVisible (aiBrainButton);
+    addAndMakeVisible (guitarTabToggleButton);
+    addChildComponent (guitarTabRoll);
     addAndMakeVisible (mixerToggleButton);
     addAndMakeVisible (rackToggleButton);
     addAndMakeVisible (keysToggleButton);
@@ -517,7 +524,7 @@ MainComponent::MainComponent()
         panel->onRescan = [this] { startVst3Scan(); };
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned (panel.release());
-        options.content->setSize (640, 460);
+        options.content->setSize (640, 490);
         options.dialogTitle = "Get More Plugins";
         options.dialogBackgroundColour = juce::Colour (0xff11151c);
         options.escapeKeyTriggersCloseButton = true;
@@ -530,13 +537,90 @@ MainComponent::MainComponent()
         auto panel = std::make_unique<AiBrainSettingsComponent>();
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned (panel.release());
-        options.content->setSize (520, 300);
+        options.content->setSize (520, 320);
         options.dialogTitle = "AI Brain Settings";
         options.dialogBackgroundColour = juce::Colour (0xff11151c);
         options.escapeKeyTriggersCloseButton = true;
         options.useNativeTitleBar = false;
         options.resizable = false;
         options.launchAsync();
+    };
+
+    guitarTabToggleButton.setClickingTogglesState (true);
+    guitarTabToggleButton.onClick = [this]
+    {
+        guitarTabRoll.setVisible (guitarTabToggleButton.getToggleState());
+        resized();
+    };
+    guitarTabRoll.onSolve = [this] (const juce::String& tuning)
+    {
+        if (edit == nullptr)
+            return;
+        auto tracks = te::getAudioTracks (*edit);
+        int selTrack = 0;
+        const auto selectedClip = arrangementView.getSelectedClipID();
+        if (selectedClip.isValid())
+        {
+            for (int ti = 0; ti < tracks.size(); ++ti)
+                for (auto* clip : tracks[ti]->getClips())
+                    if (clip->itemID == selectedClip)
+                        selTrack = ti;
+        }
+        auto* request = new juce::DynamicObject();
+        request->setProperty ("jsonrpc", "2.0");
+        request->setProperty ("id", 331);
+        request->setProperty ("method", "guitar.solve_tab");
+        auto* params = new juce::DynamicObject();
+        params->setProperty ("track_index", selTrack);
+        params->setProperty ("tuning", tuning);
+        request->setProperty ("params", juce::var (params));
+        juce::var parsed;
+        const auto response = ipcServer.executeJsonRpcOnMessageThread (
+            juce::JSON::toString (juce::var (request), true));
+        if (juce::JSON::parse (response, parsed).wasOk()
+            && parsed.getProperty ("result", juce::var()).isObject())
+        {
+            const auto& result = parsed["result"];
+            const auto solvedTuning = tcs::GuitarTabSolver::findTuningByName (tuning.toStdString());
+            std::vector<tcs::TabNoteSolved> solvedNotes;
+            if (const auto* arr = result.getProperty ("notes", juce::var()).getArray())
+            {
+                for (const auto& item : *arr)
+                {
+                    tcs::TabNoteSolved n;
+                    n.stringIndex = static_cast<int> (item.getProperty ("string", 0));
+                    n.fret = static_cast<int> (item.getProperty ("fret", 0));
+                    n.midiNote = static_cast<int> (item.getProperty ("midi", 60));
+                    n.startBeat = static_cast<double> (item.getProperty ("start_beat", 0.0));
+                    n.durationBeats = static_cast<double> (item.getProperty ("duration_beats", 0.5));
+                    solvedNotes.push_back (n);
+                }
+            }
+            guitarTabRoll.setSolvedTab (solvedNotes, solvedTuning);
+            guitarTabRoll.setAsciiTab (result.getProperty ("ascii_tab", "").toString());
+        }
+    };
+    guitarTabRoll.onExport = [this] (const juce::String& text)
+    {
+        if (text.isEmpty())
+            return;
+        activeFileChooser = std::make_unique<juce::FileChooser> ("Export ASCII Tab", juce::File {}, "*.txt");
+        juce::Component::SafePointer<MainComponent> safeThis (this);
+        activeFileChooser->launchAsync (
+            juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safeThis, text] (const juce::FileChooser& chooser)
+            {
+                if (safeThis == nullptr) return;
+                auto file = chooser.getResult();
+                if (file != juce::File())
+                {
+                    if (! file.hasFileExtension (".txt"))
+                        file = file.withFileExtension (".txt");
+                    file.replaceWithText (text);
+                    safeThis->statusLabel.setText ("Exported tab: " + file.getFileName(), juce::dontSendNotification);
+                }
+            });
     };
 
     mixerToggleButton.setClickingTogglesState (true);
@@ -699,6 +783,11 @@ MainComponent::MainComponent()
         juce::var parsed;
         juce::JSON::parse (response, parsed);
     };
+    rpgSoundboardComponent.onTriggerCustomPad = [this] (int slot, const juce::File& wavFile)
+    {
+        if (uiSoundService.loadCustomSlot (slot, wavFile))
+            uiSoundService.playCustomSlot (slot);
+    };
     addAndMakeVisible (gameForgePlaceholder);
     addAndMakeVisible (rpgBoardPlaceholder);
 
@@ -779,9 +868,11 @@ void MainComponent::setWorkspaceMode (WorkspaceMode mode)
     scriptPrompter.setVisible (vo);
 
     if (vo && edit != nullptr)
+    {
         scriptPrompter.setEdit (edit.get());
         rpgSoundboardComponent.setEdit (edit.get());
         ghostTutorComponent.setEdit (edit.get());
+    }
 
     saveWorkspaceMode();
     resized();
@@ -815,6 +906,11 @@ void MainComponent::saveWorkspaceMode() const
 
 MainComponent::~MainComponent()
 {
+    if (monitorCallbackRegistered)
+    {
+        engine.getDeviceManager().deviceManager.removeAudioCallback (&studioMonitorCallback);
+        monitorCallbackRegistered = false;
+    }
     setLookAndFeel (nullptr);
     stopTimer();
     stopVst3Scan (3000);
@@ -1233,6 +1329,9 @@ void MainComponent::createNewSession (const juce::File& targetFile, bool seedDef
         ipcServer.setEdit (nullptr);
         waveformEditorComponent.setTarget (nullptr, {});
         midiKeyboardDock.setEdit (nullptr);
+        scriptPrompter.setEdit (nullptr);
+        rpgSoundboardComponent.setEdit (nullptr);
+        ghostTutorComponent.setEdit (nullptr);
 
         edit->getTransport().stop (false, false);
         te::PluginWindowState::hideAllWindowsTemporarily (*edit);
@@ -1281,14 +1380,14 @@ void MainComponent::createNewSession (const juce::File& targetFile, bool seedDef
     }
 
     suppressDirtyTracking = true;
+    attachStateListener (*edit);
+    attachEdit (*edit);
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
     sessionDirty = false;
     snapshotSavedState();
     suppressDirtyTracking = false;
 
-    attachStateListener (*edit);
-    attachEdit (*edit);
     updateWindowTitle();
 }
 
@@ -1349,14 +1448,14 @@ bool MainComponent::loadSessionFromFileSafely (const juce::File& fileToLoad, juc
     sessionUntitled = false;
 
     suppressDirtyTracking = true;
+    attachStateListener (*edit);
+    attachEdit (*edit);
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
     sessionDirty = false;
     snapshotSavedState();
     suppressDirtyTracking = false;
 
-    attachStateListener (*edit);
-    attachEdit (*edit);
     updateWindowTitle();
     return true;
 }
@@ -1550,6 +1649,17 @@ void MainComponent::timerCallback()
     updateTransportPositionReadout();
     mixerComponent.refreshMeters();
 
+    if (edit != nullptr)
+    {
+        const auto& t = edit->getTransport();
+        studioMonitorCallback.transportSec.store (t.getPosition().inSeconds(), std::memory_order_relaxed);
+        studioMonitorCallback.transportPlaying.store (t.isPlaying(), std::memory_order_release);
+    }
+    else
+    {
+        studioMonitorCallback.transportPlaying.store (false, std::memory_order_release);
+    }
+
     if (edit != nullptr && (edit->getTransport().isPlaying() || recordingManager.isRecording()))
     {
         const double posSec = edit->getTransport().getPosition().inSeconds();
@@ -1687,6 +1797,7 @@ void MainComponent::resized()
     addRowItem (workspaceRow, gameForgePlaceholder, 118);
     addRowItem (workspaceRow, rpgBoardPlaceholder, 104);
     addRowItem (workspaceRow, ghostToggleButton, 52);
+    addRowItem (workspaceRow, guitarTabToggleButton, 86);
 
     // Row 2: Transport, Record, Loop/Click/Count-In, Edit actions, BPM, Bar:Beat & Status
     addRowItem (row2, playButton, 46);
@@ -1722,6 +1833,12 @@ void MainComponent::resized()
     if (scriptPrompter.isVisible())
     {
         scriptPrompter.setBounds (area.removeFromBottom (170));
+        area.removeFromBottom (4);
+    }
+
+    if (guitarTabRoll.isVisible())
+    {
+        guitarTabRoll.setBounds (area.removeFromBottom (176));
         area.removeFromBottom (4);
     }
 

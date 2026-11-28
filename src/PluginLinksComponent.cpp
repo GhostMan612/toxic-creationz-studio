@@ -23,8 +23,8 @@ const std::array<PluginLinksComponent::Entry, 8> entries { {
       "https://tal-software.com/products/tal-noisemaker", false }
 } };
 
-constexpr int rowHeight = 46;
-constexpr int listTop = 34;
+constexpr int rowHeight = 40;
+constexpr int listTop = 26;
 }
 
 const std::array<PluginLinksComponent::Entry, 8>& PluginLinksComponent::getEntries()
@@ -98,15 +98,23 @@ void PluginLinksComponent::paint (juce::Graphics& g)
 
 void PluginLinksComponent::resized()
 {
-    const int bottom = getHeight() - 58;
+    const int bottom = getHeight() - 44;
     for (size_t i = 0; i < getButtons.size(); ++i)
     {
-        const int y = listTop + 22 + static_cast<int> (i) * rowHeight + 8;
-        if (y + 28 < bottom)
-            getButtons[i].setBounds (getWidth() - 148, y, 130, 28);
+        const int y = listTop + 22 + static_cast<int> (i) * rowHeight + 6;
+        if (y + 26 <= bottom)
+            getButtons[i].setBounds (getWidth() - 148, y, 130, 26);
         else
             getButtons[i].setBounds (0, 0, 0, 0);
     }
-    rescanButton.setBounds (12, getHeight() - 40, 130, 30);
-    footnote.setBounds (150, getHeight() - 40, getWidth() - 160, 30);
+    rescanButton.setBounds (12, getHeight() - 38, 130, 28);
+    footnote.setBounds (150, getHeight() - 38, getWidth() - 160, 28);
+}
+
+bool PluginLinksComponent::areAllButtonsVisible() const noexcept
+{
+    for (const auto& button : getButtons)
+        if (button.getWidth() <= 0 || button.getHeight() <= 0)
+            return false;
+    return true;
 }

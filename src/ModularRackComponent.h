@@ -4,8 +4,10 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include "CvRackPlugins.h"
+#include "GuitarPedalPlugins.h"
 #include "HardwareRackPlugins.h"
 #include "PluginPresetManager.h"
+#include "RpgSoundboardPlugin.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalChannelPlugin.h"
 

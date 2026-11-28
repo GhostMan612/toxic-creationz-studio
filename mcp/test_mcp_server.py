@@ -1454,5 +1454,81 @@ class McpWorkerTests(unittest.TestCase):
         return _Response('{"choices":[{"message":{"content":"' + text + '"}}]}')
 
 
+    def test_wo033_solve_guitar_tab_wrapper(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"tuning": "Drop D", "notes": [], "ascii_tab": "E|"})
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            result = asyncio.run(srv.solve_guitar_tab(2, 1, "Drop D"))
+        self.assertEqual(result["tuning"], "Drop D")
+        method, params = mock_rpc.await_args.args
+        self.assertEqual(method, "guitar.solve_tab")
+        self.assertEqual(params, {"track_index": 2, "clip_index": 1, "tuning": "Drop D"})
+
+    def test_wo033_build_guitar_pedalboard_wrapper(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"plugins_inserted": 5})
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            result = asyncio.run(srv.build_guitar_pedalboard(1, "metal_high_gain"))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.build_guitar_pedalboard(1, "bogus"))
+        self.assertEqual(result["plugins_inserted"], 5)
+        method, params = mock_rpc.await_args.args
+        self.assertEqual(method, "guitar.build_pedalboard")
+        self.assertEqual(params["preset"], "metal_high_gain")
+
+    def test_wo033_solver_source_declares_six_tunings(self) -> None:
+        root = _MCP_DIR.parent
+        solver = (root / "src" / "GuitarTabSolver.h").read_text(encoding="utf-8")
+        for name in ("Standard E", "Drop D", "Eb Standard", "Drop C", "Open G", "DADGAD"):
+            self.assertIn(name, solver)
+        self.assertIn("solveMidiToTab", solver)
+        self.assertIn("renderAsciiTab", solver)
+        self.assertIn("100.0f", solver)  # chord same-string penalty
+
+    def test_wo033_five_native_peddal_types(self) -> None:
+        root = _MCP_DIR.parent
+        pedals = (root / "src" / "GuitarPedalPlugins.h").read_text(encoding="utf-8")
+        for xml_type in ("tcs_pedal_overdrive", "tcs_pedal_chorus", "tcs_pedal_delay",
+                         "tcs_pedal_reverb", "tcs_pedal_cabsim"):
+            self.assertIn(xml_type, pedals)
+        self.assertEqual(pedals.count("BusLayout getBusses() const override"), 5)
+        server = (root / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
+        self.assertIn("guitar.build_pedalboard", server)
+        self.assertIn("MCP Build Guitar Pedalboard", server)
+
+    def test_milestone1_voice_clone_rejects_traversal_and_identify_stereo_key_bpm(self) -> None:
+        import math
+        import tempfile
+        import wave
+        import voice_clone_worker as vc
+        import audio_identify_worker as aid
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "stereo_a4.wav"
+            sr = 22050
+            dur = 2.0
+            n = int(sr * dur)
+            frames = bytearray()
+            for i in range(n):
+                s = int(0.45 * 32767 * math.sin(2.0 * math.pi * 440.0 * i / sr))
+                b = s.to_bytes(2, "little", signed=True)
+                frames.extend(b)
+                frames.extend(b)
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(bytes(frames))
+
+            res = aid.identify_clip(wav_path)
+            self.assertAlmostEqual(res["duration_sec"], dur, delta=0.05)
+            self.assertIsNotNone(res["key"])
+
+            with self.assertRaises(vc.VoiceCloneError):
+                vc.enroll_voice("../escape", "Bad", wav_path, consent=True, voice_prints_dir=tmp)
+            with self.assertRaises(vc.VoiceCloneError):
+                vc.forget_voice("../escape", voice_prints_dir=tmp)
+
+
 if __name__ == "__main__":
     unittest.main()

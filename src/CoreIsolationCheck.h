@@ -14,11 +14,20 @@ namespace core
         juce::String sidechain;
         juce::String vocal;
         juce::String transcriber;
+        juce::String guitarTab;
+        juce::String pedalOverdrive;
+        juce::String pedalChorus;
+        juce::String pedalDelay;
+        juce::String pedalReverb;
+        juce::String pedalCabSim;
 
         bool complete() const noexcept
         {
             return tr808.isNotEmpty() && sampler.isNotEmpty() && tape.isNotEmpty()
-                && sidechain.isNotEmpty() && vocal.isNotEmpty() && transcriber.isNotEmpty();
+                && sidechain.isNotEmpty() && vocal.isNotEmpty() && transcriber.isNotEmpty()
+                && guitarTab.isNotEmpty() && pedalOverdrive.isNotEmpty()
+                && pedalChorus.isNotEmpty() && pedalDelay.isNotEmpty()
+                && pedalReverb.isNotEmpty() && pedalCabSim.isNotEmpty();
         }
     };
 

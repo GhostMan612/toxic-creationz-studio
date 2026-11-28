@@ -47,6 +47,7 @@ ScriptPrompterComponent::ScriptPrompterComponent()
     adrToggleButton.onClick = [this]
     {
         state.adrEnabled = adrToggleButton.getToggleState();
+        monitorAdrEnabled.store (state.adrEnabled, std::memory_order_release);
         persistToEdit();
         updateStatus();
     };
@@ -107,6 +108,10 @@ void ScriptPrompterComponent::setScript (const ScriptState& newState, bool persi
     wpmSlider.setValue (static_cast<double> (state.wpm), juce::dontSendNotification);
     adrToggleButton.setToggleState (state.adrEnabled, juce::dontSendNotification);
     scrollLine = 0;
+
+    monitorBeepIntervalSec.store (state.adrBeepIntervalSec, std::memory_order_relaxed);
+    monitorLineDurationSec.store (state.adrLineSec, std::memory_order_relaxed);
+    monitorAdrEnabled.store (state.adrEnabled, std::memory_order_release);
 
     if (persist)
         persistToEdit();
@@ -235,6 +240,8 @@ void ScriptPrompterComponent::paint (juce::Graphics& g)
         {
             const double lineSec = juce::jlimit (1.0, 15.0, state.adrLineSec);
             const double playhead = edit->getTransport().getPosition().inSeconds();
+            const double nextBoundary = (std::floor (std::max (0.0, playhead) / lineSec) + 1.0) * lineSec;
+            monitorLineStartSec.store (nextBoundary, std::memory_order_relaxed);
             const double progress = std::fmod (std::max (0.0, playhead), lineSec) / lineSec;
             g.setColour (juce::Colour (0xff0ea5e9));
             g.fillRect (bar.removeFromLeft (static_cast<int> (bar.getWidth() * progress)));

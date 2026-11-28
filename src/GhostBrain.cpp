@@ -36,9 +36,10 @@ void GhostBrain::requestAsync (const juce::String& question,
         return;
     }
 
-    worker = std::thread ([this, question, prompt, callback] () mutable
+    const juce::String modelCopy = model;
+    worker = std::thread ([this, question, prompt, modelCopy, callback] () mutable
     {
-        run (question, prompt, callback);
+        run (question, prompt, modelCopy, callback);
     });
 }
 
@@ -59,7 +60,7 @@ static juce::String jsonEscaped (const juce::String& raw)
     return out;
 }
 
-void GhostBrain::run (juce::String question, juce::String prompt, Callback callback)
+void GhostBrain::run (juce::String question, juce::String prompt, juce::String modelCopy, Callback callback)
 {
     juce::String responseText;
     bool ok = false;
@@ -71,7 +72,7 @@ void GhostBrain::run (juce::String question, juce::String prompt, Callback callb
             continue;
 
         reachable.store (true, std::memory_order_release);
-        const auto body = "{\"model\":\"" + jsonEscaped (model) + "\","
+        const auto body = "{\"model\":\"" + jsonEscaped (modelCopy) + "\","
                           "\"stream\":false,\"messages\":["
                           "{\"role\":\"system\",\"content\":\"" + jsonEscaped (prompt) + "\"},"
                           "{\"role\":\"user\",\"content\":\"" + jsonEscaped (question) + "\"}]}";
