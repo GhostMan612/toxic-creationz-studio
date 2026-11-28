@@ -19,6 +19,7 @@
 #include "GhostTutorComponent.h"
 #include "UiSoundService.h"
 #include "PluginLinksComponent.h"
+#include "AiBrainSettingsComponent.h"
 #include "ScriptPrompterComponent.h"
 #include "StudioLookAndFeel.h"
 #include "StudioPluginWindow.h"
@@ -159,6 +160,7 @@ private:
     juce::TextButton autoToggleButton  { "Auto" };
     juce::TextButton scanPluginsButton { "Scan VST3" };
     juce::TextButton getMorePluginsButton { "Get More Plugins" };
+    juce::TextButton aiBrainButton { "AI Brain" };
     juce::TextButton mixerToggleButton   { "Mixer" };
     juce::TextButton rackToggleButton     { "Rack" };
     juce::TextButton keysToggleButton     { "Keys" };

@@ -1133,5 +1133,94 @@ async def set_ui_sounds(enabled: bool = True, volume_db: float = -18.0) -> dict[
     })
 
 
+@mcp.tool()
+async def configure_ai_brain(
+    routing_mode: str = "hybrid",
+    provider: str = "openrouter",
+    base_url: str | None = None,
+    model: str | None = None,
+    uvr5_models_dir: str | None = None,
+    api_key: str | None = None,
+    config_path: str | None = None,
+) -> dict[str, Any]:
+    """Persist non-secret AI brain settings; API keys go only to local OS secrets."""
+    from llm_router import save_api_key, save_config
+
+    settings: dict[str, Any] = {"routing_mode": routing_mode, "provider": provider}
+    if base_url is not None:
+        settings["base_url"] = base_url
+    if model is not None:
+        settings["model"] = model
+    if uvr5_models_dir is not None:
+        settings["uvr5_models_dir"] = uvr5_models_dir
+    cfg = save_config(settings, config_path)
+    if api_key:
+        save_api_key(api_key, config_path)
+    return {"configured": True, **cfg}
+
+
+@mcp.tool()
+async def list_uvr5_models(uvr5_models_dir: str | None = None) -> dict[str, Any]:
+    """Discover locally installed UVR5 / audio-separator models (no downloads)."""
+    from ai_audio_worker import discover_uvr5_models
+
+    return await asyncio.to_thread(discover_uvr5_models, uvr5_models_dir)
+
+
+@mcp.tool()
+async def deconstruct_song_to_midi(
+    input_wav: str,
+    target_stems: tuple[str, ...] = ("vocals", "guitar", "bass", "drums"),
+    import_audio_stems: bool = True,
+    transcribe_stems: tuple[str, ...] = ("guitar", "bass", "vocals"),
+    polyphonic: bool = True,
+    backend: str = "auto",
+    uvr5_models_dir: str | None = None,
+) -> dict[str, Any]:
+    """Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips."""
+    from ai_audio_worker import separate_stems
+    from audio_identify_worker import identify_clip
+
+    split = await asyncio.to_thread(
+        separate_stems, input_wav, str(Path(input_wav).parent / "stems"),
+        backend, None, uvr5_models_dir,
+    )
+    identification = await asyncio.to_thread(identify_clip, input_wav)
+    imported: dict[str, Any] = {}
+    if import_audio_stems:
+        imported = await send_daw_rpc("audio.import_arrangement", {
+            "files": split.get("stems", []),
+            "target_stems": list(target_stems),
+            "atomic": True,
+        })
+    transcriptions: list[dict[str, Any]] = []
+    for stem in transcribe_stems:
+        paths = [p for p in split.get("stems", []) if stem.lower() in str(p).lower()]
+        for path in paths:
+            result = await send_daw_rpc("audio.transcribe_to_midi", {
+                "file_path": str(path), "polyphonic": bool(polyphonic),
+            })
+            transcriptions.append({"stem": stem, "file_path": str(path), "result": result})
+    return {
+        "backend_used": split.get("backend_used", split.get("backend", "unknown")),
+        "fallback_reason": split.get("fallback_reason", ""),
+        "identification": identification,
+        "imported": imported,
+        "transcriptions": transcriptions,
+    }
+
+
+@mcp.tool()
+async def ask_hybrid_brain(
+    prompt: str,
+    task_tier: str = "heavy",
+    config_path: str | None = None,
+) -> dict[str, Any]:
+    """Route a heavy/fast reasoning task through the hybrid local/cloud router."""
+    from llm_router import route_chat
+
+    return await asyncio.to_thread(route_chat, prompt, task_tier, None, config_path)
+
+
 if __name__ == "__main__":
     mcp.run()

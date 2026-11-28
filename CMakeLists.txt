@@ -169,6 +169,7 @@ if(TCS_BUILD_DESKTOP_APP)
         src/UiSoundService.cpp
         src/PluginLinksComponent.h
         src/PluginLinksComponent.cpp
+        src/AiBrainSettingsComponent.h
         src/MidiKeyboardDock.h
         src/MidiKeyboardDock.cpp
         src/ScriptPrompterComponent.h

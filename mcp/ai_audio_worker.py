@@ -12,6 +12,7 @@ import argparse
 from array import array
 import hashlib
 import importlib
+import importlib.util
 import math
 import os
 from pathlib import Path
@@ -439,10 +440,53 @@ def _try_demucs_separate(input_path: Path, output_dir: Path) -> tuple[dict[str, 
         return (None, f"demucs separation failed: {exc}")
 
 
+_MODEL_SUFFIXES = (".onnx", ".pth", ".ckpt", ".th")
+
+
+def _default_uvr5_dirs() -> list[Path]:
+    roots = [
+        Path.home() / "UVR5",
+        Path.home() / "Documents" / "UVR5",
+        Path(os.environ.get("UVR5_MODELS_DIR", "")) if os.environ.get("UVR5_MODELS_DIR") else None,
+    ]
+    return [p for p in roots if p is not None]
+
+
+def discover_uvr5_models(uvr5_models_dir: str | Path | None = None) -> dict[str, Any]:
+    """Catalog locally installed UVR5 / audio-separator models without downloading."""
+    roots = [Path(uvr5_models_dir)] if uvr5_models_dir else _default_uvr5_dirs()
+    models: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for candidate in sorted(root.rglob("*")):
+            if candidate.suffix.lower() not in _MODEL_SUFFIXES or not candidate.is_file():
+                continue
+            name = candidate.stem
+            lowered = name.lower()
+            if "roformer" in lowered:
+                arch = "BS-RoFormer"
+            elif "mdx" in lowered:
+                arch = "MDX-Net"
+            elif "demucs" in lowered:
+                arch = "Demucs"
+            else:
+                arch = "UVR5"
+            key = str(candidate.resolve())
+            if key in seen:
+                continue
+            seen.add(key)
+            models.append({"name": name, "arch": arch, "path": str(candidate.resolve())})
+    return {"models_dir": str(roots[0].resolve()) if roots else "", "models": models}
+
+
 def separate_stems(
     input_wav: str | Path,
     output_dir: str | Path,
     backend: str = "auto",
+    model_name: str | None = None,
+    uvr5_models_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Separate a stereo WAV into 4 stems (drums, bass, vocals, other).
 
@@ -457,11 +501,41 @@ def separate_stems(
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
     norm_backend = backend.lower().strip()
-    if norm_backend not in ("auto", "demucs", "offline", "fallback"):
+    if norm_backend not in ("auto", "demucs", "offline", "fallback", "uvr5"):
         raise ValueError(f"Unsupported stem separation backend: {backend!r}")
 
     fallback_reason = ""
-    if norm_backend in ("auto", "demucs"):
+    if norm_backend in ("auto", "uvr5"):
+        discovered = discover_uvr5_models(uvr5_models_dir)
+        chosen = next((m for m in discovered["models"]
+                       if model_name and m["name"] == model_name), None)
+        if chosen is None and discovered["models"]:
+            chosen = discovered["models"][0]
+        if chosen is not None and importlib.util.find_spec("audio_separator") is not None:
+            try:
+                module = importlib.import_module("audio_separator")
+                separator_cls = getattr(module, "Separator", None)
+                if separator_cls is None:
+                    raise RuntimeError("audio-separator Separator class unavailable")
+                separator = separator_cls(
+                    model_file_dir=str(Path(chosen["path"]).parent),
+                    output_dir=str(out_root),
+                )
+                results = separator.separate(str(src_path))
+                stems = [Path(item).stem for item in results] if isinstance(results, list) else []
+                if stems:
+                    return {
+                        "backend": "uvr5", "backend_used": "uvr5", "fallback_reason": "",
+                        "output_dir": str(out_root.resolve()), "sample_rate": 44100,
+                        "model": chosen["name"], "stems": stems,
+                    }
+            except Exception as exc:  # pragma: no cover - optional dependency
+                fallback_reason = f"uvr5 separation failed: {type(exc).__name__}"
+        elif chosen is not None:
+            fallback_reason = "audio-separator not installed"
+        elif norm_backend == "uvr5":
+            fallback_reason = "no local UVR5 models found"
+    if norm_backend in ("auto", "demucs", "uvr5"):
         demucs_stems, reason = _try_demucs_separate(src_path, out_root)
         if demucs_stems is not None:
             return {

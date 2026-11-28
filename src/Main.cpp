@@ -14,6 +14,7 @@
 #include "GhostTutorComponent.h"
 #include "UiSoundService.h"
 #include "PluginLinksComponent.h"
+#include "AiBrainSettingsComponent.h"
 #include "SfxForgeEngine.h"
 #include "StudioPluginWindow.h"
 #include "VocalChannelPlugin.h"
@@ -5174,6 +5175,42 @@ int MainComponent::runHeadlessSmokeTest()
         std::cout << "[SMOKE_TEST] WO-031 curated plugin links & dialog PASS" << std::endl;
     }
 
+    //===========================================================================
+    // WO-032: Hybrid AI brain settings hygiene
+    //===========================================================================
+    {
+        {
+            AiBrainSettingsComponent panel;
+            panel.setSize (520, 300);
+            if (panel.getWidth() != 520 || panel.getHeight() != 300)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain panel size mismatch" << std::endl;
+                return 1;
+            }
+        }
+
+        const auto brainSession = tempDir.getChildFile ("aidaw_wo032_brain.tracktionedit");
+        app.currentEditFile = brainSession;
+        app.sessionUntitled = false;
+        app.saveSession();
+        const auto savedXml = app.edit->state.toXmlString();
+        if (savedXml.containsIgnoreCase ("api_key")
+            || savedXml.containsIgnoreCase ("OPENROUTER_API_KEY")
+            || savedXml.containsIgnoreCase ("TCS_CUSTOM_LLM_API_KEY"))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-032 API key leaked into the session" << std::endl;
+            return 1;
+        }
+        if (! app.loadSessionFromFileSafely (brainSession))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-032 session reload failed" << std::endl;
+            return 1;
+        }
+        brainSession.deleteFile();
+
+        std::cout << "[SMOKE_TEST] WO-032 AI Brain settings & no secret leakage PASS" << std::endl;
+    }
+
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
     app.startVst3Scan();
     app.stopVst3Scan (10000);
@@ -5227,7 +5264,8 @@ int MainComponent::runHeadlessSmokeTest()
                  "and the WO-028 one-undo multi-stem arrangement and clip-info resolution, "
                  "and the WO-029 true-to-hardware faceplates and display-only playhead sync, "
                  "and the WO-030 UI sound bank, monitor mute and forge naming, "
-                 "and the WO-031 curated plugin links/freeware badge verified."
+                 "and the WO-031 curated plugin links/freeware badge, "
+                 "and the WO-032 AI Brain settings & no secret leakage verified."
               << std::endl;
     return 0;
 }

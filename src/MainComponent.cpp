@@ -261,6 +261,7 @@ MainComponent::MainComponent()
     addAndMakeVisible (autoToggleButton);
     addAndMakeVisible (scanPluginsButton);
     addAndMakeVisible (getMorePluginsButton);
+    addAndMakeVisible (aiBrainButton);
     addAndMakeVisible (mixerToggleButton);
     addAndMakeVisible (rackToggleButton);
     addAndMakeVisible (keysToggleButton);
@@ -518,6 +519,19 @@ MainComponent::MainComponent()
         options.content.setOwned (panel.release());
         options.content->setSize (640, 460);
         options.dialogTitle = "Get More Plugins";
+        options.dialogBackgroundColour = juce::Colour (0xff11151c);
+        options.escapeKeyTriggersCloseButton = true;
+        options.useNativeTitleBar = false;
+        options.resizable = false;
+        options.launchAsync();
+    };
+    aiBrainButton.onClick = []
+    {
+        auto panel = std::make_unique<AiBrainSettingsComponent>();
+        juce::DialogWindow::LaunchOptions options;
+        options.content.setOwned (panel.release());
+        options.content->setSize (520, 300);
+        options.dialogTitle = "AI Brain Settings";
         options.dialogBackgroundColour = juce::Colour (0xff11151c);
         options.escapeKeyTriggersCloseButton = true;
         options.useNativeTitleBar = false;
@@ -1648,6 +1662,7 @@ void MainComponent::resized()
     row1.removeFromLeft (8);
     addRowItem (row1, scanPluginsButton, 84);
     addRowItem (row1, getMorePluginsButton, 118);
+    addRowItem (row1, aiBrainButton, 70);
     addRowItem (row1, audioSettingsButton, 106);
 
     // Row 1 Right (left-to-right visual order: BGM Gen, Wave Edit, Keys, Rack, Mixer)

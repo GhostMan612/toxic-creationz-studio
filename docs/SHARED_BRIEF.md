@@ -57,6 +57,11 @@
 - Phase 14 In-App Free Plugin Discovery (WO-031) adds a dark `Get More Plugins`
   dialog with eight curated VST3 links, explicit license badges, tap-only browser
   launch and rescan convenience; doc/UI URL parity is enforced by unit test.
+- Phase 15 Hybrid Cloud/Local LLM Router (WO-032) adds `mcp/llm_router.py`
+  (local Ollama fast path, cloud `:free` heavy path, automatic fallback), local
+  UVR5 model discovery/reuse, one-shot song-to-MIDI deconstruction MCP tools and
+  an AI Brain settings dialog that never writes secrets into `te::Edit`; Python
+  79/79.
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android
