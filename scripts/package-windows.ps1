@@ -38,6 +38,7 @@ Copy-Item "mcp\llm_router.py"     (Join-Path $StageDir "mcp\llm_router.py")
 Copy-Item "mcp\requirements.txt"   (Join-Path $StageDir "mcp\requirements.txt")
 Copy-Item "mcp\audio_identify_worker.py" (Join-Path $StageDir "mcp\audio_identify_worker.py")
 Copy-Item "mcp\voice_clone_worker.py"    (Join-Path $StageDir "mcp\voice_clone_worker.py")
+Copy-Item "mcp\riff_remixer.py"          (Join-Path $StageDir "mcp\riff_remixer.py")
 if (Test-Path "README.md") {
     Copy-Item "README.md" (Join-Path $StageDir "README.md")
 }

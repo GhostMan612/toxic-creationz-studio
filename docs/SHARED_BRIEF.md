@@ -70,6 +70,10 @@
   + `AdrCueGenerator`, persisted `AiBrainSettingsComponent`, race-free `GhostBrain`, repaired
   `GhostTutor`/`RpgSoundboard`/`VintageSamplerEditor` SP-1200 pads, and `PluginLinksComponent`
   button layout + `PLUGIN_LINKS.md` packaging; Python 84/84.
+- Phase 17 Studio FX Chain Reverse-Engineer & Riff Remixer (WO-034) complete on
+  `dev/v2.0-fx-remixer` (`v2.0.0`): `FxFingerprintAnalyzer`, `audio.analyze_fx_chain` /
+  `audio.replicate_fx_chain` RPCs, Wave Editor `Match FX` button, and `mcp/riff_remixer.py`;
+  Python 88/88.
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android

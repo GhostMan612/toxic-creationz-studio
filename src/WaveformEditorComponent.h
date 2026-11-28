@@ -53,6 +53,7 @@ public:
 
     std::function<void (const juce::String& /*statusMessage*/)> onWaveformBounced;
     std::function<void (int /*trackIndex*/, tracktion::EditItemID /*clipID*/, int /*noteCount*/)> onTranscribedToMidi;
+    std::function<void (tracktion::EditItemID /*clipID*/)> onMatchFxRequested;
     std::function<juce::File()> getTakesDirectoryCallback;
 
     void paint (juce::Graphics& g) override;
@@ -92,6 +93,7 @@ private:
     juce::TextButton silenceButton   { "Silence" };
     juce::TextButton selectAllButton { "All" };
     juce::TextButton toMidiButton    { "To MIDI" };
+    juce::TextButton matchFxButton   { "Match FX" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformEditorComponent)
 };

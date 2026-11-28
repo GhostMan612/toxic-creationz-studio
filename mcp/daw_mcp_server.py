@@ -1249,5 +1249,60 @@ async def build_guitar_pedalboard(
     })
 
 
+@mcp.tool()
+async def reverse_engineer_fx_chain(
+    track_index: int = 0,
+    source_file_path: str | None = None,
+    clip_index: int = 0,
+) -> dict[str, Any]:
+    """Analyze a clip or stem WAV's acoustic FX signature and replicate it with native plugins."""
+    from riff_remixer import build_fx_replication_plan
+
+    analyze_params: dict[str, Any] = {
+        "track_index": max(0, int(track_index)),
+        "clip_index": max(0, int(clip_index)),
+    }
+    if source_file_path:
+        analyze_params["file_path"] = source_file_path
+
+    fingerprint = await send_daw_rpc("audio.analyze_fx_chain", analyze_params)
+    plan = build_fx_replication_plan(fingerprint)
+    applied = await send_daw_rpc("audio.replicate_fx_chain", {
+        "track_index": max(0, int(track_index)),
+        "chain": plan["chain"],
+    })
+    return {"fingerprint": fingerprint, "plan": plan, "applied": applied}
+
+
+@mcp.tool()
+async def remix_from_snatched_riff(
+    source_wav: str,
+    target_genre: str = "synthwave_80s",
+    bars: int = 16,
+    seed: int = 77,
+) -> dict[str, Any]:
+    """Identify key & BPM from a snatched riff WAV and generate a full remix arrangement."""
+    from audio_identify_worker import identify_clip
+    from riff_remixer import plan_riff_remix
+
+    ident = await asyncio.to_thread(identify_clip, source_wav)
+    raw_key = str(ident.get("key") or "C minor")
+    parts = raw_key.split()
+    key_name = parts[0] if parts else "C"
+    scale_name = "major" if (len(parts) > 1 and parts[1].lower().startswith("maj")) else "natural_minor"
+    bpm_val = float(ident.get("bpm") or 124.0)
+
+    remix_plan = plan_riff_remix(
+        key=key_name,
+        scale=scale_name,
+        bpm=bpm_val,
+        target_genre=target_genre,
+        bars=bars,
+        seed=seed,
+    )
+    arrangement = await send_daw_rpc(remix_plan["rpc_method"], remix_plan["params"])
+    return {"identification": ident, "plan": remix_plan, "arrangement": arrangement}
+
+
 if __name__ == "__main__":
     mcp.run()

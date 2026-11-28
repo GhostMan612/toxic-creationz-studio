@@ -242,6 +242,76 @@ MainComponent::MainComponent()
                              juce::dontSendNotification);
     };
 
+    waveformEditorComponent.onMatchFxRequested = [this] (tracktion::EditItemID clipID)
+    {
+        if (edit == nullptr || ! clipID.isValid())
+            return;
+
+        int trackIdx = -1;
+        juce::File srcFile;
+        auto tracks = te::getAudioTracks (*edit);
+        for (int t = 0; t < tracks.size(); ++t)
+        {
+            for (auto* clip : tracks[t]->getClips())
+            {
+                if (clip->itemID == clipID)
+                {
+                    if (auto* wc = dynamic_cast<te::WaveAudioClip*> (clip))
+                        srcFile = wc->getSourceFileReference().getFile();
+                    trackIdx = t;
+                    break;
+                }
+            }
+            if (trackIdx >= 0) break;
+        }
+        if (trackIdx < 0 || ! srcFile.existsAsFile())
+            return;
+
+        const auto fx = tcs::FxFingerprintAnalyzer::analyzeWavFile (srcFile);
+        if (! fx.valid)
+            return;
+
+        juce::Array<juce::var> chain;
+        auto addStep = [&chain] (const juce::String& ptype, std::initializer_list<std::pair<const char*, double>> kvs)
+        {
+            auto* step = new juce::DynamicObject();
+            step->setProperty ("plugin_type", ptype);
+            auto* p = new juce::DynamicObject();
+            for (const auto& kv : kvs) p->setProperty (kv.first, kv.second);
+            step->setProperty ("params", juce::var (p));
+            chain.add (juce::var (step));
+        };
+        if (fx.saturationIndex > 0.25f)
+            addStep ("tcs_pedal_overdrive", { { "drive", std::min (18.0, 2.0 + fx.saturationIndex * 14.0) },
+                                              { "tone", 1800.0 + fx.highEnergyRatio * 4500.0 }, { "level", 0.72 } });
+        else if (fx.saturationIndex > 0.10f)
+            addStep ("tcs_analog_tape", { { "drive", 1.5 + fx.saturationIndex * 8.0 }, { "mix", 0.85 } });
+        if (fx.crestFactorDb < 9.0f)
+            addStep ("tcs_sidechain_comp", { { "thresholdDb", std::max (-36.0, -12.0 - (9.0 - fx.crestFactorDb) * 2.5) },
+                                             { "ratio", std::min (12.0, 3.0 + (9.0 - fx.crestFactorDb) * 0.8) }, { "mix", 1.0 } });
+        if (fx.stereoWidth > 0.22f)
+            addStep ("tcs_pedal_chorus", { { "rate", 1.1 }, { "depth", std::min (0.85, fx.stereoWidth * 1.4) }, { "mix", 0.45 } });
+        if (fx.detectedDelayMs >= 80.0f && fx.delayConfidence > 0.35f)
+            addStep ("tcs_pedal_delay", { { "timeMs", std::min (950.0, static_cast<double> (fx.detectedDelayMs)) },
+                                          { "feedback", std::min (0.7, fx.delayConfidence * 0.65) }, { "mix", 0.32 } });
+        if (fx.estimatedRt60Sec > 0.45f)
+            addStep ("tcs_pedal_reverb", { { "roomSize", std::min (0.92, 0.25 + fx.estimatedRt60Sec * 0.25) },
+                                           { "damping", 0.45 }, { "mix", std::min (0.65, 0.15 + fx.estimatedRt60Sec * 0.12) } });
+        if (chain.isEmpty())
+            addStep ("tcs_analog_tape", { { "drive", 2.0 }, { "mix", 0.5 } });
+
+        auto* rpcParams = new juce::DynamicObject();
+        rpcParams->setProperty ("track_index", trackIdx);
+        rpcParams->setProperty ("chain", juce::var (chain));
+        auto* req = new juce::DynamicObject();
+        req->setProperty ("jsonrpc", "2.0");
+        req->setProperty ("id", 341);
+        req->setProperty ("method", "audio.replicate_fx_chain");
+        req->setProperty ("params", juce::var (rpcParams));
+        ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (req), true));
+        mixerComponent.rebuildStrips();
+    };
+
     pianoRoll.onSequenceChanged = [this]
     {
         arrangementView.repaint();

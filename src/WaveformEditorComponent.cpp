@@ -14,7 +14,7 @@ WaveformEditorComponent::WaveformEditorComponent()
     titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xff34d399));
 
     for (auto* btn : { &normalizeButton, &reverseButton, &fadeInButton,
-                       &fadeOutButton, &silenceButton, &selectAllButton, &toMidiButton })
+                       &fadeOutButton, &silenceButton, &selectAllButton, &toMidiButton, &matchFxButton })
     {
         addAndMakeVisible (btn);
     }
@@ -44,10 +44,17 @@ WaveformEditorComponent::WaveformEditorComponent()
         else if (! res.success && onWaveformBounced && res.errorMessage.isNotEmpty())
             onWaveformBounced ("Transcribe failed: " + res.errorMessage);
     };
+
+    matchFxButton.onClick = [this]
+    {
+        if (edit != nullptr && targetClipID.isValid() && onMatchFxRequested)
+            onMatchFxRequested (targetClipID);
+    };
 }
 
 WaveformEditorComponent::~WaveformEditorComponent()
 {
+    onMatchFxRequested = nullptr;
     setTarget (nullptr, {});
 }
 
@@ -415,6 +422,8 @@ void WaveformEditorComponent::resized()
 {
     auto bar = getLocalBounds().removeFromTop (topBarHeight).reduced (8, 4);
 
+    matchFxButton.setBounds (bar.removeFromRight (66));
+    bar.removeFromRight (4);
     toMidiButton.setBounds (bar.removeFromRight (60));
     bar.removeFromRight (4);
     selectAllButton.setBounds (bar.removeFromRight (38));

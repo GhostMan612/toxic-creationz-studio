@@ -65,6 +65,7 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 | **WO-031 (Phase 14)** | In-app "Get More Plugins" dialog with eight curated free/open-source VST3 links, explicit license badges, tap-only browser launch and rescan convenience. |
 | **WO-032 (Phase 15)** | Hybrid cloud/local LLM router with Ollama fallback, local UVR5 model reuse, song-to-MIDI deconstruction and a secret-free AI Brain settings dialog. |
 | **WO-033 (Phase 16)** | Six-string Viterbi guitar tab solver with ASCII export and five zero-allocation native stompboxes in a modular pedalboard. |
+| **WO-034 (Phase 17)** | Acoustic studio FX chain fingerprint analyzer (`FxFingerprintAnalyzer`), one-click Wave Editor `Match FX` replicator, and riff-to-song remix workflow (`mcp/riff_remixer.py`). |
 
 ### Free Plugins
 
