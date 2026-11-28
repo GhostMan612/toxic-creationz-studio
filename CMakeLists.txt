@@ -71,6 +71,7 @@ add_library(tcs_core STATIC
     src/GuitarTabSolver.h
     src/GuitarPedalPlugins.h
     src/FxFingerprintAnalyzer.h
+    src/MixCdBlender.h
 )
 target_include_directories(tcs_core PUBLIC src)
 target_compile_options(tcs_core PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
@@ -151,6 +152,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/DawIpcServer.cpp
         src/WaveformEditorComponent.h
         src/WaveformEditorComponent.cpp
+        src/MixCdBlenderComponent.h
+        src/MixCdBlenderComponent.cpp
         src/MixdownExporter.h
         src/MixdownExporter.cpp
         src/SfxForgeEngine.h

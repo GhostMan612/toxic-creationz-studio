@@ -15,6 +15,7 @@
 #include "GuitarPedalPlugins.h"
 #include "VocalChannelPlugin.h"
 #include "FxFingerprintAnalyzer.h"
+#include "MixCdBlender.h"
 
 namespace tcs
 {
@@ -36,6 +37,7 @@ namespace core
         ids.pedalReverb    = PedalReverbPlugin::xmlTypeName;
         ids.pedalCabSim    = PedalCabSimPlugin::xmlTypeName;
         ids.fxAnalyzer     = "FxFingerprintAnalyzer";
+        ids.mixCdBlender   = "MixCdBlender";
         return ids;
     }
 }

@@ -339,6 +339,8 @@ MainComponent::MainComponent()
     addAndMakeVisible (aiBrainButton);
     addAndMakeVisible (guitarTabToggleButton);
     addChildComponent (guitarTabRoll);
+    addAndMakeVisible (mixCdToggleButton);
+    addChildComponent (mixCdBlenderComponent);
     addAndMakeVisible (mixerToggleButton);
     addAndMakeVisible (rackToggleButton);
     addAndMakeVisible (keysToggleButton);
@@ -872,6 +874,26 @@ MainComponent::MainComponent()
             edit->state.getOrCreateChildWithName ("GHOST_TUTOR", nullptr)
                 .setProperty ("panel_open", open, nullptr);
         resized();
+    };
+
+    mixCdToggleButton.setClickingTogglesState (true);
+    mixCdToggleButton.setToggleState (false, juce::dontSendNotification);
+    mixCdToggleButton.onClick = [this]
+    {
+        mixCdBlenderComponent.setVisible (mixCdToggleButton.getToggleState());
+        resized();
+    };
+    mixCdBlenderComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
+    {
+        juce::var parsedParams;
+        if (! juce::JSON::parse (paramsJson, parsedParams).wasOk())
+            return;
+        auto* request = new juce::DynamicObject();
+        request->setProperty ("jsonrpc", "2.0");
+        request->setProperty ("id", 351);
+        request->setProperty ("method", method);
+        request->setProperty ("params", parsedParams);
+        ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (request), true));
     };
     ghostTutorComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
     {
@@ -1868,6 +1890,7 @@ void MainComponent::resized()
     addRowItem (workspaceRow, rpgBoardPlaceholder, 104);
     addRowItem (workspaceRow, ghostToggleButton, 52);
     addRowItem (workspaceRow, guitarTabToggleButton, 86);
+    addRowItem (workspaceRow, mixCdToggleButton, 62);
 
     // Row 2: Transport, Record, Loop/Click/Count-In, Edit actions, BPM, Bar:Beat & Status
     addRowItem (row2, playButton, 46);
@@ -1909,6 +1932,12 @@ void MainComponent::resized()
     if (guitarTabRoll.isVisible())
     {
         guitarTabRoll.setBounds (area.removeFromBottom (176));
+        area.removeFromBottom (4);
+    }
+
+    if (mixCdBlenderComponent.isVisible())
+    {
+        mixCdBlenderComponent.setBounds (area.removeFromBottom (172));
         area.removeFromBottom (4);
     }
 

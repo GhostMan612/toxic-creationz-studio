@@ -72,8 +72,12 @@
   button layout + `PLUGIN_LINKS.md` packaging; Python 84/84.
 - Phase 17 Studio FX Chain Reverse-Engineer & Riff Remixer (WO-034) complete on
   `dev/v2.0-fx-remixer` (`v2.0.0`): `FxFingerprintAnalyzer`, `audio.analyze_fx_chain` /
-  `audio.replicate_fx_chain` RPCs, Wave Editor `Match FX` button, and `mcp/riff_remixer.py`;
+  audio.replicate_fx_chain RPCs, Wave Editor Match FX button, and mcp/riff_remixer.py;
   Python 88/88.
+- Phase 18 Seamless Mix-CD Blender & VO Career Academy (WO-035) complete on
+  `dev/v2.1-mixcd-vo-academy` (`v2.1.0`): Camelot-ordered `MixCdBlender` with mixed-SR
+  resampling, `MixCdBlenderComponent`, VO Career Academy sub-tab, `mixcd.render_blend` RPC,
+  and `mcp/vo_academy_worker.py`; Python 92/92.
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android

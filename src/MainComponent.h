@@ -12,6 +12,7 @@
 #include "DawIpcServer.h"
 #include "WaveformEditorComponent.h"
 #include "FxFingerprintAnalyzer.h"
+#include "MixCdBlenderComponent.h"
 #include "MixdownExporter.h"
 #include "MidiKeyboardDock.h"
 #include "RecordingManager.h"
@@ -130,6 +131,7 @@ private:
     RpgSoundboardComponent rpgSoundboardComponent;
     GhostTutorComponent ghostTutorComponent;
     GuitarTabRollComponent guitarTabRoll;
+    MixCdBlenderComponent mixCdBlenderComponent;
     tcs::ui::UiSoundService uiSoundService;
 
     struct StudioMonitorCallback : public juce::AudioIODeviceCallback
@@ -227,6 +229,7 @@ private:
     juce::TextButton gameForgePlaceholder  { "Game Forge" };
     juce::TextButton rpgBoardPlaceholder   { "RPG Board" };
     juce::TextButton ghostToggleButton     { "GHOST" };
+    juce::TextButton mixCdToggleButton     { "MixCD" };
     WorkspaceMode workspaceMode = WorkspaceMode::studio;
     juce::TextButton audioSettingsButton { "Audio Settings" };
     juce::Slider bpmSlider;

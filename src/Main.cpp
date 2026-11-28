@@ -18,6 +18,7 @@
 #include "GuitarTabSolver.h"
 #include "GuitarPedalPlugins.h"
 #include "FxFingerprintAnalyzer.h"
+#include "MixCdBlender.h"
 #include "SfxForgeEngine.h"
 #include "StudioPluginWindow.h"
 #include "VocalChannelPlugin.h"
@@ -5411,6 +5412,91 @@ int MainComponent::runHeadlessSmokeTest()
         fxSession.deleteFile();
         fxWav.deleteFile();
         std::cout << "[SMOKE_TEST] WO-034 FX fingerprint & chain replication PASS" << std::endl;
+    }
+
+    //===========================================================================
+    // WO-035: Seamless Mix-CD Camelot Blender & VO Career Academy
+    //===========================================================================
+    {
+        const auto c1 = tcs::MixCdBlender::toCamelot ("C", true);
+        const auto c2 = tcs::MixCdBlender::toCamelot ("G", true);
+        const auto cFar = tcs::MixCdBlender::toCamelot ("F#", true);
+        if (tcs::MixCdBlender::camelotDistance (c1, c2) != 1 || tcs::MixCdBlender::camelotDistance (c1, cFar) != 6)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-035 Camelot wheel distance failed" << std::endl;
+            return 1;
+        }
+
+        auto writeTestWav = [] (const juce::File& file, double sr, double sec, float freqHz)
+        {
+            const int frames = static_cast<int> (std::llround (sr * sec));
+            juce::AudioBuffer<float> b (2, frames);
+            for (int i = 0; i < frames; ++i)
+            {
+                const float v = 0.7f * std::sin (juce::MathConstants<float>::twoPi * freqHz * static_cast<float> (i) / static_cast<float> (sr));
+                b.setSample (0, i, v);
+                b.setSample (1, i, v);
+            }
+            file.deleteFile();
+            juce::WavAudioFormat wf;
+            if (auto s = std::unique_ptr<juce::OutputStream> (file.createOutputStream()))
+            {
+                auto o = juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2).withBitsPerSample (16);
+                if (auto w = wf.createWriterFor (s, o))
+                    w->writeFromAudioSampleBuffer (b, 0, frames);
+            }
+        };
+
+        const auto wavA = tempDir.getChildFile ("aidaw_wo035_a.wav");
+        const auto wavB = tempDir.getChildFile ("aidaw_wo035_b.wav");
+        const auto outCd = tempDir.getChildFile ("aidaw_wo035_blend.wav");
+        writeTestWav (wavA, 44100.0, 2.0, 220.0f);
+        writeTestWav (wavB, 48000.0, 2.0, 330.0f); // Mixed sample rate check!
+
+        const std::vector<tcs::MixTrackEntry> list {
+            { wavA, 124.0, "C", true },
+            { wavB, 125.0, "G", true }
+        };
+        const auto ordered = tcs::MixCdBlender::orderForHarmonicMix (list);
+        if (ordered.size() != 2)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-035 harmonic ordering size" << std::endl;
+            return 1;
+        }
+        const auto blend = tcs::MixCdBlender::renderSeamlessMixCd (list, outCd, 0.5, true);
+        if (! blend.success || ! outCd.existsAsFile() || blend.peakDb > -0.9f
+            || std::abs (blend.totalDurationSec - 3.5) > 0.06)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-035 Mix-CD render dur=" << blend.totalDurationSec
+                      << " peakDb=" << blend.peakDb << std::endl;
+            return 1;
+        }
+
+        auto* mReq = new juce::DynamicObject();
+        mReq->setProperty ("jsonrpc", "2.0");
+        mReq->setProperty ("id", 350);
+        mReq->setProperty ("method", "mixcd.render_blend");
+        auto* mParams = new juce::DynamicObject();
+        juce::Array<juce::var> tArr;
+        auto* t1 = new juce::DynamicObject(); t1->setProperty ("file_path", wavA.getFullPathName()); t1->setProperty ("key", "C");
+        auto* t2 = new juce::DynamicObject(); t2->setProperty ("file_path", wavB.getFullPathName()); t2->setProperty ("key", "G");
+        tArr.add (juce::var (t1)); tArr.add (juce::var (t2));
+        mParams->setProperty ("tracks", juce::var (tArr));
+        mParams->setProperty ("output_path", outCd.getFullPathName());
+        mParams->setProperty ("crossfade_sec", 0.5);
+        mReq->setProperty ("params", juce::var (mParams));
+        juce::var mParsed;
+        const auto mResp = app.ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (mReq), true));
+        if (! juce::JSON::parse (mResp, mParsed).wasOk() || ! static_cast<bool> (mParsed["result"].getProperty ("success", false)))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-035 mixcd.render_blend RPC failed" << std::endl;
+            return 1;
+        }
+
+        wavA.deleteFile();
+        wavB.deleteFile();
+        outCd.deleteFile();
+        std::cout << "[SMOKE_TEST] WO-035 Seamless Mix-CD & mixed-SR crossfade PASS" << std::endl;
     }
 
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------

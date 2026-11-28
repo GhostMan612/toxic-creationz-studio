@@ -9,6 +9,7 @@
 #include "AdrCueGenerator.h"
 
 #include <atomic>
+#include <array>
 
 namespace te = tracktion::engine;
 
@@ -75,6 +76,8 @@ private:
     std::atomic<double> monitorLineDurationSec { 4.0 };
 
     juce::TextEditor scriptEditor;
+    juce::TextButton modePrompterButton { "Prompter" };
+    juce::TextButton modeAcademyButton  { "Academy" };
     juce::TextButton dropCueButton   { "+ Drop Cue Marker" };
     juce::TextButton warmupButton    { "Warm-Up 4-2-15" };
     juce::TextButton adrToggleButton { "ADR Cue" };
@@ -83,6 +86,23 @@ private:
     juce::Label statusLabel;
     juce::Label fontSizeLabel;
     juce::Label wpmLabel;
+
+    // WO-035 VO Career Academy sub-tab controls
+    bool academyMode = false;
+    int quizIndex = 0;
+    int drillIndex = 0;
+    juce::Label warmupChecklistLabel;
+    juce::TextButton loadDrillButton { "Load Tryout Drill" };
+    juce::Label quizQuestionLabel;
+    std::array<juce::TextButton, 4> quizChoiceButtons;
+    juce::TextButton nextQuizButton { "Next Quiz" };
+    juce::Label quizFeedbackLabel;
+    std::array<juce::TextButton, 4> careerResourceButtons;
+    std::vector<juce::Component*> prompterControls;
+    std::vector<juce::Component*> academyControls;
+
+    void setAcademyMode (bool showAcademy);
+    void loadQuizCard (int idx);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScriptPrompterComponent)
 };
