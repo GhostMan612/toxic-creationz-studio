@@ -64,13 +64,26 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 | **WO-030 (Phase 13)** | SFX Forge panel with seven deterministic UI touch sounds, lock-free `UiSoundService` one-shot monitoring, app-level mute/volume and `sfx.*` RPC/MCP tools. |
 | **WO-031 (Phase 14)** | In-app "Get More Plugins" dialog with eight curated free/open-source VST3 links, explicit license badges, tap-only browser launch and rescan convenience. |
 | **WO-032 (Phase 15)** | Hybrid cloud/local LLM router with Ollama fallback, local UVR5 model reuse, song-to-MIDI deconstruction and a secret-free AI Brain settings dialog. |
+| **WO-033 (Phase 16)** | Six-string Viterbi guitar tab solver with ASCII export and five zero-allocation native stompboxes in a modular pedalboard. |
 
 ### Free Plugins
 
 The **Get More Plugins** button in the studio header opens a curated list of
-free and open-source VST3 plugins. The full table, licenses and official links
-are in [docs/PLUGIN_LINKS.md](docs/PLUGIN_LINKS.md). Links open only on tap in
-your own browser — the app never downloads or runs installers.
+free and open-source VST3 plugins. Links open only on tap in your own browser —
+the app never downloads or runs installers.
+
+| Name | What it is | License | Official URL |
+|---|---|---|---|
+| Surge XT 1.3.4 | Full hybrid synth, 2,800+ patches | Open source | https://surge-synthesizer.github.io/ |
+| Vital | Modern wavetable synth, spectral warping | Open source | https://vital.audio/ |
+| Dexed | Yamaha DX7 FM emulation, loads DX7 sysex | Open source | https://asb2m10.github.io/dexed/ |
+| OB-Xd | Oberheim-style analog poly synth | Open source | https://www.discodsp.com/obxd/ |
+| Helm | Clean poly synth, light on CPU | Open source | https://tytel.org/helm/ |
+| Odin 2 | 24-voice wavetable/FM/subtractive | Open source | https://www.thewavewarden.com/odin2 |
+| ChowKick | Open-source kick synth (ChowDSP family) | Open source | https://github.com/Chowdhury-DSP/ChowKick |
+| TAL-NoiseMaker | Free workhorse synth | Freeware | https://tal-software.com/products/tal-noisemaker |
+
+Full reference also lives in [docs/PLUGIN_LINKS.md](docs/PLUGIN_LINKS.md).
 
 ---
 

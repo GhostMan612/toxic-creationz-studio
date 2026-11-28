@@ -17,6 +17,7 @@ class UiSoundService
 {
 public:
     static constexpr int numSounds = 7;
+    static constexpr int numCustomSlots = 6;
     static constexpr int maxVoices = 8;
 
     UiSoundService();
@@ -24,6 +25,8 @@ public:
 
     void renderBank (int seed = 42);
     void play (const juce::String& name);
+    bool loadCustomSlot (int slot, const juce::File& wavFile);
+    void playCustomSlot (int slot);
 
     void renderCallbackBlock (float* const* outputs, int numChannels, int numSamples) noexcept;
 
@@ -50,7 +53,9 @@ private:
 
     static std::atomic<bool> headless;
     static UiSoundService* currentInstance;
+    juce::SpinLock bankLock;
     std::array<juce::AudioBuffer<float>, numSounds> bank;
+    std::array<juce::AudioBuffer<float>, numCustomSlots> customSlots;
     std::array<Voice, maxVoices> voices {};
     std::atomic<bool> enabled { true };
     std::atomic<double> volumeDb { -18.0 };

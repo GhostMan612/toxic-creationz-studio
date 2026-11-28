@@ -1222,5 +1222,32 @@ async def ask_hybrid_brain(
     return await asyncio.to_thread(route_chat, prompt, task_tier, None, config_path)
 
 
+@mcp.tool()
+async def solve_guitar_tab(
+    track_index: int = 0,
+    clip_index: int = 0,
+    tuning: str = "Standard E",
+) -> dict[str, Any]:
+    """Solve a MIDI clip into six-string tablature with ASCII rendering."""
+    return await send_daw_rpc("guitar.solve_tab", {
+        "track_index": max(0, int(track_index)),
+        "clip_index": max(0, int(clip_index)),
+        "tuning": tuning,
+    })
+
+
+@mcp.tool()
+async def build_guitar_pedalboard(
+    track_index: int = 0,
+    preset: str = "vintage_crunch",
+) -> dict[str, Any]:
+    """Insert an ordered native guitar pedal chain in one undo transaction."""
+    if preset not in ("metal_high_gain", "clean_ambient", "vintage_crunch"):
+        raise ValueError(f"Unknown pedalboard preset: {preset!r}")
+    return await send_daw_rpc("guitar.build_pedalboard", {
+        "track_index": max(0, int(track_index)), "preset": preset,
+    })
+
+
 if __name__ == "__main__":
     mcp.run()

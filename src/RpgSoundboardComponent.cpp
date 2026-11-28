@@ -44,8 +44,16 @@ RpgSoundboardComponent::RpgSoundboardComponent()
     };
     ambientSlider.setRange (0.0, 1.0, 0.01);
     ambientSlider.setValue (0.75, juce::dontSendNotification);
+    ambientSlider.onValueChange = [this]
+    {
+        setBiome (RpgSoundboardPlugin::biomeNames()[activeBiome]);
+    };
     sfxSlider.setRange (0.0, 1.0, 0.01);
     sfxSlider.setValue (0.85, juce::dontSendNotification);
+    sfxSlider.onValueChange = [this]
+    {
+        setBiome (RpgSoundboardPlugin::biomeNames()[activeBiome]);
+    };
 
     const char* padTitles[10] = {
         "Sword Clash", "Fireball", "Eldritch Whisper", "Dragon Roar", "Stone Door",
@@ -64,7 +72,8 @@ RpgSoundboardComponent::RpgSoundboardComponent()
     for (int i = 0; i < 6; ++i)
     {
         customButtons[i].setButtonText ("Custom " + juce::String (i + 1));
-        customButtons[i].onClick = [this, i] { chooseCustomPad (i); };
+        customButtons[i].setTooltip ("Click to play; Shift+Click to load WAV");
+        customButtons[i].onClick = [this, i] { playOrAssignCustomPad (i); };
         addAndMakeVisible (customButtons[i]);
     }
 
@@ -105,7 +114,11 @@ RpgSoundboardComponent::~RpgSoundboardComponent()
     for (auto& button : customButtons) button.onClick = nullptr;
     for (auto& button : voiceButtons) button.onClick = nullptr;
     moodSlider.onValueChange = nullptr;
+    ambientSlider.onValueChange = nullptr;
+    sfxSlider.onValueChange = nullptr;
     onAction = nullptr;
+    onTriggerCustomPad = nullptr;
+    customChooser.reset();
     customRefs.clear();
     customPadsState = juce::ValueTree();
 }
@@ -113,16 +126,25 @@ RpgSoundboardComponent::~RpgSoundboardComponent()
 void RpgSoundboardComponent::setEdit (te::Edit* newEdit)
 {
     customRefs.clear();
+    customPadsState = juce::ValueTree();
     edit = newEdit;
+    for (int i = 0; i < 6; ++i)
+        customButtons[i].setButtonText ("Custom " + juce::String (i + 1));
     if (edit == nullptr)
         return;
 
-    customPadsState = edit->state.getOrCreateChildWithName ("RPG_CUSTOM_PADS", nullptr);
+    customPadsState = edit->state.getChildWithName ("RPG_CUSTOM_PADS");
+    if (! customPadsState.isValid())
+        return;
+
     for (int i = 0; i < 6; ++i)
     {
-        auto slot = customPadsState.getOrCreateChildWithName ("PAD_" + juce::String (i + 1), nullptr);
-        customRefs.push_back (std::make_unique<te::SourceFileReference> (*edit, slot, juce::Identifier ("source")));
-        const auto file = customRefs.back()->getFile();
+        auto slot = customPadsState.getChildWithName ("PAD_" + juce::String (i + 1));
+        if (! slot.isValid())
+            continue;
+        customRefs.resize (6);
+        customRefs[static_cast<size_t> (i)] = std::make_unique<te::SourceFileReference> (*edit, slot, juce::Identifier ("source"));
+        const auto file = customRefs[static_cast<size_t> (i)]->getFile();
         if (file.existsAsFile())
             customButtons[i].setButtonText (file.getFileName());
     }
@@ -216,24 +238,60 @@ void RpgSoundboardComponent::setVoice (const juce::String& preset)
     statusLabel.setText ("GM Voice: " + preset, juce::dontSendNotification);
 }
 
+void RpgSoundboardComponent::playOrAssignCustomPad (int slot)
+{
+    if (juce::ModifierKeys::getCurrentModifiers().isShiftDown())
+    {
+        chooseCustomPad (slot);
+        return;
+    }
+
+    if (slot >= 0 && slot < static_cast<int> (customRefs.size()) && customRefs[static_cast<size_t> (slot)] != nullptr)
+    {
+        const auto file = customRefs[static_cast<size_t> (slot)]->getFile();
+        if (file.existsAsFile())
+        {
+            if (onTriggerCustomPad)
+                onTriggerCustomPad (slot, file);
+            statusLabel.setText ("Playing Custom " + juce::String (slot + 1) + ": " + file.getFileName(),
+                                 juce::dontSendNotification);
+            return;
+        }
+    }
+    chooseCustomPad (slot);
+}
+
 void RpgSoundboardComponent::chooseCustomPad (int slot)
 {
-    if (edit == nullptr || slot < 0 || slot >= static_cast<int> (customRefs.size()))
+    if (edit == nullptr || slot < 0 || slot >= 6)
         return;
-    auto chooser = std::make_shared<juce::FileChooser> (
+    customChooser = std::make_unique<juce::FileChooser> (
         "Choose custom WAV for pad " + juce::String (slot + 1),
         juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.wav");
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this, slot, chooser] (const juce::FileChooser& result)
+    juce::Component::SafePointer<RpgSoundboardComponent> safeThis (this);
+    customChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safeThis, slot] (const juce::FileChooser& result)
         {
+            if (safeThis == nullptr || safeThis->edit == nullptr)
+                return;
             const auto file = result.getResult();
-            if (file.existsAsFile() && slot < static_cast<int> (customRefs.size()))
+            if (file.existsAsFile())
             {
-                customRefs[static_cast<size_t> (slot)]->setToFile (
+                if (! safeThis->customPadsState.isValid())
+                    safeThis->customPadsState = safeThis->edit->state.getOrCreateChildWithName ("RPG_CUSTOM_PADS", nullptr);
+                if (safeThis->customRefs.size() < 6)
+                    safeThis->customRefs.resize (6);
+                auto padTree = safeThis->customPadsState.getOrCreateChildWithName ("PAD_" + juce::String (slot + 1), nullptr);
+                if (safeThis->customRefs[static_cast<size_t> (slot)] == nullptr)
+                    safeThis->customRefs[static_cast<size_t> (slot)] =
+                        std::make_unique<te::SourceFileReference> (*safeThis->edit, padTree, juce::Identifier ("source"));
+                safeThis->customRefs[static_cast<size_t> (slot)]->setToFile (
                     file, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
-                customButtons[slot].setButtonText (file.getFileName());
-                statusLabel.setText ("Custom pad " + juce::String (slot + 1) + " assigned",
-                                     juce::dontSendNotification);
+                safeThis->customButtons[slot].setButtonText (file.getFileName());
+                if (safeThis->onTriggerCustomPad)
+                    safeThis->onTriggerCustomPad (slot, file);
+                safeThis->statusLabel.setText ("Custom pad " + juce::String (slot + 1) + " assigned (Shift+Click to replace)",
+                                               juce::dontSendNotification);
             }
         });
 }

@@ -5,6 +5,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include "CvRackPlugins.h"
+#include "GuitarPedalPlugins.h"
 #include "HardwareRackPlugins.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalChannelPlugin.h"

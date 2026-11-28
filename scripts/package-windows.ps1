@@ -44,6 +44,9 @@ if (Test-Path "README.md") {
 if (Test-Path "docs\GHOST_KNOWLEDGE.md") {
     Copy-Item "docs\GHOST_KNOWLEDGE.md" (Join-Path $StageDir "GHOST_KNOWLEDGE.md")
 }
+if (Test-Path "docs\PLUGIN_LINKS.md") {
+    Copy-Item "docs\PLUGIN_LINKS.md" (Join-Path $StageDir "PLUGIN_LINKS.md")
+}
 
 Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -Force
 

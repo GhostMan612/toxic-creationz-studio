@@ -6,13 +6,34 @@ Voice prints are stored on-device under ~/Documents/Toxic Creationz Studio/Voice
 
 from __future__ import annotations
 
+import array
 import datetime as _dt
 import hashlib
 import json
+import re
 import shutil
 import wave
 from pathlib import Path
 from typing import Any
+
+
+_SAFE_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _validate_voice_id(voice_id: str) -> str:
+    cleaned = voice_id.strip()
+    if not _SAFE_VOICE_ID_RE.fullmatch(cleaned):
+        raise VoiceCloneError("voice_id must be 1-64 chars of [A-Za-z0-9_-]")
+    return cleaned
+
+
+def _resolve_voice_dir(root: Path, voice_id: str) -> Path:
+    safe_id = _validate_voice_id(voice_id)
+    root_resolved = root.resolve()
+    target = (root_resolved / safe_id).resolve()
+    if not target.is_relative_to(root_resolved) or target == root_resolved:
+        raise VoiceCloneError("Invalid voice_id path")
+    return target
 
 
 class VoiceCloneError(ValueError):
@@ -32,17 +53,33 @@ def _read_duration(path: Path) -> tuple[float, int, float]:
         raise VoiceCloneError(f"Reference WAV not found: {path}")
     try:
         with wave.open(str(path), "rb") as wav:
-            frames = wav.readframes(wav.getnframes())
+            nframes = wav.getnframes()
+            frames = wav.readframes(nframes)
             rate = wav.getframerate()
-            duration = wav.getnframes() / max(1, rate)
+            sampwidth = wav.getsampwidth()
+            duration = nframes / max(1, rate)
     except Exception as exc:  # pragma: no cover - corrupt fixture path
         raise VoiceCloneError(f"Invalid reference WAV: {exc}") from exc
     peak = 0.0
     if frames:
-        import array
-        pcm = array.array("h")
-        pcm.frombytes(frames)
-        peak = max((abs(v) for v in pcm), default=0) / 32768.0
+        if sampwidth == 1:
+            peak = max((abs(b - 128) for b in frames), default=0) / 128.0
+        elif sampwidth == 2:
+            pcm = array.array("h")
+            pcm.frombytes(frames)
+            peak = max((abs(v) for v in pcm), default=0) / 32768.0
+        elif sampwidth == 3:
+            vals = (
+                abs(int.from_bytes(frames[i : i + 3], "little", signed=True))
+                for i in range(0, len(frames) - 2, 3)
+            )
+            peak = max(vals, default=0) / 8388608.0
+        elif sampwidth == 4:
+            vals = (
+                abs(int.from_bytes(frames[i : i + 4], "little", signed=True))
+                for i in range(0, len(frames) - 3, 4)
+            )
+            peak = max(vals, default=0) / 2147483648.0
     return duration, rate, peak
 
 
@@ -56,8 +93,8 @@ def enroll_voice(
 ) -> dict[str, Any]:
     if consent is not True:
         raise VoiceCloneError("Explicit consent=True is required to enroll a voice")
-    voice_id = voice_id.strip()
-    if not voice_id or not name.strip():
+    voice_id = _validate_voice_id(voice_id)
+    if not name.strip():
         raise VoiceCloneError("voice_id and name are required")
 
     duration, rate, peak = _read_duration(Path(reference_wav))
@@ -69,7 +106,8 @@ def enroll_voice(
         raise VoiceCloneError("Reference WAV is silent")
 
     root = voice_prints_root(voice_prints_dir)
-    target_dir = root / voice_id
+    root.mkdir(parents=True, exist_ok=True)
+    target_dir = _resolve_voice_dir(root, voice_id)
     if target_dir.exists() and not overwrite:
         raise VoiceCloneError(f"Voice {voice_id} is already enrolled")
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -122,7 +160,7 @@ def forget_voice(
         return removed
     if not voice_id:
         raise VoiceCloneError("voice_id or delete_all is required")
-    target = root / voice_id.strip()
+    target = _resolve_voice_dir(root, voice_id)
     if not target.exists():
         raise VoiceCloneError(f"Unknown voice_id: {voice_id}")
     shutil.rmtree(target)
@@ -138,9 +176,10 @@ def generate_voice_line(
 ) -> dict[str, Any]:
     """Synthesize with a local zero-shot model only; never substitute a voice."""
     root = voice_prints_root(voice_prints_dir)
-    target = root / voice_id.strip()
+    safe_id = _validate_voice_id(voice_id)
+    target = _resolve_voice_dir(root, safe_id)
     if not (target / "voice.json").exists():
-        raise VoiceCloneError(f"Unknown voice_id: {voice_id}")
+        raise VoiceCloneError(f"Unknown voice_id: {safe_id}")
     if not text.strip():
         raise VoiceCloneError("Text is required")
 

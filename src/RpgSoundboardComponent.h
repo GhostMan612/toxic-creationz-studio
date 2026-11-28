@@ -24,9 +24,11 @@ public:
     bool keyPressed (const juce::KeyPress& key) override;
 
     std::function<void (const juce::String&, const juce::String&)> onAction;
+    std::function<void (int, const juce::File&)> onTriggerCustomPad;
 
 private:
     void chooseCustomPad (int slot);
+    void playOrAssignCustomPad (int slot);
     void triggerPad (int pad, const juce::String& sfxName);
     void setBiome (const juce::String& biome);
     void setVoice (const juce::String& preset);
@@ -35,6 +37,7 @@ private:
     int activeBiome = 0;
     juce::ValueTree customPadsState;
     std::vector<std::unique_ptr<te::SourceFileReference>> customRefs;
+    std::unique_ptr<juce::FileChooser> customChooser;
 
     juce::Label titleLabel { {}, "LIVE TABLETOP SOUNDBOARD" };
     juce::Label biomeLabel { {}, "Biome" };

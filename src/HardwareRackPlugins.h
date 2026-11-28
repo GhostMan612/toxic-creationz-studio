@@ -478,43 +478,49 @@ public:
         const double rateScale = sourceSampleRate / lastSampleRate;
         const bool stereo = sampleBuffer.getNumChannels() > 1;
 
+        const int auditionNote = pendingAuditionNote.exchange (-1);
+        auto spawnSamplerVoice = [&] (int note)
+        {
+            if (note < 24 || note > 96)
+                return;
+
+            Voice* targetVoice = nullptr;
+            double maxPos = -1.0;
+
+            for (auto& v : voices)
+            {
+                if (! v.active)
+                {
+                    targetVoice = &v;
+                    break;
+                }
+
+                if (v.pos > maxPos)
+                {
+                    maxPos = v.pos;
+                    targetVoice = &v;
+                }
+            }
+
+            if (targetVoice != nullptr)
+            {
+                *targetVoice = Voice {};
+                targetVoice->active = true;
+                targetVoice->note = note;
+                targetVoice->decimPhase = 1.0;
+            }
+        };
+
+        if (auditionNote >= 0)
+            spawnSamplerVoice (auditionNote);
+
         if (fc.bufferForMidiMessages != nullptr)
         {
             for (const auto& msg : *fc.bufferForMidiMessages)
             {
                 if (! msg.isNoteOn())
                     continue;
-
-                const int note = msg.getNoteNumber();
-
-                if (note < 24 || note > 96)
-                    continue;
-
-                Voice* targetVoice = nullptr;
-                double maxPos = -1.0;
-
-                for (auto& v : voices)
-                {
-                    if (! v.active)
-                    {
-                        targetVoice = &v;
-                        break;
-                    }
-
-                    if (v.pos > maxPos)
-                    {
-                        maxPos = v.pos;
-                        targetVoice = &v;
-                    }
-                }
-
-                if (targetVoice != nullptr)
-                {
-                    *targetVoice = Voice {};
-                    targetVoice->active = true;
-                    targetVoice->note = note;
-                    targetVoice->decimPhase = 1.0;
-                }
+                spawnSamplerVoice (msg.getNoteNumber());
             }
         }
 
@@ -620,7 +626,15 @@ public:
     juce::String getName() const override { return "12-Bit Vintage Sampler"; }
     juce::String getPluginType() override { return xmlTypeName; }
 
+    /** Monitor-only audition trigger used by the SP-1200 pad grid. */
+    void triggerAudition (int noteNumber) noexcept
+    {
+        if (noteNumber >= 24 && noteNumber <= 96)
+            pendingAuditionNote.store (noteNumber);
+    }
+
 private:
+    std::atomic<int> pendingAuditionNote { -1 };
     struct Voice
     {
         int note = 60;

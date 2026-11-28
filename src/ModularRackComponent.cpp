@@ -904,6 +904,14 @@ void ModularRackComponent::showAddMachineMenu()
     menu.addItem (24, "CV Envelope Follower");
     menu.addItem (25, "CV Step Modulator");
     menu.addItem (26, "Vocal Booth Strip");
+    menu.addItem (27, "RPG Live Soundboard");
+    menu.addSeparator();
+    menu.addSectionHeader ("Guitar Pedalboard");
+    menu.addItem (40, "Pedal: Tube Overdrive");
+    menu.addItem (41, "Pedal: Analog Chorus");
+    menu.addItem (42, "Pedal: Stereo Delay");
+    menu.addItem (43, "Pedal: Spring Reverb");
+    menu.addItem (44, "Pedal: 4x12 Cab Sim");
     menu.addSeparator();
     menu.addSectionHeader ("Character FX Macros");
     menu.addItem (30, "Radio / Comms Walkie");
@@ -954,6 +962,12 @@ void ModularRackComponent::showAddMachineMenu()
             case 24: safeThis->addMachineToRack (CvEnvelopeFollowerPlugin::xmlTypeName); break;
             case 25: safeThis->addMachineToRack (CvStepModulatorPlugin::xmlTypeName); break;
             case 26: safeThis->addMachineToRack (VocalChannelPlugin::xmlTypeName); break;
+            case 27: safeThis->addMachineToRack (RpgSoundboardPlugin::xmlTypeName); break;
+            case 40: safeThis->addMachineToRack (PedalOverdrivePlugin::xmlTypeName); break;
+            case 41: safeThis->addMachineToRack (PedalChorusPlugin::xmlTypeName); break;
+            case 42: safeThis->addMachineToRack (PedalDelayPlugin::xmlTypeName); break;
+            case 43: safeThis->addMachineToRack (PedalReverbPlugin::xmlTypeName); break;
+            case 44: safeThis->addMachineToRack (PedalCabSimPlugin::xmlTypeName); break;
             case 30: case 31: case 32: case 33:
             {
                 if (safeThis->edit == nullptr)

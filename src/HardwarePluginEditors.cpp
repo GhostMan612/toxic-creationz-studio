@@ -32,6 +32,55 @@ HardwareEditorBase::HardwareEditorBase (te::Plugin& targetPlugin, juce::String f
     titleLabel.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
     titleLabel.setColour (juce::Label::textColourId, accentColour);
     addAndMakeVisible (titleLabel);
+
+    presetCombo.setTextWhenNothingSelected ("Presets...");
+    for (const auto& name : PluginPresetManager::getFactoryPresetNames (plugin))
+        presetCombo.addItem (name, presetCombo.getNumItems() + 1);
+    for (const auto& userFile : PluginPresetManager::listUserPresetFiles (plugin))
+        presetCombo.addItem ("User: " + userFile.getFileNameWithoutExtension(), presetCombo.getNumItems() + 1);
+    presetCombo.onChange = [this]
+    {
+        const auto chosen = presetCombo.getText();
+        if (chosen.startsWith ("User: "))
+        {
+            const auto name = chosen.fromFirstOccurrenceOf ("User: ", false, false);
+            for (const auto& f : PluginPresetManager::listUserPresetFiles (plugin))
+                if (f.getFileNameWithoutExtension() == name)
+                {
+                    PluginPresetManager::loadPresetFromFile (plugin, f);
+                    break;
+                }
+        }
+        else if (chosen.isNotEmpty())
+        {
+            PluginPresetManager::applyFactoryPreset (plugin, chosen);
+        }
+    };
+    addAndMakeVisible (presetCombo);
+
+    savePresetButton.onClick = [this]
+    {
+        const auto dir = PluginPresetManager::getUserPresetsDirectory (plugin.getPluginType());
+        dir.createDirectory();
+        presetChooser = std::make_unique<juce::FileChooser> ("Save Hardware Preset", dir.getNonexistentChildFile ("Preset", ".trkpreset", false), "*.trkpreset");
+        auto safe = juce::Component::SafePointer<HardwareEditorBase> (this);
+        presetChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+            [safe] (const juce::FileChooser& fc)
+            {
+                if (safe == nullptr) return;
+                auto f = fc.getResult();
+                if (f != juce::File())
+                {
+                    if (! f.hasFileExtension (".trkpreset"))
+                        f = f.withFileExtension (".trkpreset");
+                    if (PluginPresetManager::savePresetToFile (safe->plugin, f))
+                        safe->presetCombo.addItem ("User: " + f.getFileNameWithoutExtension(),
+                                                   safe->presetCombo.getNumItems() + 1);
+                }
+            });
+    };
+    addAndMakeVisible (savePresetButton);
+
     startTimerHz (30);
     setSize (width, height);
 }
@@ -39,6 +88,9 @@ HardwareEditorBase::HardwareEditorBase (te::Plugin& targetPlugin, juce::String f
 HardwareEditorBase::~HardwareEditorBase()
 {
     stopTimer();
+    presetCombo.onChange = nullptr;
+    savePresetButton.onClick = nullptr;
+    presetChooser.reset();
     for (auto& knob : knobs)
         if (knob.slider != nullptr) knob.slider->onValueChange = nullptr;
     for (auto& pad : pads)
@@ -196,7 +248,9 @@ void HardwareEditorBase::paint (juce::Graphics& g)
 
 void HardwareEditorBase::resized()
 {
-    titleLabel.setBounds (10, 4, getWidth() - 20, 22);
+    titleLabel.setBounds (10, 4, juce::jmax (120, getWidth() - 280), 22);
+    presetCombo.setBounds (getWidth() - 262, 4, 188, 20);
+    savePresetButton.setBounds (getWidth() - 68, 4, 58, 20);
 }
 
 void HardwareEditorBase::timerCallback()
@@ -350,7 +404,11 @@ VintageSamplerEditor::VintageSamplerEditor (te::Plugin& p)
         juce::String label = juce::String (note);
         addPad (label, 20 + (i % 4) * 110, 172 + (i / 4) * 44, 100, 36,
                 amber.withAlpha (i % 5 == 0 ? 0.75f : 0.45f),
-                [note]() { juce::ignoreUnused (note); });
+                [this, note]()
+                {
+                    if (auto* sampler = dynamic_cast<VintageSamplerPlugin*> (&plugin))
+                        sampler->triggerAudition (note);
+                });
     }
 }
 
@@ -529,21 +587,7 @@ VocalChannelEditor::VocalChannelEditor (te::Plugin& p)
     addKnob ("deEssAmount", "DE-ESS AMT", 356, 52, 68);
     addKnob ("ceilingDb", "CEILING", 440, 52, 68);
     addKnob ("outputGainDb", "OUTPUT", 524, 52, 68);
-
-    addAndMakeVisible (presetCombo);
-    presetCombo.setBounds (20, 168, 260, 26);
-    for (const auto& name : PluginPresetManager::getFactoryPresetNames (plugin))
-        presetCombo.addItem (name, presetCombo.getNumItems() + 1);
-    presetCombo.onChange = [this]
-    {
-        PluginPresetManager::applyFactoryPreset (plugin, presetCombo.getText());
-    };
-    addMeterLabel ("LIMITER GR", 300, 168, 300);
-}
-
-VocalChannelEditor::~VocalChannelEditor()
-{
-    presetCombo.onChange = nullptr;
+    addMeterLabel ("LIMITER GR", 20, 168, 280);
 }
 
 void VocalChannelEditor::paint (juce::Graphics& g)

@@ -62,6 +62,14 @@
   UVR5 model discovery/reuse, one-shot song-to-MIDI deconstruction MCP tools and
   an AI Brain settings dialog that never writes secrets into `te::Edit`; Python
   79/79.
+- Phase 16 Guitar Tablature Roll & Digital Pedalboard (WO-033) + Full Repo De-Stubbing Sweep
+  complete on `dev/v1.9-guitar-suite` (`v1.9.0`): platform-neutral Viterbi six-string solver
+  with six tunings and graphical 6-string + ASCII tab roll, five zero-allocation native
+  stompboxes (`getBusses()` stereo routing + rack/mixer/preset wiring), hardened Python
+  voice/identify workers, real `AudioIODeviceCallback` monitor output for `UiSoundService`
+  + `AdrCueGenerator`, persisted `AiBrainSettingsComponent`, race-free `GhostBrain`, repaired
+  `GhostTutor`/`RpgSoundboard`/`VintageSamplerEditor` SP-1200 pads, and `PluginLinksComponent`
+  button layout + `PLUGIN_LINKS.md` packaging; Python 84/84.
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android

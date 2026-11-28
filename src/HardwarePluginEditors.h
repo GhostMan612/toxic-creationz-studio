@@ -63,6 +63,9 @@ protected:
     std::vector<std::unique_ptr<juce::Label>> meterLabels;
     std::vector<juce::Colour> dividerColours;
     juce::Label titleLabel;
+    juce::ComboBox presetCombo;
+    juce::TextButton savePresetButton { "Save" };
+    std::unique_ptr<juce::FileChooser> presetChooser;
     int panelWidth = 640, panelHeight = 320;
 
 private:
@@ -124,10 +127,8 @@ class VocalChannelEditor : public HardwareEditorBase
 {
 public:
     explicit VocalChannelEditor (te::Plugin& p);
-    ~VocalChannelEditor() override;
     void paint (juce::Graphics& g) override;
 private:
     void updateMeters() override;
     float limiterGrDb = 0.0f;
-    juce::ComboBox presetCombo;
 };

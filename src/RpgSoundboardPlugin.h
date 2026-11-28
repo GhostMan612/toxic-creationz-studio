@@ -233,8 +233,10 @@ public:
         {
             fadePos = juce::jmin (1.0, fadePos + fadeStep);
             const float blend = static_cast<float> (fadePos * fadePos * (3.0 - 2.0 * fadePos));
-            const float from = ambientSample (previousBiome, moodDrive);
-            const float to = ambientSample (targetBiome, moodDrive);
+            phase += 0.0007;
+            const double biomePhase = phase;
+            const float from = ambientSample (previousBiome, biomePhase, moodDrive);
+            const float to = ambientSample (targetBiome, biomePhase, moodDrive);
             float sample = (from * (1.0f - blend) + to * blend) * ambientGain * 0.45f;
 
             for (auto& voice : voices)
@@ -302,10 +304,8 @@ private:
         return static_cast<float> (std::pow (2.0, semitones / 12.0));
     }
 
-    float ambientSample (int biome, float moodDrive) noexcept
+    float ambientSample (int biome, double t, float moodDrive) noexcept
     {
-        phase += 0.0007;
-        const double t = phase;
         const float n = noise();
         switch (biome)
         {

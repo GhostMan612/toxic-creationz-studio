@@ -68,6 +68,8 @@ add_library(tcs_core STATIC
     src/GameAssetExporter.cpp
     src/MusicTheoryEngine.cpp
     src/RpgSoundboardPlugin.cpp
+    src/GuitarTabSolver.h
+    src/GuitarPedalPlugins.h
 )
 target_include_directories(tcs_core PUBLIC src)
 target_compile_options(tcs_core PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
@@ -165,6 +167,7 @@ if(TCS_BUILD_DESKTOP_APP)
         src/GhostWalkthroughs.h
         src/GhostTutorComponent.h
         src/GhostTutorComponent.cpp
+        src/GuitarTabRollComponent.h
         src/UiSoundService.h
         src/UiSoundService.cpp
         src/PluginLinksComponent.h

@@ -428,6 +428,10 @@ bool RecordingManager::commitRecordedAudioTake (te::Edit& targetEdit,
     {
         waveClip->getSourceFileReference().setToFile (
             takeFile, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
+        const double startBeatClamped = std::max (0.0, startBeat);
+        const double endBeat = std::max (startBeatClamped + 0.01,
+                                         targetEdit.tempoSequence.toBeats (endTime).inBeats());
+        addRecordedTake (targetEdit, track, takeFile, startBeatClamped, endBeat, false);
         inserted = true;
     }
 
@@ -558,6 +562,28 @@ bool RecordingManager::selectActiveTake (te::Edit& edit, te::AudioTrack& track,
     auto& um = edit.getUndoManager();
     um.beginNewTransaction ("Select Active Take");
     lane.setProperty (kActiveProp, takeIndex, &um);
+
+    const auto activeTakeNode = lane.getChild (takeIndex);
+    const juce::File takeFile (activeTakeNode.getProperty (kFileProp).toString());
+    if (takeFile.existsAsFile())
+    {
+        const double laneStart = static_cast<double> (lane.getProperty (kStartProp, 0.0));
+        const double laneEnd   = static_cast<double> (lane.getProperty (kEndProp, laneStart + 4.0));
+        for (auto* clip : track.getClips())
+        {
+            if (auto* waveClip = dynamic_cast<te::WaveAudioClip*> (clip))
+            {
+                const double clipStart = edit.tempoSequence.toBeats (waveClip->getPosition().getStart()).inBeats();
+                const double clipEnd   = edit.tempoSequence.toBeats (waveClip->getPosition().getEnd()).inBeats();
+                if (clipEnd > laneStart - 0.1 && clipStart < laneEnd + 0.1)
+                {
+                    waveClip->setName (takeFile.getFileNameWithoutExtension());
+                    waveClip->getSourceFileReference().setToFile (
+                        takeFile, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
+                }
+            }
+        }
+    }
     return true;
 }
 

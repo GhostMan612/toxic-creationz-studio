@@ -39,7 +39,7 @@ public:
     juce::String getModel() const { return model; }
 
 private:
-    void run (juce::String question, juce::String prompt, Callback callback);
+    void run (juce::String question, juce::String prompt, juce::String modelCopy, Callback callback);
 
     std::thread worker;
     static std::atomic<bool> headless;
