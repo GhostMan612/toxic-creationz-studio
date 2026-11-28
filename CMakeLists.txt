@@ -70,6 +70,7 @@ add_library(tcs_core STATIC
     src/RpgSoundboardPlugin.cpp
     src/GuitarTabSolver.h
     src/GuitarPedalPlugins.h
+    src/FxFingerprintAnalyzer.h
 )
 target_include_directories(tcs_core PUBLIC src)
 target_compile_options(tcs_core PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})

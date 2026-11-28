@@ -18,6 +18,7 @@
 #include "SfxForgeEngine.h"
 #include "VocalChannelPlugin.h"
 #include "WaveformEditorComponent.h"
+#include "FxFingerprintAnalyzer.h"
 
 #include <algorithm>
 #include <array>
@@ -3500,6 +3501,109 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         auto* res = new juce::DynamicObject();
         res->setProperty ("track_index", trackIdx);
         res->setProperty ("preset", preset);
+        res->setProperty ("plugins_inserted", inserted);
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    // WO-034: audio.analyze_fx_chain / audio.replicate_fx_chain
+    if (method == "audio.analyze_fx_chain")
+    {
+        juce::File targetFile;
+        const juce::String rawPath = params.getProperty ("file_path", "").toString().trim();
+        if (rawPath.isNotEmpty())
+        {
+            targetFile = juce::File (rawPath);
+        }
+        else
+        {
+            const int trackIdx = static_cast<int> (params.getProperty ("track_index", 0));
+            const int clipIdx  = static_cast<int> (params.getProperty ("clip_index", 0));
+            auto tracks = te::getAudioTracks (*edit);
+            if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+                return makeErrorResponse (id, -32602, "Invalid track_index");
+            int seen = 0;
+            for (auto* clip : tracks[trackIdx]->getClips())
+            {
+                if (auto* wc = dynamic_cast<te::WaveAudioClip*> (clip))
+                {
+                    if (seen == clipIdx)
+                    {
+                        targetFile = wc->getSourceFileReference().getFile();
+                        break;
+                    }
+                    ++seen;
+                }
+            }
+        }
+
+        if (! targetFile.existsAsFile())
+            return makeErrorResponse (id, -32602, "Audio file not found for FX analysis");
+
+        const auto fx = tcs::FxFingerprintAnalyzer::analyzeWavFile (targetFile);
+        juce::Array<juce::var> suggested;
+        for (const auto& s : fx.suggestedPlugins)
+            suggested.add (juce::String (s));
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("valid", fx.valid);
+        res->setProperty ("sample_rate", fx.sampleRate);
+        res->setProperty ("duration_sec", fx.durationSec);
+        res->setProperty ("rms_db", static_cast<double> (fx.rmsDb));
+        res->setProperty ("peak_db", static_cast<double> (fx.peakDb));
+        res->setProperty ("crest_factor_db", static_cast<double> (fx.crestFactorDb));
+        res->setProperty ("stereo_width", static_cast<double> (fx.stereoWidth));
+        res->setProperty ("low_energy_ratio", static_cast<double> (fx.lowEnergyRatio));
+        res->setProperty ("mid_energy_ratio", static_cast<double> (fx.midEnergyRatio));
+        res->setProperty ("high_energy_ratio", static_cast<double> (fx.highEnergyRatio));
+        res->setProperty ("saturation_index", static_cast<double> (fx.saturationIndex));
+        res->setProperty ("estimated_rt60_sec", static_cast<double> (fx.estimatedRt60Sec));
+        res->setProperty ("detected_delay_ms", static_cast<double> (fx.detectedDelayMs));
+        res->setProperty ("delay_confidence", static_cast<double> (fx.delayConfidence));
+        res->setProperty ("suggested_plugins", juce::var (suggested));
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    if (method == "audio.replicate_fx_chain")
+    {
+        const int trackIdx = static_cast<int> (params.getProperty ("track_index", -1));
+        auto tracks = te::getAudioTracks (*edit);
+        if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+            return makeErrorResponse (id, -32602, "Invalid track_index");
+
+        const auto* chainArr = params.getProperty ("chain", juce::var()).getArray();
+        if (chainArr == nullptr || chainArr->isEmpty())
+            return makeErrorResponse (id, -32602, "chain array is required");
+
+        auto* track = tracks[trackIdx];
+        edit->getUndoManager().beginNewTransaction ("MCP Replicate FX Chain");
+        int inserted = 0;
+
+        for (const auto& entry : *chainArr)
+        {
+            const juce::String ptype = entry.getProperty ("plugin_type", "").toString().trim();
+            if (ptype.isEmpty())
+                continue;
+            if (auto plugin = edit->getPluginCache().createNewPlugin (ptype, {}))
+            {
+                if (const auto* paramObj = entry.getProperty ("params", juce::var()).getDynamicObject())
+                {
+                    for (const auto& kv : paramObj->getProperties())
+                    {
+                        if (auto ap = plugin->getAutomatableParameterByID (kv.name.toString()))
+                            ap->setParameter (static_cast<float> (static_cast<double> (kv.value)), juce::sendNotification);
+                    }
+                }
+                track->pluginList.insertPlugin (plugin,
+                    getInsertIndexBeforeTerminalPlugins (*track), nullptr);
+                ++inserted;
+            }
+        }
+
+        if (onEditMutatedByRpc)
+            onEditMutatedByRpc ("MCP replicated FX chain (" + juce::String (inserted) + " plugins)");
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("track_index", trackIdx);
         res->setProperty ("plugins_inserted", inserted);
         return makeResultResponse (id, juce::var (res));
     }

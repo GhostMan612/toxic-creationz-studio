@@ -11,6 +11,7 @@
 #include "BgmGeneratorComponent.h"
 #include "DawIpcServer.h"
 #include "WaveformEditorComponent.h"
+#include "FxFingerprintAnalyzer.h"
 #include "MixdownExporter.h"
 #include "MidiKeyboardDock.h"
 #include "RecordingManager.h"

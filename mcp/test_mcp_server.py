@@ -1529,6 +1529,58 @@ class McpWorkerTests(unittest.TestCase):
             with self.assertRaises(vc.VoiceCloneError):
                 vc.forget_voice("../escape", voice_prints_dir=tmp)
 
+    def test_wo034_build_fx_replication_plan_thresholds(self) -> None:
+        import riff_remixer as rr
+
+        plan = rr.build_fx_replication_plan({
+            "saturation_index": 0.6,
+            "crest_factor_db": 5.5,
+            "stereo_width": 0.4,
+            "detected_delay_ms": 220.0,
+            "delay_confidence": 0.7,
+            "estimated_rt60_sec": 1.1,
+            "high_energy_ratio": 0.35,
+        })
+        types = [step["plugin_type"] for step in plan["chain"]]
+        self.assertIn("tcs_pedal_overdrive", types)
+        self.assertIn("tcs_sidechain_comp", types)
+        self.assertIn("tcs_pedal_chorus", types)
+        self.assertIn("tcs_pedal_delay", types)
+        self.assertIn("tcs_pedal_reverb", types)
+
+    def test_wo034_plan_riff_remix_clamps_bounds(self) -> None:
+        import riff_remixer as rr
+
+        plan = rr.plan_riff_remix(key="A", scale="dorian", bpm=999.0, bars=2, seed=99)
+        self.assertEqual(plan["rpc_method"], "midi.generate_song_arrangement")
+        self.assertEqual(plan["params"]["bpm"], 200.0)
+        self.assertEqual(plan["params"]["bars"], 8)
+
+    def test_wo034_reverse_engineer_fx_chain_wrapper(self) -> None:
+        srv = _load_daw_mcp_server()
+        fp = {"saturation_index": 0.4, "crest_factor_db": 10.0, "detected_delay_ms": 0.0,
+              "delay_confidence": 0.0, "estimated_rt60_sec": 0.2, "stereo_width": 0.1}
+        mock_rpc = AsyncMock(side_effect=[fp, {"track_index": 0, "plugins_inserted": 1}])
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.reverse_engineer_fx_chain(0, "/tmp/stem.wav"))
+        self.assertEqual(res["applied"]["plugins_inserted"], 1)
+        self.assertEqual(mock_rpc.await_args_list[0].args[0], "audio.analyze_fx_chain")
+        self.assertEqual(mock_rpc.await_args_list[1].args[0], "audio.replicate_fx_chain")
+
+    def test_wo034_remix_from_snatched_riff_wrapper(self) -> None:
+        import tempfile, wave
+        srv = _load_daw_mcp_server()
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_p = Path(tmp) / "riff.wav"
+            with wave.open(str(wav_p), "wb") as wf:
+                wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000)
+                wf.writeframes((1000).to_bytes(2, "little", signed=True) * 4000)
+            mock_rpc = AsyncMock(return_value={"total_notes": 48})
+            with patch.object(srv, "send_daw_rpc", mock_rpc):
+                res = asyncio.run(srv.remix_from_snatched_riff(str(wav_p), "trap_dark", 16, 12))
+            self.assertEqual(res["arrangement"]["total_notes"], 48)
+            self.assertEqual(mock_rpc.await_args.args[0], "midi.generate_song_arrangement")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ namespace core
         juce::String pedalDelay;
         juce::String pedalReverb;
         juce::String pedalCabSim;
+        juce::String fxAnalyzer;
 
         bool complete() const noexcept
         {
@@ -27,7 +28,8 @@ namespace core
                 && sidechain.isNotEmpty() && vocal.isNotEmpty() && transcriber.isNotEmpty()
                 && guitarTab.isNotEmpty() && pedalOverdrive.isNotEmpty()
                 && pedalChorus.isNotEmpty() && pedalDelay.isNotEmpty()
-                && pedalReverb.isNotEmpty() && pedalCabSim.isNotEmpty();
+                && pedalReverb.isNotEmpty() && pedalCabSim.isNotEmpty()
+                && fxAnalyzer.isNotEmpty();
         }
     };
 

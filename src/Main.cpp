@@ -17,6 +17,7 @@
 #include "AiBrainSettingsComponent.h"
 #include "GuitarTabSolver.h"
 #include "GuitarPedalPlugins.h"
+#include "FxFingerprintAnalyzer.h"
 #include "SfxForgeEngine.h"
 #include "StudioPluginWindow.h"
 #include "VocalChannelPlugin.h"
@@ -5332,6 +5333,84 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         std::cout << "[SMOKE_TEST] WO-033 six-string tab & five native pedals PASS" << std::endl;
+    }
+
+    //===========================================================================
+    // WO-034: FX Chain Fingerprint Analyzer & Native FX Replicator
+    //===========================================================================
+    {
+        const auto fxWav = tempDir.getChildFile ("aidaw_wo034_fx_probe.wav");
+        constexpr int sr = 44100;
+        constexpr int len = sr; // 1.0 s
+        const int echoDelay = static_cast<int> (0.22 * sr); // 220 ms
+        juce::AudioBuffer<float> probe (2, len);
+        probe.clear();
+        for (int i = 0; i < len; ++i)
+        {
+            const float env = (i < 3500) ? 1.0f : 0.0f;
+            float dry = env * std::tanh (6.0f * std::sin (juce::MathConstants<float>::twoPi * 220.0f * static_cast<float> (i) / sr));
+            float echo = (i >= echoDelay && (i - echoDelay) < 3500)
+                ? 0.55f * std::tanh (6.0f * std::sin (juce::MathConstants<float>::twoPi * 220.0f * static_cast<float> (i - echoDelay) / sr))
+                : 0.0f;
+            probe.setSample (0, i, juce::jlimit (-1.0f, 1.0f, dry + echo));
+            probe.setSample (1, i, juce::jlimit (-1.0f, 1.0f, (dry + echo) * 0.65f));
+        }
+        fxWav.deleteFile();
+        {
+            juce::WavAudioFormat wavFmt;
+            if (auto stream = std::unique_ptr<juce::OutputStream> (fxWav.createOutputStream()))
+            {
+                auto opts = juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2).withBitsPerSample (16);
+                if (auto writer = wavFmt.createWriterFor (stream, opts))
+                    writer->writeFromAudioSampleBuffer (probe, 0, len);
+            }
+        }
+
+        const auto fp = tcs::FxFingerprintAnalyzer::analyzeWavFile (fxWav);
+        if (! fp.valid || fp.saturationIndex <= 0.25f || std::abs (fp.detectedDelayMs - 220.0f) > 30.0f)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-034 FX fingerprint mismatch sat=" << fp.saturationIndex
+                      << " delayMs=" << fp.detectedDelayMs << std::endl;
+            return 1;
+        }
+
+        juce::Array<juce::var> chain;
+        for (const char* ptype : { "tcs_pedal_overdrive", "tcs_pedal_delay" })
+        {
+            auto* step = new juce::DynamicObject();
+            step->setProperty ("plugin_type", ptype);
+            chain.add (juce::var (step));
+        }
+        auto* params = new juce::DynamicObject();
+        params->setProperty ("track_index", 0);
+        params->setProperty ("chain", juce::var (chain));
+        auto* req = new juce::DynamicObject();
+        req->setProperty ("jsonrpc", "2.0");
+        req->setProperty ("id", 340);
+        req->setProperty ("method", "audio.replicate_fx_chain");
+        req->setProperty ("params", juce::var (params));
+        juce::var parsed;
+        const auto resp = app.ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (req), true));
+        const int inserted = juce::JSON::parse (resp, parsed).wasOk()
+            ? static_cast<int> (parsed["result"].getProperty ("plugins_inserted", 0)) : 0;
+        if (inserted != 2)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-034 replicate_fx_chain inserted " << inserted << std::endl;
+            return 1;
+        }
+
+        const auto fxSession = tempDir.getChildFile ("aidaw_wo034_fx.tracktionedit");
+        app.currentEditFile = fxSession;
+        app.sessionUntitled = false;
+        app.saveSession();
+        if (! app.loadSessionFromFileSafely (fxSession))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-034 session reload failed" << std::endl;
+            return 1;
+        }
+        fxSession.deleteFile();
+        fxWav.deleteFile();
+        std::cout << "[SMOKE_TEST] WO-034 FX fingerprint & chain replication PASS" << std::endl;
     }
 
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
