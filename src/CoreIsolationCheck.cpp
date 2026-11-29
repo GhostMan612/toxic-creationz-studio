@@ -16,6 +16,7 @@
 #include "VocalChannelPlugin.h"
 #include "FxFingerprintAnalyzer.h"
 #include "MixCdBlender.h"
+#include "VocalPitchTunerPlugins.h"
 
 namespace tcs
 {
@@ -38,6 +39,7 @@ namespace core
         ids.pedalCabSim    = PedalCabSimPlugin::xmlTypeName;
         ids.fxAnalyzer     = "FxFingerprintAnalyzer";
         ids.mixCdBlender   = "MixCdBlender";
+        ids.autoPitch      = AutoPitchPlugin::xmlTypeName;
         return ids;
     }
 }

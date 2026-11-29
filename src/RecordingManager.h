@@ -5,6 +5,7 @@
 #include <juce_core/juce_core.h>
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <deque>
 #include <functional>
 #include <map>
 #include <vector>
@@ -46,6 +47,8 @@ public:
 
     // Live MIDI capture for Virtual MIDI / MidiKeyboardDock during recording
     void captureLiveMidiMessage (const juce::MidiMessage& msg, double beatOverride = -1.0);
+    int commitRetrospectiveMidi (te::Edit& targetEdit, int trackIndex = -1);
+    int getRetrospectiveNoteCount() const noexcept { return static_cast<int> (retrospectiveNotes.size()); }
 
     // Non-destructive audio take writer & WaveAudioClip committer
     static bool commitRecordedAudioTake (te::Edit& edit,
@@ -130,6 +133,8 @@ private:
 
     std::map<int, PendingMidiNote> activeNotesByPitch;
     std::vector<PendingMidiNote> completedNotes;
+    std::map<int, PendingMidiNote> retroActiveByPitch;
+    std::deque<PendingMidiNote> retrospectiveNotes;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RecordingManager)
 };

@@ -24,6 +24,7 @@
 #include "AiBrainSettingsComponent.h"
 #include "GuitarPedalPlugins.h"
 #include "GuitarTabRollComponent.h"
+#include "StepSequencerComponent.h"
 #include "ScriptPrompterComponent.h"
 #include "AdrCueGenerator.h"
 #include "StudioLookAndFeel.h"
@@ -132,6 +133,7 @@ private:
     GhostTutorComponent ghostTutorComponent;
     GuitarTabRollComponent guitarTabRoll;
     MixCdBlenderComponent mixCdBlenderComponent;
+    StepSequencerComponent stepSequencerComponent;
     tcs::ui::UiSoundService uiSoundService;
 
     struct StudioMonitorCallback : public juce::AudioIODeviceCallback
@@ -207,6 +209,7 @@ private:
     juce::TextButton undoButton        { "Undo" };
     juce::TextButton redoButton        { "Redo" };
     juce::TextButton playButton        { "Play" };
+    juce::TextButton rtzButton         { "|<" };
     juce::TextButton stopButton        { "Stop" };
     juce::TextButton recordButton      { "Rec" };
     juce::TextButton loopToggleButton  { "Loop" };
@@ -230,6 +233,8 @@ private:
     juce::TextButton rpgBoardPlaceholder   { "RPG Board" };
     juce::TextButton ghostToggleButton     { "GHOST" };
     juce::TextButton mixCdToggleButton     { "MixCD" };
+    juce::TextButton stepsToggleButton     { "Steps" };
+    juce::TextButton captureMidiButton     { "Cap MIDI" };
     WorkspaceMode workspaceMode = WorkspaceMode::studio;
     juce::TextButton audioSettingsButton { "Audio Settings" };
     juce::Slider bpmSlider;

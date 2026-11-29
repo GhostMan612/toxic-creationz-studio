@@ -22,6 +22,7 @@ namespace core
         juce::String pedalCabSim;
         juce::String fxAnalyzer;
         juce::String mixCdBlender;
+        juce::String autoPitch;
 
         bool complete() const noexcept
         {
@@ -30,7 +31,8 @@ namespace core
                 && guitarTab.isNotEmpty() && pedalOverdrive.isNotEmpty()
                 && pedalChorus.isNotEmpty() && pedalDelay.isNotEmpty()
                 && pedalReverb.isNotEmpty() && pedalCabSim.isNotEmpty()
-                && fxAnalyzer.isNotEmpty() && mixCdBlender.isNotEmpty();
+                && fxAnalyzer.isNotEmpty() && mixCdBlender.isNotEmpty()
+                && autoPitch.isNotEmpty();
         }
     };
 

@@ -776,6 +776,58 @@ void ModularRackComponent::rebuildFromRack()
                 target->showWindowExplicitly();
         };
 
+        view->onDragMove = [this, itemID] (NodeView& nv, juce::Point<int> topLeft)
+        {
+            const auto ca = getCanvasArea();
+            const int x = juce::jlimit (padX, std::max (padX, ca.getWidth() - nv.getWidth() - padX), topLeft.x);
+            const int y = juce::jlimit (padY, std::max (padY, ca.getHeight() - nv.getHeight() - padY), topLeft.y);
+            nv.setTopLeftPosition (x, y);
+            const int idx = findNodeIndex (itemID);
+            if (idx >= 0)
+                nodes.getReference (idx).rect.setPosition (static_cast<float> (x), static_cast<float> (y));
+            repaint();
+        };
+
+        view->onDragCommit = [this, itemID] (NodeView& nv, juce::Point<int> topLeft)
+        {
+            if (selectedRack == nullptr)
+                return;
+            const auto ca = getCanvasArea();
+            const int usableW = juce::jmax (1, ca.getWidth() - nodeWidth - padX * 2);
+            const int usableH = juce::jmax (1, ca.getHeight() - nv.getHeight() - padY * 2);
+            const float normX = juce::jlimit (0.02f, 0.96f, static_cast<float> (topLeft.x - padX) / static_cast<float> (usableW));
+            const float normY = juce::jlimit (0.02f, 0.96f, static_cast<float> (topLeft.y - padY) / static_cast<float> (usableH));
+            const int idx = selectedRack->getPlugins().indexOf (selectedRack->getPluginForID (itemID));
+            if (idx >= 0)
+                selectedRack->setPluginPosition (idx, { normX, normY });
+        };
+
+        view->onDelete = [this, itemID] (NodeView&)
+        {
+            if (selectedRack == nullptr)
+                return;
+            if (auto* target = selectedRack->getPluginForID (itemID))
+            {
+                if (edit != nullptr)
+                    edit->getUndoManager().beginNewTransaction ("Remove Rack Module");
+                target->deleteFromParent();
+                selectedRack->checkConnections();
+                rebuildFromRack();
+                repaint();
+            }
+        };
+
+        view->onBypass = [this, itemID] (NodeView&)
+        {
+            if (selectedRack == nullptr)
+                return;
+            if (auto* target = selectedRack->getPluginForID (itemID))
+            {
+                target->setEnabled (! target->isEnabled());
+                repaint();
+            }
+        };
+
         nodesContainer.addAndMakeVisible (view.release());
     }
 
@@ -904,6 +956,7 @@ void ModularRackComponent::showAddMachineMenu()
     menu.addItem (24, "CV Envelope Follower");
     menu.addItem (25, "CV Step Modulator");
     menu.addItem (26, "Vocal Booth Strip");
+    menu.addItem (28, "Auto-Pitch Tuner");
     menu.addItem (27, "RPG Live Soundboard");
     menu.addSeparator();
     menu.addSectionHeader ("Guitar Pedalboard");
@@ -962,6 +1015,7 @@ void ModularRackComponent::showAddMachineMenu()
             case 24: safeThis->addMachineToRack (CvEnvelopeFollowerPlugin::xmlTypeName); break;
             case 25: safeThis->addMachineToRack (CvStepModulatorPlugin::xmlTypeName); break;
             case 26: safeThis->addMachineToRack (VocalChannelPlugin::xmlTypeName); break;
+            case 28: safeThis->addMachineToRack (AutoPitchPlugin::xmlTypeName); break;
             case 27: safeThis->addMachineToRack (RpgSoundboardPlugin::xmlTypeName); break;
             case 40: safeThis->addMachineToRack (PedalOverdrivePlugin::xmlTypeName); break;
             case 41: safeThis->addMachineToRack (PedalChorusPlugin::xmlTypeName); break;
@@ -1140,11 +1194,23 @@ void ModularRackComponent::NodeView::paint (juce::Graphics& g)
     const auto bgCol = (role == NodeRole::cvSource)
                            ? cvNodeColour
                            : (role == NodeRole::instrument ? synthNodeColour : audioNodeColour);
-    g.fillAll (bgCol);
+    g.fillAll (plugin.isEnabled() ? bgCol : bgCol.darker (0.55f));
     g.setColour (juce::Colours::black.withAlpha (0.25f));
     g.drawRect (getLocalBounds().toFloat(), 1.0f);
 
-    // Rack-ear screw heads on every module card.
+    // Header actions: [B] bypass and [X] delete
+    const juce::Rectangle<float> bypassBtn (static_cast<float> (getWidth() - 38), 3.0f, 15.0f, 14.0f);
+    const juce::Rectangle<float> delBtn    (static_cast<float> (getWidth() - 20), 3.0f, 15.0f, 14.0f);
+    g.setColour (plugin.isEnabled() ? juce::Colour (0xff2d3748) : juce::Colour (0xffd97706));
+    g.fillRoundedRectangle (bypassBtn, 2.5f);
+    g.setColour (juce::Colour (0xff991b1b));
+    g.fillRoundedRectangle (delBtn, 2.5f);
+    g.setColour (juce::Colours::white);
+    g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
+    g.drawText ("B", bypassBtn, juce::Justification::centred);
+    g.drawText ("X", delBtn, juce::Justification::centred);
+
+    // Rack-ear screw heads on left/right edges.
     for (int sx = 0; sx < 2; ++sx)
     {
         const auto screw = juce::Rectangle<float> (4.0f + sx * (getWidth() - 12.0f), 4.0f, 5.0f, 5.0f);
@@ -1155,9 +1221,9 @@ void ModularRackComponent::NodeView::paint (juce::Graphics& g)
                     screw.getRight() - 1.0f, screw.getCentreY(), 1.0f);
     }
 
-    g.setColour (juce::Colours::white);
-    g.setFont (juce::Font (juce::FontOptions (12.5f, juce::Font::bold)));
-    g.drawText (name, 6, 3, getWidth() - 12, 18, juce::Justification::centredLeft, true);
+    g.setColour (plugin.isEnabled() ? juce::Colours::white : juce::Colour (0xff94a3b8));
+    g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+    g.drawText (name, 10, 3, getWidth() - 52, 16, juce::Justification::centredLeft, true);
 
     juce::StringArray ins, outs;
     plugin.getChannelNames (&ins, &outs);
@@ -1196,8 +1262,43 @@ void ModularRackComponent::NodeView::paint (juce::Graphics& g)
 
 void ModularRackComponent::NodeView::mouseDown (const juce::MouseEvent& e)
 {
+    const juce::Rectangle<int> bypassBtn (getWidth() - 38, 3, 15, 14);
+    const juce::Rectangle<int> delBtn    (getWidth() - 20, 3, 15, 14);
+    if (delBtn.contains (e.getPosition()) && onDelete)
+    {
+        onDelete (*this);
+        return;
+    }
+    if (bypassBtn.contains (e.getPosition()) && onBypass)
+    {
+        onBypass (*this);
+        return;
+    }
+    if (e.y < 22 && e.mods.isLeftButtonDown() && onDragMove != nullptr)
+    {
+        draggingCard = true;
+        dragAnchor = e.getPosition();
+    }
     if (onClick)
         onClick (*this, e);
+}
+
+void ModularRackComponent::NodeView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! draggingCard || onDragMove == nullptr)
+        return;
+    const auto parentPos = e.getEventRelativeTo (getParentComponent()).getPosition();
+    onDragMove (*this, parentPos - dragAnchor);
+}
+
+void ModularRackComponent::NodeView::mouseUp (const juce::MouseEvent&)
+{
+    if (draggingCard)
+    {
+        draggingCard = false;
+        if (onDragCommit != nullptr)
+            onDragCommit (*this, getPosition());
+    }
 }
 
 void ModularRackComponent::NodeView::mouseDoubleClick (const juce::MouseEvent&)

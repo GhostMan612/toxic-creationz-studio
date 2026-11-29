@@ -9,6 +9,7 @@
 #include "HardwareRackPlugins.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalChannelPlugin.h"
+#include "VocalPitchTunerPlugins.h"
 
 namespace te = tracktion::engine;
 

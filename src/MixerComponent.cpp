@@ -7,6 +7,7 @@
 #include "RpgSoundboardPlugin.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalChannelPlugin.h"
+#include "VocalPitchTunerPlugins.h"
 
 //==============================================================================
 // ChannelStrip
@@ -427,6 +428,7 @@ void MixerComponent::ChannelStrip::showAddPluginMenu()
     menu.addItem (18, "Analog Tape Deck");
     menu.addItem (19, "Sidechain Compressor");
     menu.addItem (20, "Vocal Booth Strip");
+    menu.addItem (27, "Auto-Pitch Tuner");
     menu.addItem (26, "RPG Live Soundboard");
     menu.addSeparator();
     menu.addSectionHeader ("Guitar Pedalboard");
@@ -532,6 +534,12 @@ void MixerComponent::ChannelStrip::showAddPluginMenu()
             safeThis->edit.getUndoManager().beginNewTransaction ("Add Vocal Booth Strip");
             if (auto vocal = safeThis->edit.getPluginCache().createNewPlugin (VocalChannelPlugin::xmlTypeName, {}))
                 tr->pluginList.insertPlugin (vocal, MixerComponent::getInsertIndexForNewPlugin (*tr), nullptr);
+        }
+        else if (chosenId == 27)
+        {
+            safeThis->edit.getUndoManager().beginNewTransaction ("Add Auto-Pitch Tuner");
+            if (auto tuner = safeThis->edit.getPluginCache().createNewPlugin (AutoPitchPlugin::xmlTypeName, {}))
+                tr->pluginList.insertPlugin (tuner, MixerComponent::getInsertIndexForNewPlugin (*tr), nullptr);
         }
         else if (chosenId == 26)
         {
@@ -742,6 +750,267 @@ void MixerComponent::ChannelStrip::resized()
 }
 
 //==============================================================================
+// MasterStrip
+//==============================================================================
+MixerComponent::MasterStrip::MasterStrip (MixerComponent& ownerMixer)
+    : owner (ownerMixer)
+{
+    addAndMakeVisible (titleLabel);
+    titleLabel.setFont (juce::Font (juce::FontOptions (12.5f, juce::Font::bold)));
+    titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xfffbbf24));
+    titleLabel.setJustificationType (juce::Justification::centredLeft);
+
+    addAndMakeVisible (masterPresetCombo);
+    masterPresetCombo.setTextWhenNothingSelected ("Master Preset...");
+    for (const auto& pName : MixerComponent::getMasteringPresetNames())
+        masterPresetCombo.addItem (pName, masterPresetCombo.getNumItems() + 1);
+    masterPresetCombo.onChange = [this]
+    {
+        if (edit == nullptr)
+            return;
+        const auto chosen = masterPresetCombo.getText();
+        if (chosen.isNotEmpty() && MixerComponent::applyMasteringPreset (*edit, chosen))
+        {
+            syncState (edit);
+            if (owner.onMixerChanged != nullptr)
+                owner.onMixerChanged();
+        }
+    };
+
+    addAndMakeVisible (panSlider);
+    panSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    panSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    panSlider.setRange (-1.0, 1.0, 0.01);
+    panSlider.setDoubleClickReturnValue (true, 0.0);
+    panSlider.onValueChange = [this]
+    {
+        if (edit != nullptr)
+            if (auto vol = edit->getMasterVolumePlugin())
+                vol->setPan (static_cast<float> (panSlider.getValue()));
+    };
+
+    addAndMakeVisible (volumeSlider);
+    volumeSlider.setSliderStyle (juce::Slider::LinearVertical);
+    volumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    volumeSlider.setRange (-60.0, 6.0, 0.1);
+    volumeSlider.setSkewFactorFromMidPoint (-12.0);
+    volumeSlider.setDoubleClickReturnValue (true, 0.0);
+    volumeSlider.onValueChange = [this]
+    {
+        if (edit != nullptr)
+        {
+            if (auto vol = edit->getMasterVolumePlugin())
+            {
+                const float db = static_cast<float> (volumeSlider.getValue());
+                vol->setVolumeDb (db);
+                dbLabel.setText (juce::String (db, 1) + " dB", juce::dontSendNotification);
+                if (owner.onMixerChanged != nullptr)
+                    owner.onMixerChanged();
+            }
+        }
+    };
+
+    addAndMakeVisible (dbLabel);
+    dbLabel.setFont (juce::Font (juce::FontOptions (11.0f)));
+    dbLabel.setColour (juce::Label::textColourId, juce::Colour (0xfffde68a));
+    dbLabel.setJustificationType (juce::Justification::centred);
+}
+
+MixerComponent::MasterStrip::~MasterStrip()
+{
+    detachMeterClient();
+}
+
+void MixerComponent::MasterStrip::attachMeterClient (te::Edit* targetEdit)
+{
+    te::LevelMeasurer* target = nullptr;
+    if (targetEdit != nullptr)
+    {
+        for (auto* p : targetEdit->getMasterPluginList().getPlugins())
+        {
+            if (auto* m = dynamic_cast<te::LevelMeterPlugin*> (p))
+            {
+                target = &m->measurer;
+                break;
+            }
+        }
+    }
+
+    if (attachedMeasurer.get() == target)
+        return;
+
+    detachMeterClient();
+    if (target != nullptr)
+    {
+        attachedMeasurer = target;
+        target->addClient (meterClient);
+    }
+}
+
+void MixerComponent::MasterStrip::detachMeterClient()
+{
+    if (auto* m = attachedMeasurer.get())
+        m->removeClient (meterClient);
+    attachedMeasurer = nullptr;
+}
+
+void MixerComponent::MasterStrip::rebuildPluginSlots()
+{
+    pluginSlots.clear();
+    if (edit == nullptr)
+        return;
+
+    for (auto* plugin : edit->getMasterPluginList().getPlugins())
+    {
+        if (plugin == nullptr
+            || dynamic_cast<te::VolumeAndPanPlugin*> (plugin) != nullptr
+            || dynamic_cast<te::LevelMeterPlugin*> (plugin) != nullptr)
+            continue;
+
+        PluginSlotRow row;
+        row.pluginID = plugin->itemID;
+        row.openButton = std::make_unique<juce::TextButton> (plugin->getName());
+        row.openButton->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff3a2f1e));
+        const auto targetID = plugin->itemID;
+        row.openButton->onClick = [this, targetID]
+        {
+            if (edit != nullptr)
+                for (auto* p : edit->getMasterPluginList().getPlugins())
+                    if (p != nullptr && p->itemID == targetID)
+                    {
+                        p->showWindowExplicitly();
+                        break;
+                    }
+        };
+
+        row.removeButton = std::make_unique<juce::TextButton> ("x");
+        row.removeButton->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff4b2630));
+        row.removeButton->onClick = [this, targetID]
+        {
+            if (edit != nullptr)
+                for (auto* p : edit->getMasterPluginList().getPlugins())
+                    if (p != nullptr && p->itemID == targetID)
+                    {
+                        p->deleteFromParent();
+                        break;
+                    }
+            syncState (edit);
+            if (owner.onMixerChanged != nullptr)
+                owner.onMixerChanged();
+        };
+
+        addAndMakeVisible (*row.openButton);
+        addAndMakeVisible (*row.removeButton);
+        pluginSlots.push_back (std::move (row));
+    }
+}
+
+void MixerComponent::MasterStrip::syncState (te::Edit* targetEdit)
+{
+    edit = targetEdit;
+    attachMeterClient (edit);
+
+    if (edit != nullptr)
+    {
+        if (auto vol = edit->getMasterVolumePlugin())
+        {
+            const float db = vol->getVolumeDb();
+            volumeSlider.setValue (db, juce::dontSendNotification);
+            panSlider.setValue (vol->getPan(), juce::dontSendNotification);
+            dbLabel.setText (juce::String (db, 1) + " dB", juce::dontSendNotification);
+        }
+    }
+    else
+    {
+        volumeSlider.setValue (0.0, juce::dontSendNotification);
+        panSlider.setValue (0.0, juce::dontSendNotification);
+        dbLabel.setText ("0.0 dB", juce::dontSendNotification);
+    }
+
+    rebuildPluginSlots();
+    resized();
+    repaint();
+}
+
+void MixerComponent::MasterStrip::pollMeter()
+{
+    if (edit == nullptr)
+        return;
+    if (attachedMeasurer == nullptr)
+        attachMeterClient (edit);
+
+    const float dBL = meterClient.getAndClearAudioLevel (0).dB;
+    const float dBR = meterClient.getAndClearAudioLevel (1).dB;
+    auto dbToNorm = [] (float dB)
+    {
+        return (dB <= -60.0f) ? 0.0f : juce::jlimit (0.0f, 1.0f, (dB + 60.0f) / 60.0f);
+    };
+    const float nextL = std::max (dbToNorm (dBL), meterLevelL * 0.85f);
+    const float nextR = std::max (dbToNorm (dBR), meterLevelR * 0.85f);
+    if (std::abs (nextL - meterLevelL) > 0.004f || std::abs (nextR - meterLevelR) > 0.004f)
+    {
+        meterLevelL = nextL < 0.005f ? 0.0f : nextL;
+        meterLevelR = nextR < 0.005f ? 0.0f : nextR;
+        if (! meterBounds.isEmpty())
+            repaint (meterBounds);
+    }
+}
+
+void MixerComponent::MasterStrip::paint (juce::Graphics& g)
+{
+    g.setColour (juce::Colour (0xff231f1a));
+    g.fillRoundedRectangle (getLocalBounds().reduced (3).toFloat(), 6.0f);
+    g.setColour (juce::Colour (0xff78592a));
+    g.drawRoundedRectangle (getLocalBounds().reduced (3).toFloat(), 6.0f, 1.2f);
+
+    if (! meterBounds.isEmpty())
+    {
+        g.setColour (juce::Colour (0xff0f172a));
+        g.fillRoundedRectangle (meterBounds.toFloat(), 2.0f);
+        auto inner = meterBounds.reduced (2);
+        const int barW = std::max (2, (inner.getWidth() - 2) / 2);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float lvl = (ch == 0) ? meterLevelL : meterLevelR;
+            const int fillH = static_cast<int> (lvl * static_cast<float> (inner.getHeight()));
+            if (fillH > 0)
+            {
+                const int bx = inner.getX() + ch * (barW + 2);
+                g.setColour (lvl > 0.88f ? juce::Colour (0xffef4444) : juce::Colour (0xfff59e0b));
+                g.fillRect (bx, inner.getBottom() - fillH, barW, fillH);
+            }
+        }
+    }
+}
+
+void MixerComponent::MasterStrip::resized()
+{
+    auto area = getLocalBounds().reduced (8, 6);
+    titleLabel.setBounds (area.removeFromTop (18));
+    area.removeFromTop (4);
+    masterPresetCombo.setBounds (area.removeFromTop (22));
+    area.removeFromTop (4);
+
+    for (size_t i = 0; i < pluginSlots.size(); ++i)
+    {
+        auto slotRow = area.removeFromTop (19);
+        pluginSlots[i].removeButton->setVisible (true);
+        pluginSlots[i].openButton->setVisible (true);
+        pluginSlots[i].removeButton->setBounds (slotRow.removeFromRight (20));
+        slotRow.removeFromRight (2);
+        pluginSlots[i].openButton->setBounds (slotRow);
+        area.removeFromTop (2);
+    }
+
+    area.removeFromTop (4);
+    panSlider.setBounds (area.removeFromTop (18));
+    area.removeFromTop (2);
+    dbLabel.setBounds (area.removeFromBottom (16));
+    meterBounds = area.removeFromRight (18).reduced (1, 2);
+    volumeSlider.setBounds (area.reduced (26, 2));
+}
+
+//==============================================================================
 // MixerComponent
 //==============================================================================
 MixerComponent::MixerComponent (te::Engine& targetEngine)
@@ -751,6 +1020,7 @@ MixerComponent::MixerComponent (te::Engine& targetEngine)
     addAndMakeVisible (viewport);
     viewport.setViewedComponent (&stripsContainer, false);
     viewport.setScrollBarsShown (true, true);
+    addAndMakeVisible (masterStrip);
 }
 
 MixerComponent::~MixerComponent()
@@ -777,6 +1047,7 @@ void MixerComponent::refreshMeters()
 
     for (auto& strip : strips)
         strip->pollMeter();
+    masterStrip.pollMeter();
 }
 
 void MixerComponent::rebuildStrips()
@@ -795,12 +1066,119 @@ void MixerComponent::rebuildStrips()
         }
     }
 
+    masterStrip.syncState (edit);
     resized();
 }
 
 int MixerComponent::getInsertIndexForNewPlugin (te::AudioTrack& track)
 {
     return AutomationManager::getInsertIndexBeforeTerminalPlugins (track);
+}
+
+juce::StringArray MixerComponent::getMasteringPresetNames()
+{
+    return { "Streaming -14 LUFS", "Club Punch", "Warm Broadcast" };
+}
+
+bool MixerComponent::applyMasteringPreset (te::Edit& edit, const juce::String& preset)
+{
+    const auto trimmed = preset.trim().toLowerCase();
+    int presetKind = -1;
+    juce::String canonical;
+    if (trimmed.contains ("streaming") || trimmed.contains ("14"))
+    {
+        presetKind = 0;
+        canonical = "Streaming -14 LUFS";
+    }
+    else if (trimmed.contains ("club") || trimmed.contains ("punch"))
+    {
+        presetKind = 1;
+        canonical = "Club Punch";
+    }
+    else if (trimmed.contains ("warm") || trimmed.contains ("broadcast"))
+    {
+        presetKind = 2;
+        canonical = "Warm Broadcast";
+    }
+    else
+    {
+        return false;
+    }
+
+    auto& um = edit.getUndoManager();
+    um.beginNewTransaction ("Apply Mastering Preset: " + canonical);
+
+    auto& masterList = edit.getMasterPluginList();
+    juce::Array<te::Plugin*> toRemove;
+    for (auto* p : masterList.getPlugins())
+    {
+        if (p != nullptr
+            && (dynamic_cast<te::EqualiserPlugin*> (p) != nullptr
+                || dynamic_cast<SidechainCompressorPlugin*> (p) != nullptr
+                || dynamic_cast<AnalogTapePlugin*> (p) != nullptr
+                || dynamic_cast<te::CompressorPlugin*> (p) != nullptr))
+        {
+            toRemove.add (p);
+        }
+    }
+    for (auto* p : toRemove)
+        p->deleteFromParent();
+
+    auto findMasterInsertIndex = [&] () -> int
+    {
+        const auto plugins = masterList.getPlugins();
+        for (int i = 0; i < plugins.size(); ++i)
+            if (dynamic_cast<te::VolumeAndPanPlugin*> (plugins[i].get()) != nullptr
+                || dynamic_cast<te::LevelMeterPlugin*> (plugins[i].get()) != nullptr)
+                return i;
+        return plugins.size();
+    };
+
+    auto setParam = [] (te::Plugin& p, const juce::String& paramId, float value)
+    {
+        if (auto param = p.getAutomatableParameterByID (paramId))
+            param->setParameter (value, juce::sendNotification);
+    };
+
+    if (auto eq = edit.getPluginCache().createNewPlugin (te::EqualiserPlugin::xmlTypeName, {}))
+    {
+        if (auto* e = dynamic_cast<te::EqualiserPlugin*> (eq.get()))
+        {
+            if (presetKind == 0)      { e->loGainValue = 0.6f; e->midGainValue1 = 0.0f;  e->hiGainValue = 1.2f; }
+            else if (presetKind == 1) { e->loGainValue = 2.4f; e->midGainValue1 = -1.2f; e->hiGainValue = 2.0f; }
+            else                      { e->loGainValue = 1.2f; e->midGainValue1 = 1.0f;  e->hiGainValue = -0.8f; }
+        }
+        masterList.insertPlugin (eq, findMasterInsertIndex(), nullptr);
+    }
+
+    if (presetKind == 1 || presetKind == 2)
+    {
+        if (auto tape = edit.getPluginCache().createNewPlugin (AnalogTapePlugin::xmlTypeName, {}))
+        {
+            setParam (*tape, "drive",   presetKind == 1 ? 3.2f : 2.0f);
+            setParam (*tape, "wow",     presetKind == 1 ? 0.0f : 0.05f);
+            setParam (*tape, "flutter", presetKind == 1 ? 0.0f : 0.02f);
+            setParam (*tape, "bias",    presetKind == 1 ? 0.14f : 0.10f);
+            setParam (*tape, "mix",     presetKind == 1 ? 0.80f : 0.70f);
+            masterList.insertPlugin (tape, findMasterInsertIndex(), nullptr);
+        }
+    }
+
+    if (presetKind == 0 || presetKind == 1)
+    {
+        if (auto comp = edit.getPluginCache().createNewPlugin (SidechainCompressorPlugin::xmlTypeName, {}))
+        {
+            setParam (*comp, "thresholdDb", presetKind == 0 ? -10.0f : -12.0f);
+            setParam (*comp, "ratio",       presetKind == 0 ? 3.0f   : 4.0f);
+            setParam (*comp, "attackMs",    presetKind == 0 ? 15.0f  : 8.0f);
+            setParam (*comp, "releaseMs",   presetKind == 0 ? 120.0f : 90.0f);
+            setParam (*comp, "makeupDb",    presetKind == 0 ? 2.0f   : 3.5f);
+            setParam (*comp, "mix",         presetKind == 0 ? 0.85f  : 0.90f);
+            masterList.insertPlugin (comp, findMasterInsertIndex(), nullptr);
+        }
+    }
+
+    return true;
 }
 
 void MixerComponent::paint (juce::Graphics& g)
@@ -823,6 +1201,7 @@ void MixerComponent::paint (juce::Graphics& g)
 void MixerComponent::resized()
 {
     auto body = getLocalBounds().withTrimmedTop (headerHeight);
+    masterStrip.setBounds (body.removeFromRight (masterStripWidth));
     viewport.setBounds (body);
 
     int contentHeight = std::max (120, body.getHeight() - 10);

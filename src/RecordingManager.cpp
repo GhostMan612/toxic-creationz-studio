@@ -259,13 +259,41 @@ bool RecordingManager::startRecording (bool headlessVirtualOnly)
 
 void RecordingManager::captureLiveMidiMessage (const juce::MidiMessage& msg, double beatOverride)
 {
-    if (! recordingActive || edit == nullptr)
+    if (edit == nullptr)
+        return;
+
+    const double transportBeat = std::max (0.0, edit->tempoSequence.toBeats (edit->getTransport().getPosition()).inBeats());
+    const double retroBeat = (beatOverride >= 0.0) ? beatOverride : transportBeat;
+
+    if (msg.isNoteOn())
+    {
+        PendingMidiNote rnote;
+        rnote.pitch     = juce::jlimit (0, 127, msg.getNoteNumber());
+        rnote.velocity  = juce::jlimit (1, 127, static_cast<int> (msg.getVelocity()));
+        rnote.startBeat = retroBeat;
+        rnote.endBeat   = retroBeat + 0.5;
+        retroActiveByPitch[rnote.pitch] = rnote;
+    }
+    else if (msg.isNoteOff())
+    {
+        const int pitch = msg.getNoteNumber();
+        auto rit = retroActiveByPitch.find (pitch);
+        if (rit != retroActiveByPitch.end())
+        {
+            rit->second.endBeat = std::max (rit->second.startBeat + 0.125, retroBeat);
+            retrospectiveNotes.push_back (rit->second);
+            if (retrospectiveNotes.size() > 256)
+                retrospectiveNotes.pop_front();
+            retroActiveByPitch.erase (rit);
+        }
+    }
+
+    if (! recordingActive)
         return;
 
     const double nowBeat = (beatOverride >= 0.0)
                                ? beatOverride
-                               : std::max (recordStartBeat,
-                                           edit->tempoSequence.toBeats (edit->getTransport().getPosition()).inBeats());
+                               : std::max (recordStartBeat, transportBeat);
 
     if (msg.isNoteOn())
     {
@@ -288,6 +316,66 @@ void RecordingManager::captureLiveMidiMessage (const juce::MidiMessage& msg, dou
             activeNotesByPitch.erase (it);
         }
     }
+}
+
+int RecordingManager::commitRetrospectiveMidi (te::Edit& targetEdit, int trackIndex)
+{
+    for (const auto& kv : retroActiveByPitch)
+    {
+        retrospectiveNotes.push_back (kv.second);
+        if (retrospectiveNotes.size() > 256)
+            retrospectiveNotes.pop_front();
+    }
+    retroActiveByPitch.clear();
+
+    if (retrospectiveNotes.empty())
+        return 0;
+
+    auto tracks = te::getAudioTracks (targetEdit);
+    if (tracks.isEmpty())
+        return 0;
+
+    te::AudioTrack* targetTrack = nullptr;
+    if (juce::isPositiveAndBelow (trackIndex, tracks.size()))
+        targetTrack = tracks[trackIndex];
+    else
+    {
+        for (auto* tr : tracks)
+            if (isTrackArmed (*tr)) { targetTrack = tr; break; }
+        if (targetTrack == nullptr)
+            targetTrack = tracks[0];
+    }
+
+    double minBeat = retrospectiveNotes.front().startBeat;
+    double maxBeat = retrospectiveNotes.front().endBeat;
+    for (const auto& n : retrospectiveNotes)
+    {
+        minBeat = std::min (minBeat, n.startBeat);
+        maxBeat = std::max (maxBeat, n.endBeat);
+    }
+    const double spanBeats = std::max (4.0, std::ceil ((maxBeat - minBeat) / 4.0) * 4.0);
+    const auto startTime = targetEdit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (0.0));
+    const auto endTime   = targetEdit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (spanBeats));
+
+    auto& um = targetEdit.getUndoManager();
+    um.beginNewTransaction ("Capture Retrospective MIDI");
+    int written = 0;
+    if (auto* mc = dynamic_cast<te::MidiClip*> (
+            targetTrack->insertNewClip (te::TrackItem::Type::midi, "Captured Idea", { startTime, endTime }, nullptr)))
+    {
+        for (const auto& n : retrospectiveNotes)
+        {
+            const double relStart = std::max (0.0, n.startBeat - minBeat);
+            const double len = std::max (0.125, n.endBeat - n.startBeat);
+            if (mc->getSequence().addNote (n.pitch,
+                                           tracktion::BeatPosition::fromBeats (relStart),
+                                           tracktion::BeatDuration::fromBeats (len),
+                                           n.velocity, 0, &um) != nullptr)
+                ++written;
+        }
+    }
+    retrospectiveNotes.clear();
+    return written;
 }
 
 int RecordingManager::stopRecording (bool notifyListeners)

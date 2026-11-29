@@ -17,24 +17,24 @@ tracktion::TimeRange MixdownExporter::getDefaultExportRange (te::Edit& edit)
     return { tracktion::TimePosition::fromSeconds (0.0), maxEnd };
 }
 
-bool MixdownExporter::exportEditToWav (te::Edit& edit,
-                                       const juce::File& outputWavFile,
-                                       tracktion::TimeRange range,
-                                       double sampleRate,
-                                       int bitDepth)
+bool MixdownExporter::exportEditToFile (te::Edit& edit,
+                                        const juce::File& outputFile,
+                                        tracktion::TimeRange range,
+                                        ExportFormat format,
+                                        double sampleRate)
 {
     if (range.isEmpty() || range.getLength().inSeconds() <= 0.0)
         return false;
 
-    if (outputWavFile == juce::File() || outputWavFile.isDirectory())
+    if (outputFile == juce::File() || outputFile.isDirectory())
         return false;
 
-    if (sampleRate <= 7000.0 || bitDepth <= 0)
+    if (sampleRate <= 7000.0)
         return false;
 
-    outputWavFile.getParentDirectory().createDirectory();
+    outputFile.getParentDirectory().createDirectory();
 
-    if (outputWavFile.existsAsFile() && ! outputWavFile.deleteFile())
+    if (outputFile.existsAsFile() && ! outputFile.deleteFile())
         return false;
 
     juce::BigInteger tracksToDo;
@@ -61,8 +61,26 @@ bool MixdownExporter::exportEditToWav (te::Edit& edit,
         tracksToDo.setBit (firstAudioTrackBit);
     }
 
-    auto* wavFormat = edit.engine.getAudioFileFormatManager().getWavFormat();
-    if (wavFormat == nullptr)
+    auto& afm = edit.engine.getAudioFileFormatManager();
+    juce::AudioFormat* targetFormat = afm.getWavFormat();
+    int bitDepth = 16;
+    if (format == ExportFormat::wav24)
+    {
+        targetFormat = afm.getWavFormat();
+        bitDepth = 24;
+    }
+    else if (format == ExportFormat::flac24)
+    {
+        targetFormat = afm.getFlacFormat();
+        bitDepth = 24;
+    }
+    else if (format == ExportFormat::oggVorbis)
+    {
+        targetFormat = afm.getOggFormat();
+        bitDepth = 16;
+    }
+
+    if (targetFormat == nullptr)
         return false;
 
     bool hasMissingWaveClip = false;
@@ -107,8 +125,8 @@ bool MixdownExporter::exportEditToWav (te::Edit& edit,
     }
 
     te::Renderer::Parameters params (edit);
-    params.destFile           = outputWavFile;
-    params.audioFormat        = wavFormat;
+    params.destFile           = outputFile;
+    params.audioFormat        = targetFormat;
     params.bitDepth           = bitDepth;
     params.sampleRateForAudio = sampleRate;
     params.blockSizeForAudio  = 512;
@@ -116,7 +134,7 @@ bool MixdownExporter::exportEditToWav (te::Edit& edit,
     params.tracksToDo         = tracksToDo;
     if (hasMissingWaveClip && ! validClips.isEmpty())
         params.allowedClips   = validClips;
-    params.canRenderInMono    = false; // Guarantee 2-channel stereo WAV
+    params.canRenderInMono    = false;
     params.usePlugins         = true;
     params.useMasterPlugins   = true;
     params.realTimeRender     = false;
@@ -133,15 +151,103 @@ bool MixdownExporter::exportEditToWav (te::Edit& edit,
         }
 
         renderError = task.errorMessage;
-    } // Destroy RenderTask (and its NodeRenderContext) BEFORE ~ScopedRenderStatus()
+    }
 
     if (renderError.isNotEmpty())
     {
-        outputWavFile.deleteFile();
+        outputFile.deleteFile();
         return false;
     }
 
-    return outputWavFile.existsAsFile() && outputWavFile.getSize() > 44;
+    return outputFile.existsAsFile() && outputFile.getSize() > 32;
+}
+
+bool MixdownExporter::exportEditToWav (te::Edit& edit,
+                                       const juce::File& outputWavFile,
+                                       tracktion::TimeRange range,
+                                       double sampleRate,
+                                       int bitDepth)
+{
+    const auto fmt = (bitDepth >= 24) ? ExportFormat::wav24 : ExportFormat::wav16;
+    return exportEditToFile (edit, outputWavFile, range, fmt, sampleRate);
+}
+
+bool MixdownExporter::bounceTrackToStem (te::Edit& edit,
+                                         int trackIndex,
+                                         const juce::File& outputWavFile,
+                                         bool importOntoNewTrack)
+{
+    auto tracks = te::getAudioTracks (edit);
+    if (! juce::isPositiveAndBelow (trackIndex, tracks.size()) || outputWavFile == juce::File())
+        return false;
+
+    auto* sourceTrack = tracks[trackIndex];
+    const auto allTracks = te::getAllTracks (edit);
+    const int allIdx = allTracks.indexOf (sourceTrack);
+    if (allIdx < 0)
+        return false;
+
+    const auto range = getDefaultExportRange (edit);
+    if (range.isEmpty() || range.getLength().inSeconds() <= 0.0)
+        return false;
+
+    outputWavFile.getParentDirectory().createDirectory();
+    if (outputWavFile.existsAsFile() && ! outputWavFile.deleteFile())
+        return false;
+
+    auto* wavFormat = edit.engine.getAudioFileFormatManager().getWavFormat();
+    if (wavFormat == nullptr)
+        return false;
+
+    juce::BigInteger tracksToDo;
+    tracksToDo.setBit (allIdx);
+
+    te::Renderer::Parameters params (edit);
+    params.destFile           = outputWavFile;
+    params.audioFormat        = wavFormat;
+    params.bitDepth           = 24;
+    params.sampleRateForAudio = 44100.0;
+    params.blockSizeForAudio  = 512;
+    params.time               = range;
+    params.tracksToDo         = tracksToDo;
+    params.canRenderInMono    = false;
+    params.usePlugins         = true;
+    params.useMasterPlugins   = false;
+    params.realTimeRender     = false;
+
+    {
+        const te::Edit::ScopedRenderStatus scopedRenderStatus (edit, true);
+        te::TransportControl::stopAllTransports (edit.engine, false, true);
+        te::Renderer::RenderTask task ("Track Stem Bounce", params, nullptr, nullptr);
+        while (task.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain) {}
+        if (task.errorMessage.isNotEmpty())
+        {
+            outputWavFile.deleteFile();
+            return false;
+        }
+    }
+
+    if (! outputWavFile.existsAsFile() || outputWavFile.getSize() <= 44)
+        return false;
+
+    if (importOntoNewTrack)
+    {
+        auto& um = edit.getUndoManager();
+        um.beginNewTransaction ("Bounce Track to Stem");
+        const int newCount = te::getAudioTracks (edit).size() + 1;
+        edit.ensureNumberOfAudioTracks (newCount);
+        auto updatedTracks = te::getAudioTracks (edit);
+        if (auto* stemTrack = updatedTracks.getLast())
+        {
+            stemTrack->setName (sourceTrack->getName() + " [Stem]");
+            const te::ClipPosition pos { range, tracktion::TimeDuration::fromSeconds (0.0) };
+            if (auto clip = stemTrack->insertWaveClip (outputWavFile.getFileNameWithoutExtension(), outputWavFile, pos, false))
+                clip->getSourceFileReference().setToFile (
+                    outputWavFile, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
+        }
+    }
+
+    return true;
 }
 
 bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, double endBeat,

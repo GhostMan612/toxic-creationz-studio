@@ -4,6 +4,7 @@
 #include "PluginPresetManager.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalChannelPlugin.h"
+#include "VocalPitchTunerPlugins.h"
 
 #include <algorithm>
 #include <cmath>
@@ -613,6 +614,83 @@ void VocalChannelEditor::updateMeters()
 }
 
 //------------------------------------------------------------------------------
+AutoPitchTunerEditor::AutoPitchTunerEditor (te::Plugin& p)
+    : HardwareEditorBase (p, "AUTO-PITCH TUNER", emerald, 640, 320)
+{
+    setSectionDividers ({ emerald, amber, silkscreen });
+    addKnob ("key",         "KEY",    20, 52, 74);
+    addKnob ("scale",       "SCALE", 112, 52, 74);
+    addKnob ("retuneSpeed", "SPEED", 204, 52, 74);
+    addKnob ("humanize",    "HUMAN", 296, 52, 74);
+    addKnob ("mix",         "MIX",   388, 52, 74);
+    addMeterLabel ("PITCH", 20, 170, 360);
+}
+
+void AutoPitchTunerEditor::paint (juce::Graphics& g)
+{
+    HardwareEditorBase::paint (g);
+
+    const auto tunerRect = juce::Rectangle<float> (478.0f, 54.0f, 142.0f, 166.0f);
+    g.setColour (juce::Colour (0xff0b0e13));
+    g.fillRoundedRectangle (tunerRect, 6.0f);
+    g.setColour (edge);
+    g.drawRoundedRectangle (tunerRect, 6.0f, 1.2f);
+
+    // Note badge + Hz readout
+    const auto noteName = juce::MidiMessage::getMidiNoteName (nearestMidi, true, true, 4);
+    g.setColour (std::abs (centsError) < 10.0f ? emerald : amber);
+    g.setFont (juce::Font (juce::FontOptions (26.0f, juce::Font::bold)));
+    g.drawText (detectedHz > 20.0f ? noteName : "--",
+                tunerRect.withHeight (52.0f).translated (0.0f, 8.0f).toNearestInt(),
+                juce::Justification::centred);
+
+    g.setColour (muted);
+    g.setFont (juce::Font (juce::FontOptions (11.5f)));
+    g.drawText (detectedHz > 20.0f
+                    ? (juce::String (detectedHz, 1) + " Hz (" + (centsError >= 0.0f ? "+" : "") + juce::String (centsError, 1) + " ct)")
+                    : "Waiting for pitch...",
+                tunerRect.withTrimmedTop (56.0f).withHeight (22.0f).toNearestInt(),
+                juce::Justification::centred);
+
+    // Pivot needle arc (-50 .. +50 cents)
+    const auto cx = tunerRect.getCentreX();
+    const auto cy = tunerRect.getBottom() - 18.0f;
+    const float r = 46.0f;
+    g.setColour (juce::Colour (0xff26303a));
+    for (int t = -2; t <= 2; ++t)
+    {
+        const float a = static_cast<float> (t) * 0.38f - juce::MathConstants<float>::halfPi;
+        g.drawLine (cx + std::cos (a) * (r - 8.0f), cy + std::sin (a) * (r - 8.0f),
+                    cx + std::cos (a) * r, cy + std::sin (a) * r, 1.4f);
+    }
+    const float normCents = juce::jlimit (-1.0f, 1.0f, centsError / 50.0f);
+    const float needleAngle = normCents * 0.76f - juce::MathConstants<float>::halfPi;
+    g.setColour (std::abs (centsError) < 8.0f ? emerald : crimson);
+    g.drawLine (cx, cy, cx + std::cos (needleAngle) * (r - 2.0f), cy + std::sin (needleAngle) * (r - 2.0f), 2.4f);
+    g.fillEllipse (cx - 4.0f, cy - 4.0f, 8.0f, 8.0f);
+}
+
+void AutoPitchTunerEditor::updateMeters()
+{
+    if (auto* tuner = dynamic_cast<AutoPitchPlugin*> (&plugin))
+    {
+        detectedHz = tuner->detectedHz.load();
+        nearestMidi = tuner->nearestMidi.load();
+        centsError = tuner->centsError.load();
+        if (! meterLabels.empty())
+        {
+            const auto noteName = juce::MidiMessage::getMidiNoteName (nearestMidi, true, true, 4);
+            meterLabels[0]->setText (detectedHz > 20.0f
+                                         ? ("PITCH " + noteName + " | " + juce::String (detectedHz, 1)
+                                            + " Hz (" + juce::String (centsError, 1) + " ct)")
+                                         : "PITCH --",
+                                     juce::dontSendNotification);
+        }
+        repaint();
+    }
+}
+
+//------------------------------------------------------------------------------
 std::unique_ptr<te::Plugin::EditorComponent> createCustomEditorForPlugin (te::Plugin& plugin)
 {
     if (dynamic_cast<Tr808DrumPlugin*> (&plugin) != nullptr)
@@ -625,5 +703,7 @@ std::unique_ptr<te::Plugin::EditorComponent> createCustomEditorForPlugin (te::Pl
         return std::make_unique<SidechainCompEditor> (plugin);
     if (dynamic_cast<VocalChannelPlugin*> (&plugin) != nullptr)
         return std::make_unique<VocalChannelEditor> (plugin);
+    if (dynamic_cast<AutoPitchPlugin*> (&plugin) != nullptr)
+        return std::make_unique<AutoPitchTunerEditor> (plugin);
     return {};
 }

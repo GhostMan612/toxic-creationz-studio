@@ -2,6 +2,7 @@
 
 #include "HardwareRackPlugins.h"
 #include "SidechainCompressorPlugin.h"
+#include "VocalPitchTunerPlugins.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -119,6 +120,7 @@ MainComponent::MainComponent()
     registerHardwareRackPlugins (engine);
     registerDynamicsPlugins (engine);
     registerGuitarPedalPlugins (engine);
+    registerVocalPitchTunerPlugins (engine);
     loadCachedPlugins();
 
     // Provision the starter riff pack once for interactive sessions. The
@@ -170,6 +172,14 @@ MainComponent::MainComponent()
     mixerComponent.setRecordingManager (&recordingManager);
     arrangementView.setRecordingManager (&recordingManager);
     arrangementView.onTrackArmChanged = [this] { mixerComponent.rebuildStrips(); };
+    arrangementView.onTimelineMutated = [this] (const juce::String& summary)
+    {
+        pianoRoll.setTarget (edit.get(), arrangementView.getSelectedClipID());
+        waveformEditorComponent.setTarget (edit.get(), arrangementView.getSelectedClipID());
+        mixerComponent.rebuildStrips();
+        markSessionDirty();
+        statusLabel.setText (summary, juce::dontSendNotification);
+    };
 
     midiKeyboardDock.getStepBeatsCallback = [this]
     {
@@ -317,17 +327,41 @@ MainComponent::MainComponent()
         arrangementView.repaint();
         markSessionDirty();
     };
+    pianoRoll.onAuditionNote = [this] (int midiNote, bool noteOn)
+    {
+        if (edit == nullptr) return;
+        auto* clip = arrangementView.resolveSelectedClip();
+        te::AudioTrack* targetTrack = (clip != nullptr)
+            ? dynamic_cast<te::AudioTrack*> (clip->getTrack())
+            : nullptr;
+        if (targetTrack == nullptr)
+        {
+            const auto tracks = te::getAudioTracks (*edit);
+            if (! tracks.isEmpty())
+                targetTrack = tracks.getFirst();
+        }
+        if (targetTrack == nullptr)
+            return;
+
+        const auto msg = noteOn
+            ? juce::MidiMessage::noteOn (1, midiNote, 0.85f)
+            : juce::MidiMessage::noteOff (1, midiNote);
+        targetTrack->injectLiveMidiMessage (msg, te::MPESourceID{});
+        recordingManager.captureLiveMidiMessage (msg);
+    };
 
     // Toolbar
     addAndMakeVisible (newButton);
     addAndMakeVisible (openButton);
     addAndMakeVisible (saveButton);
     addAndMakeVisible (saveAsButton);
+    exportWavButton.setButtonText ("Export...");
     addAndMakeVisible (exportWavButton);
     addAndMakeVisible (addTrackButton);
     addAndMakeVisible (undoButton);
     addAndMakeVisible (redoButton);
     addAndMakeVisible (playButton);
+    addAndMakeVisible (rtzButton);
     addAndMakeVisible (stopButton);
     addAndMakeVisible (recordButton);
     addAndMakeVisible (loopToggleButton);
@@ -341,6 +375,9 @@ MainComponent::MainComponent()
     addChildComponent (guitarTabRoll);
     addAndMakeVisible (mixCdToggleButton);
     addChildComponent (mixCdBlenderComponent);
+    addAndMakeVisible (stepsToggleButton);
+    addChildComponent (stepSequencerComponent);
+    addAndMakeVisible (captureMidiButton);
     addAndMakeVisible (mixerToggleButton);
     addAndMakeVisible (rackToggleButton);
     addAndMakeVisible (keysToggleButton);
@@ -501,6 +538,15 @@ MainComponent::MainComponent()
     {
         if (edit != nullptr)
             edit->getTransport().play (false);
+    };
+
+    rtzButton.onClick = [this]
+    {
+        if (edit != nullptr)
+        {
+            edit->getTransport().setPosition (tracktion::TimePosition::fromSeconds (0.0));
+            arrangementView.repaint();
+        }
     };
 
     stopButton.onClick = [this]
@@ -895,6 +941,36 @@ MainComponent::MainComponent()
         request->setProperty ("params", parsedParams);
         ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (request), true));
     };
+
+    stepsToggleButton.setClickingTogglesState (true);
+    stepsToggleButton.onClick = [this]
+    {
+        stepSequencerComponent.setVisible (stepsToggleButton.getToggleState());
+        stepSequencerComponent.setEdit (edit.get());
+        resized();
+    };
+    stepSequencerComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
+    {
+        juce::var parsedParams;
+        if (! juce::JSON::parse (paramsJson, parsedParams).wasOk())
+            return;
+        auto* request = new juce::DynamicObject();
+        request->setProperty ("jsonrpc", "2.0");
+        request->setProperty ("id", 371);
+        request->setProperty ("method", method);
+        request->setProperty ("params", parsedParams);
+        ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (request), true));
+    };
+    captureMidiButton.onClick = [this]
+    {
+        if (edit == nullptr) return;
+        const int n = recordingManager.commitRetrospectiveMidi (*edit, -1);
+        arrangementView.repaint();
+        pianoRoll.repaint();
+        statusLabel.setText (n > 0 ? ("Captured " + juce::String (n) + " retrospective MIDI notes")
+                                   : "No recent live MIDI notes to capture",
+                             juce::dontSendNotification);
+    };
     ghostTutorComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
     {
         juce::var parsedParams;
@@ -906,6 +982,36 @@ MainComponent::MainComponent()
         request->setProperty ("method", method);
         request->setProperty ("params", parsedParams);
         ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (request), true));
+    };
+
+    stepsToggleButton.setClickingTogglesState (true);
+    stepsToggleButton.onClick = [this]
+    {
+        stepSequencerComponent.setVisible (stepsToggleButton.getToggleState());
+        stepSequencerComponent.setEdit (edit.get());
+        resized();
+    };
+    stepSequencerComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
+    {
+        juce::var parsedParams;
+        if (! juce::JSON::parse (paramsJson, parsedParams).wasOk())
+            return;
+        auto* request = new juce::DynamicObject();
+        request->setProperty ("jsonrpc", "2.0");
+        request->setProperty ("id", 371);
+        request->setProperty ("method", method);
+        request->setProperty ("params", parsedParams);
+        ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (request), true));
+    };
+    captureMidiButton.onClick = [this]
+    {
+        if (edit == nullptr) return;
+        const int n = recordingManager.commitRetrospectiveMidi (*edit, -1);
+        arrangementView.repaint();
+        pianoRoll.repaint();
+        statusLabel.setText (n > 0 ? ("Captured " + juce::String (n) + " retrospective MIDI notes")
+                                   : "No recent live MIDI notes to capture",
+                             juce::dontSendNotification);
     };
     addAndMakeVisible (ghostToggleButton);
 
@@ -1692,9 +1798,9 @@ void MainComponent::exportMixdownDialog()
                               : getProjectsDir();
 
     activeFileChooser = std::make_unique<juce::FileChooser> (
-        "Export Master Mixdown WAV...",
+        "Export Master Mixdown (WAV / FLAC / OGG)...",
         startDir.getChildFile ("MasterMixdown.wav"),
-        "*.wav");
+        "*.wav;*.flac;*.ogg");
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
 
@@ -1711,15 +1817,24 @@ void MainComponent::exportMixdownDialog()
             if (target == juce::File())
                 return;
 
-            if (! target.hasFileExtension (".wav"))
+            const auto ext = target.getFileExtension().toLowerCase();
+            auto format = MixdownExporter::ExportFormat::wav24;
+            if (ext == ".flac")
+                format = MixdownExporter::ExportFormat::flac24;
+            else if (ext == ".ogg")
+                format = MixdownExporter::ExportFormat::oggVorbis;
+            else if (ext.isEmpty())
+            {
                 target = target.withFileExtension (".wav");
+                format = MixdownExporter::ExportFormat::wav24;
+            }
 
             const auto range = MixdownExporter::getDefaultExportRange (*safeThis->edit);
-            const bool ok = MixdownExporter::exportEditToWav (*safeThis->edit, target, range);
+            const bool ok = MixdownExporter::exportEditToFile (*safeThis->edit, target, range, format);
 
             safeThis->statusLabel.setText (
-                ok ? ("Exported WAV: " + target.getFileName())
-                   : ("Export WAV failed: " + target.getFileName()),
+                ok ? ("Exported: " + target.getFileName())
+                   : ("Export failed: " + target.getFileName()),
                 juce::dontSendNotification);
         });
 }
@@ -1769,6 +1884,25 @@ void MainComponent::paint (juce::Graphics& g)
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::homeKey)
+    {
+        if (edit != nullptr)
+        {
+            edit->getTransport().setPosition (tracktion::TimePosition::fromSeconds (0.0));
+            arrangementView.repaint();
+        }
+        return true;
+    }
+
+    if (juce::Component::getCurrentlyFocusedComponent() == nullptr
+        || dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) == nullptr)
+    {
+        if (pianoRoll.isVisible() && pianoRoll.handleKeyPress (key))
+            return true;
+        if (arrangementView.handleKeyPress (key))
+            return true;
+    }
+
     if (key == juce::KeyPress::spaceKey)
     {
         if (edit != nullptr)
@@ -1891,8 +2025,10 @@ void MainComponent::resized()
     addRowItem (workspaceRow, ghostToggleButton, 52);
     addRowItem (workspaceRow, guitarTabToggleButton, 86);
     addRowItem (workspaceRow, mixCdToggleButton, 62);
+    addRowItem (workspaceRow, stepsToggleButton, 58);
 
     // Row 2: Transport, Record, Loop/Click/Count-In, Edit actions, BPM, Bar:Beat & Status
+    addRowItem (row2, rtzButton, 28);
     addRowItem (row2, playButton, 46);
     addRowItem (row2, stopButton, 46);
     addRowItem (row2, recordButton, 44);
@@ -1900,6 +2036,7 @@ void MainComponent::resized()
     addRowItem (row2, clickToggleButton, 46);
     addRowItem (row2, countInButton, 64);
     addRowItem (row2, autoToggleButton, 44);
+    addRowItem (row2, captureMidiButton, 64);
     row2.removeFromLeft (4);
     addRowItem (row2, addTrackButton, 58);
     addRowItem (row2, undoButton, 46);
@@ -1938,6 +2075,12 @@ void MainComponent::resized()
     if (mixCdBlenderComponent.isVisible())
     {
         mixCdBlenderComponent.setBounds (area.removeFromBottom (172));
+        area.removeFromBottom (4);
+    }
+
+    if (stepSequencerComponent.isVisible())
+    {
+        stepSequencerComponent.setBounds (area.removeFromBottom (164));
         area.removeFromBottom (4);
     }
 

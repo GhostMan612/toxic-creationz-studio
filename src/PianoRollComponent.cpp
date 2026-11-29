@@ -6,12 +6,25 @@
 PianoRollComponent::PianoRollComponent()
 {
     setOpaque (true);
+    setWantsKeyboardFocus (true);
 
     addAndMakeVisible (headerLabel);
-    headerLabel.setText ("PIANO ROLL  |  Left-Click: Paint  |  Drag Edge: Resize  |  Right-Click: Delete",
+    headerLabel.setText ("PIANO ROLL  |  Paint / Chord Stamp  |  Shift+Drag: Lasso  |  Bottom: Velocity",
                          juce::dontSendNotification);
     headerLabel.setColour (juce::Label::textColourId, juce::Colour (0xffcbd5e1));
-    headerLabel.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+    headerLabel.setFont (juce::Font (juce::FontOptions (11.5f, juce::Font::bold)));
+
+    addAndMakeVisible (ghostToggle);
+    ghostToggle.onClick = [this] { repaint(); };
+
+    addAndMakeVisible (chordSelector);
+    chordSelector.addItem ("Chord: Single", 1);
+    chordSelector.addItem ("Chord: Minor",  2);
+    chordSelector.addItem ("Chord: Major",  3);
+    chordSelector.addItem ("Chord: Min7",   4);
+    chordSelector.addItem ("Chord: Maj7",   5);
+    chordSelector.addItem ("Chord: Power5", 6);
+    chordSelector.setSelectedId (1, juce::dontSendNotification);
 
     addAndMakeVisible (snapSelector);
     snapSelector.addItem ("Snap: 1/4",  1);
@@ -33,6 +46,14 @@ PianoRollComponent::PianoRollComponent()
     };
 }
 
+PianoRollComponent::~PianoRollComponent()
+{
+    snapSelector.onChange = nullptr;
+    ghostToggle.onClick = nullptr;
+    onSequenceChanged = nullptr;
+    onAuditionNote = nullptr;
+}
+
 void PianoRollComponent::setTarget (te::Edit* targetEdit, tracktion::EditItemID clipID)
 {
     edit = targetEdit;
@@ -40,6 +61,7 @@ void PianoRollComponent::setTarget (te::Edit* targetEdit, tracktion::EditItemID 
     horizontalScrollBeats = 0.0;
     dragMode = DragMode::none;
     activeNoteState = {};
+    selectedNoteStates.clear();
 
     if (auto* mc = resolveClip())
     {
@@ -134,11 +156,33 @@ juce::String PianoRollComponent::getNoteLabel (int midiPitch)
     return juce::String (names[midiPitch % 12]) + juce::String (octave);
 }
 
+bool PianoRollComponent::isNoteSelected (const juce::ValueTree& state) const
+{
+    if (! state.isValid()) return false;
+    if (state == activeNoteState) return true;
+    for (const auto& s : selectedNoteStates)
+        if (s == state) return true;
+    return false;
+}
+
+std::vector<int> PianoRollComponent::getChordIntervals (int chordId)
+{
+    switch (chordId)
+    {
+        case 2:  return { 0, 3, 7 };
+        case 3:  return { 0, 4, 7 };
+        case 4:  return { 0, 3, 7, 10 };
+        case 5:  return { 0, 4, 7, 11 };
+        case 6:  return { 0, 7, 12 };
+        default: return { 0 };
+    }
+}
+
 int PianoRollComponent::getPitchAtY (int y) const
 {
     const int highP = getHighestVisiblePitch();
     const int numRows = visibleRowCount;
-    const float gridHeight = static_cast<float> (std::max (1, getHeight() - topBarHeight));
+    const float gridHeight = static_cast<float> (std::max (1, getHeight() - topBarHeight - velocityLaneHeight));
     const float rowHeight = gridHeight / static_cast<float> (numRows);
 
     const int rowFromTop = static_cast<int> ((y - topBarHeight) / rowHeight);
@@ -154,7 +198,7 @@ juce::Rectangle<int> PianoRollComponent::getNoteRect (const te::MidiNote& note) 
 {
     const int highP = getHighestVisiblePitch();
     const int numRows = visibleRowCount;
-    const float gridHeight = static_cast<float> (std::max (1, getHeight() - topBarHeight));
+    const float gridHeight = static_cast<float> (std::max (1, getHeight() - topBarHeight - velocityLaneHeight));
     const float rowHeight = gridHeight / static_cast<float> (numRows);
 
     const int pitch = note.getNoteNumber();
@@ -171,7 +215,11 @@ juce::Rectangle<int> PianoRollComponent::getNoteRect (const te::MidiNote& note) 
 void PianoRollComponent::resized()
 {
     auto topBar = getLocalBounds().removeFromTop (topBarHeight).reduced (6, 3);
-    snapSelector.setBounds (topBar.removeFromRight (115));
+    snapSelector.setBounds (topBar.removeFromRight (105));
+    topBar.removeFromRight (4);
+    chordSelector.setBounds (topBar.removeFromRight (116));
+    topBar.removeFromRight (4);
+    ghostToggle.setBounds (topBar.removeFromRight (64));
     headerLabel.setBounds (topBar);
 }
 
@@ -196,7 +244,8 @@ void PianoRollComponent::paint (juce::Graphics& g)
 
     const int highP = getHighestVisiblePitch();
     const int numRows = visibleRowCount;
-    const float gridHeight = static_cast<float> (std::max (1, bounds.getHeight() - topBarHeight));
+    const int velTop = std::max (topBarHeight + 16, bounds.getHeight() - velocityLaneHeight);
+    const float gridHeight = static_cast<float> (std::max (1, velTop - topBarHeight));
     const float rowHeight = gridHeight / static_cast<float> (numRows);
 
     // Pitch rows + left piano keyboard
@@ -225,7 +274,16 @@ void PianoRollComponent::paint (juce::Graphics& g)
         }
     }
 
-    // Vertical snap / beat grid & MIDI notes clipped to note grid area
+    // Velocity lane background & label
+    g.setColour (juce::Colour (0xff0f1319));
+    g.fillRect (0, velTop, bounds.getWidth(), bounds.getHeight() - velTop);
+    g.setColour (juce::Colour (0xff2b3344));
+    g.drawHorizontalLine (velTop, 0.0f, static_cast<float> (bounds.getWidth()));
+    g.setColour (juce::Colour (0xff94a3b8));
+    g.setFont (juce::Font (juce::FontOptions (10.0f)));
+    g.drawText ("VEL", 4, velTop, pianoKeyWidth - 8, bounds.getHeight() - velTop, juce::Justification::centred);
+
+    // Vertical snap / beat grid & MIDI notes clipped to note grid + velocity lane
     juce::Graphics::ScopedSaveState gridClip (g);
     g.reduceClipRegion (pianoKeyWidth, topBarHeight,
                         bounds.getWidth() - pianoKeyWidth, bounds.getHeight() - topBarHeight);
@@ -252,7 +310,36 @@ void PianoRollComponent::paint (juce::Graphics& g)
         g.drawVerticalLine (x, static_cast<float> (topBarHeight), static_cast<float> (bounds.getHeight()));
     }
 
-    // MIDI notes
+    // Ghost notes from other MIDI clips in the Edit
+    if (ghostToggle.getToggleState())
+    {
+        g.setColour (juce::Colour (0x4094a3b8));
+        for (auto* tr : te::getAudioTracks (*edit))
+        {
+            for (auto* otherClip : tr->getClips())
+            {
+                if (otherClip->itemID == clip->itemID) continue;
+                if (auto* ghostMc = dynamic_cast<te::MidiClip*> (otherClip))
+                {
+                    const double gStart = edit->tempoSequence.toBeats (ghostMc->getPosition().getStart()).inBeats();
+                    for (auto* gn : ghostMc->getSequence().getNotes())
+                    {
+                        if (gn->getNoteNumber() < lowestVisiblePitch || gn->getNoteNumber() > highP) continue;
+                        const double relStart = gStart + gn->getStartBeat().inBeats() - clipStartBeat;
+                        const int gx = pianoKeyWidth + static_cast<int> (std::round ((relStart - horizontalScrollBeats) * pixelsPerBeat));
+                        const int gw = std::max (6, static_cast<int> (std::round (gn->getLengthBeats().inBeats() * pixelsPerBeat)));
+                        const int rowFromTop = highP - gn->getNoteNumber();
+                        const int gy = topBarHeight + static_cast<int> (rowFromTop * rowHeight);
+                        const int gh = std::max (3, static_cast<int> (std::ceil (rowHeight)) - 1);
+                        g.fillRoundedRectangle (static_cast<float> (gx), static_cast<float> (gy),
+                                                static_cast<float> (gw), static_cast<float> (gh), 2.0f);
+                    }
+                }
+            }
+        }
+    }
+
+    // MIDI notes & velocity stalks
     const auto& notes = clip->getSequence().getNotes();
 
     for (int i = 0; i < notes.size(); ++i)
@@ -263,16 +350,30 @@ void PianoRollComponent::paint (juce::Graphics& g)
             continue;
 
         const auto rect = getNoteRect (*note);
-        const bool isActive = (note->state == activeNoteState);
+        const bool isActive = isNoteSelected (note->state);
 
-        g.setColour (isActive ? juce::Colour (0xff60a5fa) : juce::Colour (0xff38bdf8));
+        g.setColour (isActive ? juce::Colour (0xfffbbf24) : juce::Colour (0xff38bdf8));
         g.fillRoundedRectangle (rect.toFloat(), 3.0f);
 
         g.setColour (juce::Colour (0xff0f172a));
-        g.drawRoundedRectangle (rect.toFloat(), 3.0f, 1.0f);
+        g.drawRoundedRectangle (rect.toFloat(), 3.0f, isActive ? 1.5f : 1.0f);
 
         g.setColour (juce::Colours::white.withAlpha (0.8f));
         g.fillRect (rect.getRight() - 3, rect.getY() + 2, 2, std::max (2, rect.getHeight() - 4));
+
+        // Velocity stalk
+        const float velNorm = juce::jlimit (0.05f, 1.0f, static_cast<float> (note->getVelocity()) / 127.0f);
+        const int stalkH = std::max (3, juce::roundToInt (velNorm * static_cast<float> (velocityLaneHeight - 6)));
+        g.setColour (isActive ? juce::Colour (0xfffbbf24) : juce::Colour (0xff22d3ee));
+        g.fillRect (rect.getX(), bounds.getHeight() - stalkH - 2, 4, stalkH);
+    }
+
+    if (dragMode == DragMode::lasso && ! lassoRect.isEmpty())
+    {
+        g.setColour (juce::Colour (0x3338bdf8));
+        g.fillRect (lassoRect);
+        g.setColour (juce::Colour (0xff38bdf8));
+        g.drawRect (lassoRect, 1);
     }
 }
 
@@ -280,12 +381,46 @@ void PianoRollComponent::mouseDown (const juce::MouseEvent& e)
 {
     auto* clip = resolveClip();
 
-    if (clip == nullptr || edit == nullptr || e.y < topBarHeight || e.x < pianoKeyWidth)
+    if (clip == nullptr || edit == nullptr || e.y < topBarHeight)
+        return;
+
+    const int velTop = std::max (topBarHeight + 16, getHeight() - velocityLaneHeight);
+
+    // Audition left piano keys
+    if (e.x < pianoKeyWidth && e.y < velTop)
+    {
+        const int pitch = getPitchAtY (e.y);
+        auditioningPitch = pitch;
+        if (onAuditionNote)
+            onAuditionNote (pitch, true);
+        return;
+    }
+
+    if (e.x < pianoKeyWidth)
         return;
 
     auto& seq = clip->getSequence();
     auto& um  = edit->getUndoManager();
     const auto& notes = seq.getNotes();
+
+    if (e.y >= velTop)
+    {
+        dragMode = DragMode::editVelocity;
+        um.beginNewTransaction ("Edit Note Velocity");
+        mouseDrag (e);
+        return;
+    }
+
+    if (e.mods.isShiftDown() && e.mods.isLeftButtonDown())
+    {
+        dragMode = DragMode::lasso;
+        lassoAnchor = e.getPosition();
+        lassoRect = { e.x, e.y, 1, 1 };
+        selectedNoteStates.clear();
+        activeNoteState = {};
+        repaint();
+        return;
+    }
 
     // Hit-test existing notes (top-to-bottom)
     for (int i = notes.size() - 1; i >= 0; --i)
@@ -300,6 +435,7 @@ void PianoRollComponent::mouseDown (const juce::MouseEvent& e)
                 um.beginNewTransaction ("Delete Note");
                 seq.removeNote (*note, &um);
                 activeNoteState = {};
+                selectedNoteStates.clear();
                 repaint();
 
                 if (onSequenceChanged != nullptr)
@@ -309,6 +445,7 @@ void PianoRollComponent::mouseDown (const juce::MouseEvent& e)
             }
 
             activeNoteState = note->state;
+            selectedNoteStates = { note->state };
             initialNoteStartBeat  = note->getStartBeat().inBeats();
             initialNoteLengthBeats = note->getLengthBeats().inBeats();
             lastNoteLengthBeats   = initialNoteLengthBeats;
@@ -330,27 +467,37 @@ void PianoRollComponent::mouseDown (const juce::MouseEvent& e)
         }
     }
 
-    // Left-click on empty cell -> FL-style paint
+    // Left-click on empty cell -> FL-style paint (with optional Chord stamp!)
     if (e.mods.isLeftButtonDown())
     {
         const double startBeat = snapBeat (getBeatAtX (e.x));
-        const int pitch = getPitchAtY (e.y);
+        const int rootPitch = getPitchAtY (e.y);
         const double lengthBeats = std::max (snapBeats, lastNoteLengthBeats);
 
         um.beginNewTransaction ("Paint Note");
+        selectedNoteStates.clear();
+        activeNoteState = {};
 
-        if (auto* added = seq.addNote (pitch,
-                                       tracktion::BeatPosition::fromBeats (startBeat),
-                                       tracktion::BeatDuration::fromBeats (lengthBeats),
-                                       110, 0, &um))
+        for (const int interval : getChordIntervals (chordSelector.getSelectedId()))
         {
-            // Track the new note by its stable ValueTree identity so an
-            // immediate drag stays locked to it.
-            activeNoteState        = added->state;
+            const int pitch = juce::jlimit (0, 127, rootPitch + interval);
+            if (auto* added = seq.addNote (pitch,
+                                           tracktion::BeatPosition::fromBeats (startBeat),
+                                           tracktion::BeatDuration::fromBeats (lengthBeats),
+                                           110, 0, &um))
+            {
+                if (interval == 0)
+                    activeNoteState = added->state;
+                selectedNoteStates.push_back (added->state);
+            }
+        }
+
+        if (activeNoteState.isValid())
+        {
             initialNoteStartBeat   = startBeat;
             initialNoteLengthBeats = lengthBeats;
             dragStartBeatOffset    = 0.0;
-            dragMode               = DragMode::moveNote;
+            dragMode               = (chordSelector.getSelectedId() <= 1) ? DragMode::moveNote : DragMode::none;
         }
 
         repaint();
@@ -369,6 +516,34 @@ void PianoRollComponent::mouseDrag (const juce::MouseEvent& e)
 
     auto& seq = clip->getSequence();
     auto& um  = edit->getUndoManager();
+
+    if (dragMode == DragMode::lasso)
+    {
+        lassoRect = juce::Rectangle<int>::leftTopRightBottom (
+            std::min (lassoAnchor.x, e.x), std::min (lassoAnchor.y, e.y),
+            std::max (lassoAnchor.x, e.x), std::max (lassoAnchor.y, e.y));
+        selectedNoteStates.clear();
+        for (auto* note : seq.getNotes())
+            if (getNoteRect (*note).intersects (lassoRect))
+                selectedNoteStates.push_back (note->state);
+        repaint();
+        return;
+    }
+
+    if (dragMode == DragMode::editVelocity)
+    {
+        const int velTop = std::max (topBarHeight + 16, getHeight() - velocityLaneHeight);
+        const float norm = juce::jlimit (0.05f, 1.0f,
+            static_cast<float> (getHeight() - e.y) / static_cast<float> (std::max (1, getHeight() - velTop)));
+        const int newVel = juce::jlimit (8, 127, juce::roundToInt (norm * 127.0f));
+        const double beat = getBeatAtX (e.x);
+        for (auto* note : seq.getNotes())
+            if (std::abs (note->getStartBeat().inBeats() - beat) <= std::max (0.35, snapBeats * 1.5))
+                note->setVelocity (newVel, &um);
+        repaint();
+        if (onSequenceChanged != nullptr) onSequenceChanged();
+        return;
+    }
 
     auto* note = resolveActiveNote (seq);
 
@@ -409,8 +584,74 @@ void PianoRollComponent::mouseDrag (const juce::MouseEvent& e)
 
 void PianoRollComponent::mouseUp (const juce::MouseEvent&)
 {
+    if (auditioningPitch >= 0)
+    {
+        if (onAuditionNote)
+            onAuditionNote (auditioningPitch, false);
+        auditioningPitch = -1;
+    }
+    if (dragMode == DragMode::lasso)
+        lassoRect = {};
     dragMode = DragMode::none;
-    activeNoteState = {};
+}
+
+bool PianoRollComponent::handleKeyPress (const juce::KeyPress& key)
+{
+    auto* clip = resolveClip();
+    if (clip == nullptr || edit == nullptr)
+        return false;
+
+    auto& seq = clip->getSequence();
+    auto& um  = edit->getUndoManager();
+
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
+    {
+        std::vector<te::MidiNote*> toRemove;
+        for (auto* n : seq.getNotes())
+            if (isNoteSelected (n->state))
+                toRemove.push_back (n);
+        if (toRemove.empty())
+            return false;
+
+        um.beginNewTransaction ("Delete Selected MIDI Notes");
+        for (auto* n : toRemove)
+            seq.removeNote (*n, &um);
+        activeNoteState = {};
+        selectedNoteStates.clear();
+        repaint();
+        if (onSequenceChanged != nullptr) onSequenceChanged();
+        return true;
+    }
+
+    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'D' || key.getKeyCode() == 'd'))
+    {
+        std::vector<te::MidiNote*> toCopy;
+        for (auto* n : seq.getNotes())
+            if (isNoteSelected (n->state))
+                toCopy.push_back (n);
+        if (toCopy.empty())
+            return false;
+
+        um.beginNewTransaction ("Duplicate Selected MIDI Notes");
+        std::vector<juce::ValueTree> nextSel;
+        for (auto* n : toCopy)
+        {
+            if (auto* added = seq.addNote (n->getNoteNumber(),
+                                           n->getStartBeat() + tracktion::BeatDuration::fromBeats (4.0),
+                                           n->getLengthBeats(),
+                                           n->getVelocity(),
+                                           n->getColour(), &um))
+                nextSel.push_back (added->state);
+        }
+        selectedNoteStates = std::move (nextSel);
+        if (! selectedNoteStates.empty())
+            activeNoteState = selectedNoteStates.back();
+        repaint();
+        if (onSequenceChanged != nullptr) onSequenceChanged();
+        return true;
+    }
+
+    return false;
 }
 
 void PianoRollComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)

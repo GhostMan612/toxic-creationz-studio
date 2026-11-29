@@ -67,6 +67,9 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 | **WO-033 (Phase 16)** | Six-string Viterbi guitar tab solver with ASCII export and five zero-allocation native stompboxes in a modular pedalboard. |
 | **WO-034 (Phase 17)** | Acoustic studio FX chain fingerprint analyzer (`FxFingerprintAnalyzer`), one-click Wave Editor `Match FX` replicator, and riff-to-song remix workflow (`mcp/riff_remixer.py`). |
 | **WO-035 (Phase 18)** | Camelot-ordered `MixCdBlender` with mixed-sample-rate resampling, `MixCdBlenderComponent` deck, and VO Career Academy sub-tab with drills/quizzes/resources (`mcp/vo_academy_worker.py`). |
+| **WO-036 (Phase 19)** | Pro Arrangement & Bounce Suite: drag-and-drop audio/MIDI import, timeline clip move/trim/fade/split/markers & cached waveforms, draggable rack nodes with bypass/delete, RTZ (`Home`), multi-format export (WAV 16/24, FLAC-24, OGG), and `track.bounce_to_stem`. |
+| **WO-037 (Phase 20)** | MIDI Production Powerhouse: Piano Roll velocity stalk lane, Shift-lasso, chord stamping, ghost notes & key audition, 6x16 FL-style Step Sequencer dock with swing (`midi.write_step_pattern`), and 256-note retrospective MIDI capture (`recording.capture_retrospective`). |
+| **WO-038 (Phase 21)** | Pitch, Spectral & Mastering Suite: YIN-based `AutoPitchPlugin` with live needle tuner faceplate, cached FFT spectrogram & spectral-subtraction `Denoise` with wheel zoom/pan, and pinned `MasterStrip` (`mixer.apply_mastering`). |
 
 ### Free Plugins
 

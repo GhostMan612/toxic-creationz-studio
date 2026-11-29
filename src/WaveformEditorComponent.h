@@ -28,7 +28,8 @@ public:
         reverse,
         fadeIn,
         fadeOut,
-        silence
+        silence,
+        denoise
     };
 
     WaveformEditorComponent();
@@ -60,13 +61,16 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
 private:
     te::WaveAudioClip* resolveWaveClip() const;
     void reloadWaveformSummary();
+    void rebuildSpectrogram (const juce::AudioBuffer<float>& monoBuffer);
     void triggerOperation (DspOperation op);
     juce::Rectangle<int> getWaveformBounds() const;
     double xToNorm (int x) const;
+    int normToX (double norm, const juce::Rectangle<int>& wb) const;
 
     static constexpr int topBarHeight = 32;
 
@@ -80,17 +84,22 @@ private:
 
     std::vector<float> peakMinL, peakMaxL;
     std::vector<float> peakMinR, peakMaxR;
+    juce::Image spectrogramImage;
 
-    double selStartNorm = 0.0;
-    double selEndNorm   = 1.0;
+    double viewStartNorm = 0.0;
+    double viewEndNorm   = 1.0;
+    double selStartNorm  = 0.0;
+    double selEndNorm    = 1.0;
     double dragAnchorNorm = 0.0;
 
     juce::Label titleLabel;
+    juce::TextButton spectrogramToggle { "Spec" };
     juce::TextButton normalizeButton { "Norm" };
     juce::TextButton reverseButton   { "Rev" };
     juce::TextButton fadeInButton    { "Fade In" };
     juce::TextButton fadeOutButton   { "Fade Out" };
     juce::TextButton silenceButton   { "Silence" };
+    juce::TextButton denoiseButton   { "Denoise" };
     juce::TextButton selectAllButton { "All" };
     juce::TextButton toMidiButton    { "To MIDI" };
     juce::TextButton matchFxButton   { "Match FX" };
