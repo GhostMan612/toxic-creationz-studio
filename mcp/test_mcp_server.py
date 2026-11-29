@@ -1619,6 +1619,34 @@ class McpWorkerTests(unittest.TestCase):
         res = asyncio.run(srv.get_vo_career_resources())
         self.assertEqual(len(res), 4)
 
+    def test_wo036_to_038_mcp_tools_forward(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"success": True, "notes_written": 8})
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res_stem = asyncio.run(srv.bounce_track_to_stem(0, "stem.wav", True))
+            self.assertEqual(mock_rpc.await_args.args[0], "track.bounce_to_stem")
+            res_step = asyncio.run(srv.write_drum_step_pattern(0, None, 1, 0.2, 0.0))
+            self.assertEqual(mock_rpc.await_args.args[0], "midi.write_step_pattern")
+            res_retro = asyncio.run(srv.capture_retrospective_midi(0))
+            self.assertEqual(mock_rpc.await_args.args[0], "recording.capture_retrospective")
+            res_master = asyncio.run(srv.apply_mastering_preset("Club Punch"))
+            self.assertEqual(mock_rpc.await_args.args[0], "mixer.apply_mastering")
+        self.assertTrue(res_stem["success"])
+        self.assertEqual(res_step["notes_written"], 8)
+        self.assertTrue(res_retro["success"])
+        self.assertTrue(res_master["success"])
+
+    def test_wo038_autopitch_and_denoise_symbols_present(self) -> None:
+        repo_root = _MCP_DIR.parent
+        tuner_h = (repo_root / "src" / "VocalPitchTunerPlugins.h").read_text(encoding="utf-8")
+        self.assertIn("class AutoPitchPlugin", tuner_h)
+        self.assertIn("detectedHz", tuner_h)
+        self.assertIn("nearestMidi", tuner_h)
+        wave_cpp = (repo_root / "src" / "WaveformEditorComponent.cpp").read_text(encoding="utf-8")
+        self.assertIn("DspOperation::denoise", wave_cpp)
+        mixer_cpp = (repo_root / "src" / "MixerComponent.cpp").read_text(encoding="utf-8")
+        self.assertIn("applyMasteringPreset", mixer_cpp)
+
 
 if __name__ == "__main__":
     unittest.main()

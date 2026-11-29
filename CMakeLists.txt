@@ -72,6 +72,7 @@ add_library(tcs_core STATIC
     src/GuitarPedalPlugins.h
     src/FxFingerprintAnalyzer.h
     src/MixCdBlender.h
+    src/VocalPitchTunerPlugins.h
 )
 target_include_directories(tcs_core PUBLIC src)
 target_compile_options(tcs_core PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
@@ -136,12 +137,15 @@ if(TCS_BUILD_DESKTOP_APP)
         src/ArrangementView.cpp
         src/PianoRollComponent.h
         src/PianoRollComponent.cpp
+        src/StepSequencerComponent.h
+        src/StepSequencerComponent.cpp
         src/MixerComponent.h
         src/MixerComponent.cpp
         src/CvRackPlugins.h
         src/HardwareRackPlugins.h
         src/SidechainCompressorPlugin.h
         src/VocalChannelPlugin.h
+        src/VocalPitchTunerPlugins.h
         src/ModularRackComponent.h
         src/ModularRackComponent.cpp
         src/RiffLibrary.h

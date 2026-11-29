@@ -132,3 +132,15 @@ private:
     void updateMeters() override;
     float limiterGrDb = 0.0f;
 };
+
+class AutoPitchTunerEditor : public HardwareEditorBase
+{
+public:
+    explicit AutoPitchTunerEditor (te::Plugin& p);
+    void paint (juce::Graphics& g) override;
+private:
+    void updateMeters() override;
+    float detectedHz = 0.0f;
+    int nearestMidi = 69;
+    float centsError = 0.0f;
+};

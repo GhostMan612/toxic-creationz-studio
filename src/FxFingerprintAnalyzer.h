@@ -106,7 +106,7 @@ public:
         {
             const float clipThresh = peak * 0.85f;
             for (int i = 0; i < n; ++i)
-                if (std::abs (0.5f * (L[i] + R[i])) >= clipThresh)
+                if (std::max (std::abs (L[i]), std::abs (R[i])) >= clipThresh)
                     ++nearClipCount;
             res.saturationIndex = juce::jlimit (0.0f, 1.0f, static_cast<float> (nearClipCount) / (static_cast<float> (n) * 0.15f));
         }

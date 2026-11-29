@@ -6,11 +6,14 @@
 #include "RecordingManager.h"
 #include "AutomationManager.h"
 
+#include <array>
 #include <functional>
+#include <map>
 
 namespace te = tracktion::engine;
 
-class ArrangementView : public juce::Component
+class ArrangementView : public juce::Component,
+                        public juce::FileDragAndDropTarget
 {
 public:
     ArrangementView();
@@ -19,6 +22,13 @@ public:
     void setRecordingManager (RecordingManager* manager);
     void setSelectedClipID (tracktion::EditItemID clipID);
     tracktion::EditItemID getSelectedClipID() const noexcept { return selectedClipID; }
+    bool handleKeyPress (const juce::KeyPress& key);
+    bool splitSelectedClipAtPlayhead();
+    bool duplicateSelectedClip();
+    bool deleteSelectedClip();
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
 
     void scrollToTrack (int trackIndex);
     int getVerticalScrollOffsetPx() const noexcept { return verticalScrollOffsetPx; }
@@ -38,6 +48,7 @@ public:
     std::function<void (tracktion::EditItemID)> onClipSelected;
     std::function<void()> onLoopChanged;
     std::function<void()> onTrackArmChanged;
+    std::function<void (const juce::String& /*status*/)> onTimelineMutated;
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
@@ -62,6 +73,24 @@ private:
     int getYForAutomationValue (float domainValue, int trackIdx) const;
     float getAutomationValueAtY (int y, int trackIdx) const;
 
+    enum class ClipDragMode
+    {
+        none,
+        moveClip,
+        trimLeft,
+        trimRight,
+        fadeIn,
+        fadeOut
+    };
+
+    struct WaveformSummary
+    {
+        juce::int64 modTimeMs = 0;
+        std::array<float, 96> peaks {};
+    };
+
+    const WaveformSummary* getOrBuildWaveformSummary (const juce::File& file);
+
     te::Edit* edit = nullptr;
     RecordingManager* recordingManager = nullptr;
     tracktion::EditItemID selectedClipID;
@@ -74,6 +103,13 @@ private:
 
     int draggingAutoTrackIdx = -1;
     int draggingAutoPointIndex = -1;
+
+    ClipDragMode clipDragMode = ClipDragMode::none;
+    tracktion::EditItemID draggingClipID;
+    double dragAnchorBeat = 0.0;
+    double origClipStartBeat = 0.0;
+    double origClipEndBeat = 0.0;
+    std::map<juce::String, WaveformSummary> waveformCache;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ArrangementView)
 };

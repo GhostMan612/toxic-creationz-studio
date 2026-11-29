@@ -78,6 +78,12 @@
   `dev/v2.1-mixcd-vo-academy` (`v2.1.0`): Camelot-ordered `MixCdBlender` with mixed-SR
   resampling, `MixCdBlenderComponent`, VO Career Academy sub-tab, `mixcd.render_blend` RPC,
   and `mcp/vo_academy_worker.py`; Python 92/92.
+- Phases 19–21 Core DAW Pro Power Suite (WO-036..WO-038) complete on
+  `dev/v2.2-daw-pro-suite` (`v2.2.0`): smart timeline drag/trim/fade/markers/drop, draggable
+  rack nodes, multi-format export (WAV/FLAC-24/OGG) & `track.bounce_to_stem`, Piano Roll
+  velocity lane/lasso/chord stamps/ghost/audition, 6x16 Step Sequencer dock, 256-note
+  retrospective MIDI capture, `AutoPitchPlugin` YIN tuner, FFT Spectrogram + `Denoise`, and
+  pinned `MasterStrip` (`mixer.apply_mastering`); Python 94/94.
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android

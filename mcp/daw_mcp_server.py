@@ -1352,5 +1352,57 @@ async def get_vo_career_resources() -> list[dict[str, str]]:
     return await asyncio.to_thread(_res)
 
 
+@mcp.tool()
+async def bounce_track_to_stem(
+    track_index: int = 0,
+    output_path: str = "",
+    import_track: bool = True,
+) -> dict[str, Any]:
+    """Bounce a single track (with its FX chain) to a 24-bit WAV stem and optionally import onto a new track."""
+    return await send_daw_rpc("track.bounce_to_stem", {
+        "track_index": max(0, int(track_index)),
+        "output_path": output_path,
+        "import_track": bool(import_track),
+    })
+
+
+@mcp.tool()
+async def write_drum_step_pattern(
+    track_index: int = 0,
+    rows: list[dict[str, Any]] | None = None,
+    bars: int = 1,
+    swing: float = 0.15,
+    start_beat: float = 0.0,
+) -> dict[str, Any]:
+    """Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip."""
+    default_rows = [
+        {"pitch": 36, "steps": [112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0]},
+        {"pitch": 38, "steps": [0, 0, 0, 0, 104, 0, 0, 0, 0, 0, 0, 0, 104, 0, 0, 0]},
+    ]
+    return await send_daw_rpc("midi.write_step_pattern", {
+        "track_index": max(0, int(track_index)),
+        "rows": rows if rows is not None else default_rows,
+        "bars": max(1, min(8, int(bars))),
+        "swing": max(0.0, min(0.75, float(swing))),
+        "start_beat": max(0.0, float(start_beat)),
+    })
+
+
+@mcp.tool()
+async def capture_retrospective_midi(track_index: int = -1) -> dict[str, Any]:
+    """Flush recently played un-recorded live MIDI notes into a new MIDI clip."""
+    return await send_daw_rpc("recording.capture_retrospective", {
+        "track_index": int(track_index),
+    })
+
+
+@mcp.tool()
+async def apply_mastering_preset(preset: str = "Streaming -14 LUFS") -> dict[str, Any]:
+    """Apply a native master bus chain preset ('Streaming -14 LUFS', 'Club Punch', or 'Warm Broadcast')."""
+    return await send_daw_rpc("mixer.apply_mastering", {
+        "preset": str(preset),
+    })
+
+
 if __name__ == "__main__":
     mcp.run()

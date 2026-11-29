@@ -15,8 +15,10 @@
 #include "UiSoundService.h"
 #include "GuitarTabSolver.h"
 #include "GuitarPedalPlugins.h"
+#include "MixerComponent.h"
 #include "SfxForgeEngine.h"
 #include "VocalChannelPlugin.h"
+#include "VocalPitchTunerPlugins.h"
 #include "WaveformEditorComponent.h"
 #include "FxFingerprintAnalyzer.h"
 #include "MixCdBlender.h"
@@ -955,6 +957,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         else if (opName == "fade_in")   op = WaveformEditorComponent::DspOperation::fadeIn;
         else if (opName == "fade_out")  op = WaveformEditorComponent::DspOperation::fadeOut;
         else if (opName == "silence")   op = WaveformEditorComponent::DspOperation::silence;
+        else if (opName == "denoise")   op = WaveformEditorComponent::DspOperation::denoise;
         else return makeErrorResponse (id, -32602, "Invalid operation: " + opName);
 
         const double n0 = static_cast<double> (params.getProperty ("start_norm", 0.0));
@@ -1199,13 +1202,46 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             };
         }
 
-        if (! MixdownExporter::exportEditToWav (*edit, outFile, range))
-            return makeErrorResponse (id, -32603, "Failed to render master WAV");
+        const juce::String fmtStr = params.getProperty ("format", "wav16").toString().trim().toLowerCase();
+        MixdownExporter::ExportFormat expFmt = MixdownExporter::ExportFormat::wav16;
+        if      (fmtStr == "wav24") expFmt = MixdownExporter::ExportFormat::wav24;
+        else if (fmtStr == "flac")  expFmt = MixdownExporter::ExportFormat::flac24;
+        else if (fmtStr == "ogg")   expFmt = MixdownExporter::ExportFormat::oggVorbis;
+
+        if (! MixdownExporter::exportEditToFile (*edit, outFile, range, expFmt))
+            return makeErrorResponse (id, -32603, "Failed to render master mixdown (" + fmtStr + ")");
 
         auto* res = new juce::DynamicObject();
         res->setProperty ("output_path", outFile.getFullPathName());
+        res->setProperty ("format", fmtStr);
         res->setProperty ("file_size_bytes", outFile.getSize());
         res->setProperty ("duration_seconds", range.getLength().inSeconds());
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    if (method == "track.bounce_to_stem")
+    {
+        const int trackIdx = static_cast<int> (params.getProperty ("track_index", 0));
+        auto tracks = te::getAudioTracks (*edit);
+        if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+            return makeErrorResponse (id, -32602, "Invalid track_index");
+
+        const juce::String rawOut = params.getProperty ("output_path", "").toString().trim();
+        const juce::File outFile = rawOut.isNotEmpty()
+                                       ? juce::File (rawOut)
+                                       : juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                             .getNonexistentChildFile ("stem_track_" + juce::String (trackIdx + 1), ".wav", false);
+        const bool importStem = static_cast<bool> (params.getProperty ("import_track", true));
+        if (! MixdownExporter::bounceTrackToStem (*edit, trackIdx, outFile, importStem))
+            return makeErrorResponse (id, -32603, "Failed to bounce track stem");
+
+        if (onEditMutatedByRpc)
+            onEditMutatedByRpc ("MCP bounced track " + juce::String (trackIdx + 1) + " to stem");
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("track_index", trackIdx);
+        res->setProperty ("output_path", outFile.getFullPathName());
+        res->setProperty ("file_size_bytes", outFile.getSize());
         return makeResultResponse (id, juce::var (res));
     }
 
@@ -1570,6 +1606,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         else if (rawType == "cv_step" || rawType == "cv_step_modulator") xmlType = CvStepModulatorPlugin::xmlTypeName;
         else if (rawType == "sidechain_comp") xmlType = SidechainCompressorPlugin::xmlTypeName;
         else if (rawType == "vocal_strip") xmlType = VocalChannelPlugin::xmlTypeName;
+        else if (rawType == "auto_pitch") xmlType = AutoPitchPlugin::xmlTypeName;
         else if (rawType == "pedal_overdrive") xmlType = PedalOverdrivePlugin::xmlTypeName;
         else if (rawType == "pedal_chorus") xmlType = PedalChorusPlugin::xmlTypeName;
         else if (rawType == "pedal_delay") xmlType = PedalDelayPlugin::xmlTypeName;
@@ -1650,6 +1687,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         else if (rawType == "4osc")                      xmlType = te::FourOscPlugin::xmlTypeName;
         else if (rawType == "sidechain_comp")            xmlType = SidechainCompressorPlugin::xmlTypeName;
         else if (rawType == "vocal_strip")               xmlType = VocalChannelPlugin::xmlTypeName;
+        else if (rawType == "auto_pitch")                xmlType = AutoPitchPlugin::xmlTypeName;
         else if (rawType == "rpg_soundboard" || rawType == "rpg") xmlType = RpgSoundboardPlugin::xmlTypeName;
         else if (rawType == "pedal_overdrive")           xmlType = PedalOverdrivePlugin::xmlTypeName;
         else if (rawType == "pedal_chorus")              xmlType = PedalChorusPlugin::xmlTypeName;
@@ -3641,6 +3679,97 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         res->setProperty ("tracks_blended", blended.tracksBlended);
         res->setProperty ("total_duration_sec", blended.totalDurationSec);
         res->setProperty ("peak_db", static_cast<double> (blended.peakDb));
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    // WO-037: midi.write_step_pattern / recording.capture_retrospective
+    if (method == "midi.write_step_pattern")
+    {
+        const int trackIdx = static_cast<int> (params.getProperty ("track_index", 0));
+        auto tracks = te::getAudioTracks (*edit);
+        if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+            return makeErrorResponse (id, -32602, "Invalid track_index");
+
+        const double startBeat = std::max (0.0, static_cast<double> (params.getProperty ("start_beat", 0.0)));
+        const int bars = juce::jlimit (1, 8, static_cast<int> (params.getProperty ("bars", 1)));
+        const double swing = juce::jlimit (0.0, 0.75, static_cast<double> (params.getProperty ("swing", 0.0)));
+        const auto* rowsArr = params.getProperty ("rows", juce::var()).getArray();
+        if (rowsArr == nullptr)
+            return makeErrorResponse (id, -32602, "rows array is required");
+
+        auto* track = tracks[trackIdx];
+        auto& um = edit->getUndoManager();
+        um.beginNewTransaction ("Write 16-Step Drum Pattern");
+
+        const auto startTime = edit->tempoSequence.toTime (tracktion::BeatPosition::fromBeats (startBeat));
+        const auto endTime   = edit->tempoSequence.toTime (tracktion::BeatPosition::fromBeats (startBeat + static_cast<double> (bars) * 4.0));
+        auto* clip = dynamic_cast<te::MidiClip*> (
+            track->insertNewClip (te::TrackItem::Type::midi, "Step Pattern", { startTime, endTime }, nullptr));
+        if (clip == nullptr)
+            return makeErrorResponse (id, -32603, "Failed to create MIDI clip for step pattern");
+
+        int notesWritten = 0;
+        for (const auto& rowVar : *rowsArr)
+        {
+            const int pitch = juce::jlimit (0, 127, static_cast<int> (rowVar.getProperty ("pitch", 36)));
+            const auto* steps = rowVar.getProperty ("steps", juce::var()).getArray();
+            if (steps == nullptr) continue;
+
+            for (int b = 0; b < bars; ++b)
+            {
+                for (int s = 0; s < steps->size(); ++s)
+                {
+                    const int vel = static_cast<int> ((*steps)[s]);
+                    if (vel <= 0) continue;
+                    const double oddSwing = (s % 2 == 1) ? (swing * 0.125) : 0.0;
+                    const double relBeat = static_cast<double> (b) * 4.0 + static_cast<double> (s) * 0.25 + oddSwing;
+                    if (clip->getSequence().addNote (pitch,
+                                                     tracktion::BeatPosition::fromBeats (relBeat),
+                                                     tracktion::BeatDuration::fromBeats (0.20),
+                                                     juce::jlimit (1, 127, vel), 0, &um) != nullptr)
+                        ++notesWritten;
+                }
+            }
+        }
+
+        if (onEditMutatedByRpc)
+            onEditMutatedByRpc ("Wrote " + juce::String (notesWritten) + " step notes");
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("track_index", trackIdx);
+        res->setProperty ("notes_written", notesWritten);
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    if (method == "recording.capture_retrospective")
+    {
+        const int trackIdx = static_cast<int> (params.getProperty ("track_index", -1));
+        const int written = recordingManager.commitRetrospectiveMidi (*edit, trackIdx);
+        if (written > 0 && onEditMutatedByRpc)
+            onEditMutatedByRpc ("Captured " + juce::String (written) + " retrospective MIDI notes");
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("notes_written", written);
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    if (method == "mixer.apply_mastering")
+    {
+        const juce::String preset = params.getProperty ("preset", "Streaming -14 LUFS").toString();
+        if (! MixerComponent::applyMasteringPreset (*edit, preset))
+            return makeErrorResponse (id, -32602, "Unsupported mastering preset: " + preset);
+
+        if (onEditMutatedByRpc)
+            onEditMutatedByRpc ("Applied mastering preset: " + preset);
+
+        juce::Array<juce::var> masterPlugins;
+        for (auto* p : edit->getMasterPluginList().getPlugins())
+            if (p != nullptr)
+                masterPlugins.add (p->getName());
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("preset", preset);
+        res->setProperty ("master_plugins", masterPlugins);
         return makeResultResponse (id, juce::var (res));
     }
 

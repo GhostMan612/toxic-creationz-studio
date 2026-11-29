@@ -10,6 +10,7 @@
 #include "RpgSoundboardPlugin.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalChannelPlugin.h"
+#include "VocalPitchTunerPlugins.h"
 
 #include <functional>
 #include <tuple>
@@ -85,16 +86,24 @@ private:
         NodeView (te::Plugin& pluginToView, const juce::String& displayName, NodeRole nodeRole);
         void paint (juce::Graphics& g) override;
         void mouseDown (const juce::MouseEvent& e) override;
+        void mouseDrag (const juce::MouseEvent& e) override;
+        void mouseUp (const juce::MouseEvent& e) override;
         void mouseDoubleClick (const juce::MouseEvent& e) override;
         juce::Rectangle<float> getPinRect (int pinIndex, bool isInput) const;
         te::Plugin& plugin;
 
         std::function<void (NodeView&, const juce::MouseEvent&)> onClick;
         std::function<void (NodeView&)> onDoubleClick;
+        std::function<void (NodeView&, juce::Point<int>)> onDragMove;
+        std::function<void (NodeView&, juce::Point<int>)> onDragCommit;
+        std::function<void (NodeView&)> onDelete;
+        std::function<void (NodeView&)> onBypass;
 
     private:
         juce::String name;
         NodeRole role;
+        bool draggingCard = false;
+        juce::Point<int> dragAnchor;
     };
 
     te::Engine& engine;

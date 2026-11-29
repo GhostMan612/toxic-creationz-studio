@@ -2,7 +2,78 @@
 #include "AudioToMidiTranscriber.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
+
+namespace
+{
+constexpr int kFftSize = 512;
+
+void fft512 (std::array<float, kFftSize>& re, std::array<float, kFftSize>& im, bool inverse)
+{
+    for (int i = 1, j = 0; i < kFftSize; ++i)
+    {
+        int bit = kFftSize >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j)
+        {
+            std::swap (re[static_cast<size_t> (i)], re[static_cast<size_t> (j)]);
+            std::swap (im[static_cast<size_t> (i)], im[static_cast<size_t> (j)]);
+        }
+    }
+
+    const float sign = inverse ? 1.0f : -1.0f;
+    for (int len = 2; len <= kFftSize; len <<= 1)
+    {
+        const float ang = sign * juce::MathConstants<float>::twoPi / static_cast<float> (len);
+        const float wlenR = std::cos (ang);
+        const float wlenI = std::sin (ang);
+        for (int i = 0; i < kFftSize; i += len)
+        {
+            float wR = 1.0f, wI = 0.0f;
+            const int half = len >> 1;
+            for (int j = 0; j < half; ++j)
+            {
+                const size_t idx1 = static_cast<size_t> (i + j);
+                const size_t idx2 = static_cast<size_t> (i + j + half);
+                const float uR = re[idx1], uI = im[idx1];
+                const float vR = re[idx2] * wR - im[idx2] * wI;
+                const float vI = re[idx2] * wI + im[idx2] * wR;
+                re[idx1] = uR + vR;
+                im[idx1] = uI + vI;
+                re[idx2] = uR - vR;
+                im[idx2] = uI - vI;
+                const float nextR = wR * wlenR - wI * wlenI;
+                wI = wR * wlenI + wI * wlenR;
+                wR = nextR;
+            }
+        }
+    }
+
+    if (inverse)
+    {
+        const float invN = 1.0f / static_cast<float> (kFftSize);
+        for (int i = 0; i < kFftSize; ++i)
+        {
+            re[static_cast<size_t> (i)] *= invN;
+            im[static_cast<size_t> (i)] *= invN;
+        }
+    }
+}
+
+juce::Colour spectrogramHeatColour (float norm)
+{
+    const float v = juce::jlimit (0.0f, 1.0f, norm);
+    if (v < 0.35f)
+        return juce::Colour (0xff0c1322).interpolatedWith (juce::Colour (0xff0284c7), v / 0.35f);
+    if (v < 0.72f)
+        return juce::Colour (0xff0284c7).interpolatedWith (juce::Colour (0xff10b981), (v - 0.35f) / 0.37f);
+    return juce::Colour (0xff10b981).interpolatedWith (juce::Colour (0xfffbbf24), (v - 0.72f) / 0.28f);
+}
+}
 
 WaveformEditorComponent::WaveformEditorComponent()
 {
@@ -13,8 +84,13 @@ WaveformEditorComponent::WaveformEditorComponent()
     titleLabel.setFont (juce::Font (juce::FontOptions (11.5f, juce::Font::bold)));
     titleLabel.setColour (juce::Label::textColourId, juce::Colour (0xff34d399));
 
-    for (auto* btn : { &normalizeButton, &reverseButton, &fadeInButton,
-                       &fadeOutButton, &silenceButton, &selectAllButton, &toMidiButton, &matchFxButton })
+    spectrogramToggle.setClickingTogglesState (true);
+    spectrogramToggle.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff0284c7));
+    spectrogramToggle.onClick = [this] { repaint(); };
+
+    for (auto* btn : { &spectrogramToggle, &normalizeButton, &reverseButton, &fadeInButton,
+                       &fadeOutButton, &silenceButton, &denoiseButton, &selectAllButton,
+                       &toMidiButton, &matchFxButton })
     {
         addAndMakeVisible (btn);
     }
@@ -24,6 +100,7 @@ WaveformEditorComponent::WaveformEditorComponent()
     fadeInButton.onClick    = [this] { triggerOperation (DspOperation::fadeIn); };
     fadeOutButton.onClick   = [this] { triggerOperation (DspOperation::fadeOut); };
     silenceButton.onClick   = [this] { triggerOperation (DspOperation::silence); };
+    denoiseButton.onClick   = [this] { triggerOperation (DspOperation::denoise); };
 
     selectAllButton.onClick = [this]
     {
@@ -70,8 +147,14 @@ juce::File WaveformEditorComponent::getDefaultTakesDirectory (const juce::File& 
 
 void WaveformEditorComponent::setTarget (te::Edit* targetEdit, tracktion::EditItemID clipID)
 {
+    const bool clipChanged = (edit != targetEdit || targetClipID != clipID);
     edit = targetEdit;
     targetClipID = clipID;
+    if (clipChanged)
+    {
+        viewStartNorm = 0.0;
+        viewEndNorm   = 1.0;
+    }
 
     // No valid WaveAudioClip ID was supplied: auto-bind to the first one.
     if (edit != nullptr && ! clipID.isValid() && resolveWaveClip() == nullptr)
@@ -124,6 +207,7 @@ void WaveformEditorComponent::reloadWaveformSummary()
     peakMaxL.clear();
     peakMinR.clear();
     peakMaxR.clear();
+    spectrogramImage = {};
 
     cachedTotalSamples = 0;
     cachedChannels = 0;
@@ -192,7 +276,42 @@ void WaveformEditorComponent::reloadWaveformSummary()
 
         samplesRead += toRead;
     }
+
+    // Build cached 160x128 spectrogram strip for quick visual toggling.
+    if (reader->lengthInSamples >= kFftSize)
+    {
+        constexpr int specCols = 160;
+        constexpr int specRows = 128;
+        spectrogramImage = juce::Image (juce::Image::RGB, specCols, specRows, true);
+        juce::AudioBuffer<float> monoWin (1, kFftSize);
+        std::array<float, kFftSize> re {}, im {};
+        for (int col = 0; col < specCols; ++col)
+        {
+            const juce::int64 maxStart = reader->lengthInSamples - kFftSize;
+            const juce::int64 startSample = (maxStart * col) / std::max (1, specCols - 1);
+            monoWin.clear();
+            reader->read (&monoWin, 0, kFftSize, startSample, true, false);
+            const float* src = monoWin.getReadPointer (0);
+            for (int n = 0; n < kFftSize; ++n)
+            {
+                const float hann = 0.5f * (1.0f - std::cos (juce::MathConstants<float>::twoPi * static_cast<float> (n) / static_cast<float> (kFftSize)));
+                re[static_cast<size_t> (n)] = src[n] * hann;
+                im[static_cast<size_t> (n)] = 0.0f;
+            }
+            fft512 (re, im, false);
+            for (int row = 0; row < specRows; ++row)
+            {
+                const int bin = juce::jlimit (1, (kFftSize / 2) - 1, 1 + (row * ((kFftSize / 2) - 2)) / std::max (1, specRows - 1));
+                const float mag = std::hypot (re[static_cast<size_t> (bin)], im[static_cast<size_t> (bin)]);
+                const float db = juce::Decibels::gainToDecibels (mag / static_cast<float> (kFftSize) + 1.0e-6f);
+                const float norm = juce::jlimit (0.0f, 1.0f, (db + 72.0f) / 60.0f);
+                spectrogramImage.setPixelAt (col, specRows - 1 - row, spectrogramHeatColour (norm));
+            }
+        }
+    }
 }
+
+void WaveformEditorComponent::rebuildSpectrogram (const juce::AudioBuffer<float>&) {}
 
 //==============================================================================
 // Bounce-to-take DSP
@@ -310,6 +429,102 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
         for (int ch = 0; ch < numChannels; ++ch)
             buffer.clear (ch, s0, regionLen);
     }
+    else if (op == DspOperation::denoise)
+    {
+        constexpr int hop = kFftSize / 4;
+        if (regionLen >= kFftSize)
+        {
+            std::array<float, kFftSize> hann {};
+            for (int n = 0; n < kFftSize; ++n)
+                hann[static_cast<size_t> (n)] = 0.5f * (1.0f - std::cos (juce::MathConstants<float>::twoPi * static_cast<float> (n) / static_cast<float> (kFftSize)));
+
+            std::vector<int> frameStarts;
+            for (int pos = s0; pos + kFftSize <= s1; pos += hop)
+                frameStarts.push_back (pos);
+
+            std::vector<std::pair<float, int>> frameEnergies;
+            frameEnergies.reserve (frameStarts.size());
+            const float* ch0 = buffer.getReadPointer (0);
+            for (int i = 0; i < static_cast<int> (frameStarts.size()); ++i)
+            {
+                const int fs = frameStarts[static_cast<size_t> (i)];
+                float e = 0.0f;
+                for (int n = 0; n < kFftSize; ++n)
+                    e += ch0[fs + n] * ch0[fs + n];
+                frameEnergies.emplace_back (e, fs);
+            }
+            std::sort (frameEnergies.begin(), frameEnergies.end(),
+                       [] (const auto& a, const auto& b) { return a.first < b.first; });
+
+            const int noiseFrameCount = std::max (1, static_cast<int> (frameEnergies.size()) / 5);
+            std::array<float, kFftSize / 2 + 1> noiseMag {};
+            std::array<float, kFftSize> re {}, im {};
+            for (int nf = 0; nf < noiseFrameCount; ++nf)
+            {
+                const int fs = frameEnergies[static_cast<size_t> (nf)].second;
+                for (int n = 0; n < kFftSize; ++n)
+                {
+                    re[static_cast<size_t> (n)] = ch0[fs + n] * hann[static_cast<size_t> (n)];
+                    im[static_cast<size_t> (n)] = 0.0f;
+                }
+                fft512 (re, im, false);
+                for (int k = 0; k <= kFftSize / 2; ++k)
+                    noiseMag[static_cast<size_t> (k)] += std::hypot (re[static_cast<size_t> (k)], im[static_cast<size_t> (k)]);
+            }
+            for (auto& nm : noiseMag)
+                nm /= static_cast<float> (noiseFrameCount);
+
+            std::vector<float> outAccum (static_cast<size_t> (regionLen), 0.0f);
+            std::vector<float> winAccum (static_cast<size_t> (regionLen), 0.0f);
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                std::fill (outAccum.begin(), outAccum.end(), 0.0f);
+                std::fill (winAccum.begin(), winAccum.end(), 0.0f);
+                const float* src = buffer.getReadPointer (ch);
+                for (const int fs : frameStarts)
+                {
+                    for (int n = 0; n < kFftSize; ++n)
+                    {
+                        re[static_cast<size_t> (n)] = src[fs + n] * hann[static_cast<size_t> (n)];
+                        im[static_cast<size_t> (n)] = 0.0f;
+                    }
+                    fft512 (re, im, false);
+
+                    for (int k = 0; k <= kFftSize / 2; ++k)
+                    {
+                        const float mag = std::hypot (re[static_cast<size_t> (k)], im[static_cast<size_t> (k)]);
+                        const float gain = (mag > 1.0e-8f)
+                            ? std::max (0.06f, (mag - 1.45f * noiseMag[static_cast<size_t> (k)]) / mag)
+                            : 0.0f;
+                        re[static_cast<size_t> (k)] *= gain;
+                        im[static_cast<size_t> (k)] *= gain;
+                        if (k > 0 && k < kFftSize / 2)
+                        {
+                            const size_t sym = static_cast<size_t> (kFftSize - k);
+                            re[sym] = re[static_cast<size_t> (k)];
+                            im[sym] = -im[static_cast<size_t> (k)];
+                        }
+                    }
+                    fft512 (re, im, true);
+
+                    const int rel = fs - s0;
+                    for (int n = 0; n < kFftSize; ++n)
+                    {
+                        const float w = hann[static_cast<size_t> (n)];
+                        outAccum[static_cast<size_t> (rel + n)] += re[static_cast<size_t> (n)] * w;
+                        winAccum[static_cast<size_t> (rel + n)] += w * w;
+                    }
+                }
+                float* dst = buffer.getWritePointer (ch);
+                for (int i = 0; i < regionLen; ++i)
+                {
+                    const float normW = winAccum[static_cast<size_t> (i)];
+                    if (normW > 1.0e-5f)
+                        dst[s0 + i] = outAccum[static_cast<size_t> (i)] / normW;
+                }
+            }
+        }
+    }
 
     // Write the processed buffer to a brand-new, non-destructive take file.
     takesDirectory.createDirectory();
@@ -390,9 +605,41 @@ double WaveformEditorComponent::xToNorm (int x) const
     const auto wb = getWaveformBounds();
 
     if (wb.getWidth() <= 1)
-        return 0.0;
+        return viewStartNorm;
 
-    return juce::jlimit (0.0, 1.0, static_cast<double> (x - wb.getX()) / static_cast<double> (wb.getWidth()));
+    const double local = juce::jlimit (0.0, 1.0, static_cast<double> (x - wb.getX()) / static_cast<double> (wb.getWidth()));
+    return juce::jlimit (0.0, 1.0, viewStartNorm + local * (viewEndNorm - viewStartNorm));
+}
+
+int WaveformEditorComponent::normToX (double norm, const juce::Rectangle<int>& wb) const
+{
+    const double span = std::max (1.0e-6, viewEndNorm - viewStartNorm);
+    const double rel = (norm - viewStartNorm) / span;
+    return wb.getX() + static_cast<int> (std::lround (rel * static_cast<double> (wb.getWidth())));
+}
+
+void WaveformEditorComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (! getWaveformBounds().contains (e.getPosition()))
+        return;
+
+    const double span = std::max (0.02, viewEndNorm - viewStartNorm);
+    if (e.mods.isShiftDown() || std::abs (wheel.deltaX) > std::abs (wheel.deltaY))
+    {
+        const double delta = (wheel.deltaX != 0.0f ? -wheel.deltaX : -wheel.deltaY) * span * 0.25;
+        viewStartNorm = juce::jlimit (0.0, std::max (0.0, 1.0 - span), viewStartNorm + delta);
+        viewEndNorm   = juce::jlimit (viewStartNorm + span, 1.0, viewStartNorm + span);
+    }
+    else if (std::abs (wheel.deltaY) > 1.0e-4f)
+    {
+        const double anchor = xToNorm (e.x);
+        const double factor = (wheel.deltaY > 0.0f) ? 0.80 : 1.25;
+        const double newSpan = juce::jlimit (0.04, 1.0, span * factor);
+        const double ratio = (anchor - viewStartNorm) / span;
+        viewStartNorm = juce::jlimit (0.0, std::max (0.0, 1.0 - newSpan), anchor - ratio * newSpan);
+        viewEndNorm   = juce::jlimit (viewStartNorm + 0.04, 1.0, viewStartNorm + newSpan);
+    }
+    repaint();
 }
 
 void WaveformEditorComponent::mouseDown (const juce::MouseEvent& e)
@@ -422,21 +669,25 @@ void WaveformEditorComponent::resized()
 {
     auto bar = getLocalBounds().removeFromTop (topBarHeight).reduced (8, 4);
 
-    matchFxButton.setBounds (bar.removeFromRight (66));
+    matchFxButton.setBounds (bar.removeFromRight (64));
     bar.removeFromRight (4);
-    toMidiButton.setBounds (bar.removeFromRight (60));
+    toMidiButton.setBounds (bar.removeFromRight (56));
     bar.removeFromRight (4);
-    selectAllButton.setBounds (bar.removeFromRight (38));
+    selectAllButton.setBounds (bar.removeFromRight (34));
     bar.removeFromRight (4);
-    silenceButton.setBounds (bar.removeFromRight (54));
+    denoiseButton.setBounds (bar.removeFromRight (58));
     bar.removeFromRight (4);
-    fadeOutButton.setBounds (bar.removeFromRight (60));
+    silenceButton.setBounds (bar.removeFromRight (52));
     bar.removeFromRight (4);
-    fadeInButton.setBounds (bar.removeFromRight (56));
+    fadeOutButton.setBounds (bar.removeFromRight (58));
     bar.removeFromRight (4);
-    reverseButton.setBounds (bar.removeFromRight (46));
+    fadeInButton.setBounds (bar.removeFromRight (54));
     bar.removeFromRight (4);
-    normalizeButton.setBounds (bar.removeFromRight (54));
+    reverseButton.setBounds (bar.removeFromRight (44));
+    bar.removeFromRight (4);
+    normalizeButton.setBounds (bar.removeFromRight (50));
+    bar.removeFromRight (4);
+    spectrogramToggle.setBounds (bar.removeFromRight (44));
     bar.removeFromRight (6);
 
     titleLabel.setBounds (bar);
@@ -471,8 +722,19 @@ void WaveformEditorComponent::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xff161b24));
     g.fillRoundedRectangle (wb.toFloat(), 5.0f);
 
-    const int selX0 = wb.getX() + static_cast<int> (selStartNorm * wb.getWidth());
-    const int selX1 = wb.getX() + static_cast<int> (selEndNorm   * wb.getWidth());
+    if (spectrogramToggle.getToggleState() && spectrogramImage.isValid())
+    {
+        const int sx0 = juce::jlimit (0, spectrogramImage.getWidth() - 1,
+                                      static_cast<int> (std::floor (viewStartNorm * spectrogramImage.getWidth())));
+        const int sx1 = juce::jlimit (sx0 + 1, spectrogramImage.getWidth(),
+                                      static_cast<int> (std::ceil (viewEndNorm * spectrogramImage.getWidth())));
+        g.drawImage (spectrogramImage,
+                     wb.getX(), wb.getY(), wb.getWidth(), wb.getHeight(),
+                     sx0, 0, sx1 - sx0, spectrogramImage.getHeight());
+    }
+
+    const int selX0 = juce::jlimit (wb.getX(), wb.getRight(), normToX (selStartNorm, wb));
+    const int selX1 = juce::jlimit (wb.getX(), wb.getRight(), normToX (selEndNorm, wb));
 
     if (selX1 > selX0)
     {
@@ -489,27 +751,31 @@ void WaveformEditorComponent::paint (juce::Graphics& g)
     const float midR = static_cast<float> (wb.getY() + halfH + halfH / 2);
     const float ampScale = static_cast<float> (std::max (8, halfH / 2 - 4));
 
-    g.setColour (juce::Colour (0xff2b3344));
-    g.drawHorizontalLine (static_cast<int> (midL), static_cast<float> (wb.getX()), static_cast<float> (wb.getRight()));
-    g.drawHorizontalLine (static_cast<int> (midR), static_cast<float> (wb.getX()), static_cast<float> (wb.getRight()));
-    g.drawHorizontalLine (wb.getY() + halfH, static_cast<float> (wb.getX()), static_cast<float> (wb.getRight()));
-
-    g.setColour (juce::Colour (0xff34d399));
-
-    const int numBuckets = static_cast<int> (peakMaxL.size());
-
-    for (int px = 0; px < wb.getWidth(); ++px)
+    if (! spectrogramToggle.getToggleState())
     {
-        const int b = juce::jlimit (0, numBuckets - 1, (px * numBuckets) / std::max (1, wb.getWidth()));
-        const float x = static_cast<float> (wb.getX() + px);
+        g.setColour (juce::Colour (0xff2b3344));
+        g.drawHorizontalLine (static_cast<int> (midL), static_cast<float> (wb.getX()), static_cast<float> (wb.getRight()));
+        g.drawHorizontalLine (static_cast<int> (midR), static_cast<float> (wb.getX()), static_cast<float> (wb.getRight()));
+        g.drawHorizontalLine (wb.getY() + halfH, static_cast<float> (wb.getX()), static_cast<float> (wb.getRight()));
 
-        const float yMinL = midL - peakMaxL[static_cast<size_t> (b)] * ampScale;
-        const float yMaxL = midL - peakMinL[static_cast<size_t> (b)] * ampScale;
-        g.drawVerticalLine (static_cast<int> (x), std::min (yMinL, yMaxL), std::max (yMinL, yMaxL) + 1.0f);
+        g.setColour (juce::Colour (0xff34d399));
 
-        const float yMinR = midR - peakMaxR[static_cast<size_t> (b)] * ampScale;
-        const float yMaxR = midR - peakMinR[static_cast<size_t> (b)] * ampScale;
-        g.drawVerticalLine (static_cast<int> (x), std::min (yMinR, yMaxR), std::max (yMinR, yMaxR) + 1.0f);
+        const int numBuckets = static_cast<int> (peakMaxL.size());
+
+        for (int px = 0; px < wb.getWidth(); ++px)
+        {
+            const double normPos = viewStartNorm + (static_cast<double> (px) / std::max (1, wb.getWidth())) * (viewEndNorm - viewStartNorm);
+            const int b = juce::jlimit (0, numBuckets - 1, static_cast<int> (normPos * numBuckets));
+            const float x = static_cast<float> (wb.getX() + px);
+
+            const float yMinL = midL - peakMaxL[static_cast<size_t> (b)] * ampScale;
+            const float yMaxL = midL - peakMinL[static_cast<size_t> (b)] * ampScale;
+            g.drawVerticalLine (static_cast<int> (x), std::min (yMinL, yMaxL), std::max (yMinL, yMaxL) + 1.0f);
+
+            const float yMinR = midR - peakMaxR[static_cast<size_t> (b)] * ampScale;
+            const float yMaxR = midR - peakMinR[static_cast<size_t> (b)] * ampScale;
+            g.drawVerticalLine (static_cast<int> (x), std::min (yMinR, yMaxR), std::max (yMinR, yMaxR) + 1.0f);
+        }
     }
 
     g.setColour (juce::Colour (0xffe2e8f0));

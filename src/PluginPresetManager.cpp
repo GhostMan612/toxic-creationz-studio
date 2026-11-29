@@ -269,6 +269,9 @@ juce::StringArray PluginPresetManager::getFactoryPresetNames (te::Plugin& plugin
         return { "ACX Audiobook", "Anime / Cartoon Lead", "Commercial Bright",
                  "Deep Trailer / Villain", "Closet Booth Cleanup" };
 
+    if (dynamic_cast<AutoPitchPlugin*> (&plugin) != nullptr)
+        return { "Natural Vocal Polish", "Hard T-Pain Snap", "Transparent Chromatic Tuner" };
+
     if (dynamic_cast<PedalOverdrivePlugin*> (&plugin) != nullptr)
         return { "Blues Breakup", "Classic Crunch", "High-Gain Tight" };
 
@@ -981,6 +984,36 @@ bool PluginPresetManager::applyFactoryPreset (te::Plugin& plugin, const juce::St
             setParamIfPresent (*cab, "lowCut", 120.0f);
             setParamIfPresent (*cab, "highCut", 3200.0f);
             setParamIfPresent (*cab, "presence", 0.28f);
+            return true;
+        }
+        return false;
+    }
+
+    if (auto* tuner = dynamic_cast<AutoPitchPlugin*> (&plugin))
+    {
+        um.beginNewTransaction ("Load Preset: " + trimmed);
+        if (trimmed == "Natural Vocal Polish")
+        {
+            setParamIfPresent (*tuner, "scale", 1.0f);
+            setParamIfPresent (*tuner, "retuneSpeed", 0.45f);
+            setParamIfPresent (*tuner, "humanize", 0.35f);
+            setParamIfPresent (*tuner, "mix", 0.85f);
+            return true;
+        }
+        if (trimmed == "Hard T-Pain Snap")
+        {
+            setParamIfPresent (*tuner, "scale", 2.0f);
+            setParamIfPresent (*tuner, "retuneSpeed", 1.0f);
+            setParamIfPresent (*tuner, "humanize", 0.0f);
+            setParamIfPresent (*tuner, "mix", 1.0f);
+            return true;
+        }
+        if (trimmed == "Transparent Chromatic Tuner")
+        {
+            setParamIfPresent (*tuner, "scale", 0.0f);
+            setParamIfPresent (*tuner, "retuneSpeed", 0.25f);
+            setParamIfPresent (*tuner, "humanize", 0.55f);
+            setParamIfPresent (*tuner, "mix", 0.60f);
             return true;
         }
         return false;

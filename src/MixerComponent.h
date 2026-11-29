@@ -29,6 +29,8 @@ public:
     // insert chain. Inserting at index 0 would put an effect ahead of the
     // instrument it is meant to process.
     static int getInsertIndexForNewPlugin (te::AudioTrack& track);
+    static juce::StringArray getMasteringPresetNames();
+    static bool applyMasteringPreset (te::Edit& edit, const juce::String& preset);
 
     std::function<void()> onMixerChanged;
 
@@ -95,8 +97,51 @@ private:
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelStrip)
     };
 
-    static constexpr int headerHeight = 26;
-    static constexpr int stripWidth   = 168;
+    class MasterStrip : public juce::Component
+    {
+    public:
+        explicit MasterStrip (MixerComponent& ownerMixer);
+        ~MasterStrip() override;
+
+        void syncState (te::Edit* targetEdit);
+        void pollMeter();
+        void paint (juce::Graphics& g) override;
+        void resized() override;
+
+    private:
+        struct PluginSlotRow
+        {
+            tracktion::EditItemID pluginID;
+            std::unique_ptr<juce::TextButton> openButton;
+            std::unique_ptr<juce::TextButton> removeButton;
+        };
+
+        void attachMeterClient (te::Edit* targetEdit);
+        void detachMeterClient();
+        void rebuildPluginSlots();
+
+        MixerComponent& owner;
+        te::Edit* edit = nullptr;
+
+        juce::Label titleLabel { {}, "MASTER BUS" };
+        juce::ComboBox masterPresetCombo;
+        juce::Slider panSlider;
+        juce::Slider volumeSlider;
+        juce::Label dbLabel;
+
+        te::LevelMeasurer::Client meterClient;
+        juce::WeakReference<te::LevelMeasurer> attachedMeasurer;
+        float meterLevelL = 0.0f;
+        float meterLevelR = 0.0f;
+        juce::Rectangle<int> meterBounds;
+        std::vector<PluginSlotRow> pluginSlots;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MasterStrip)
+    };
+
+    static constexpr int headerHeight     = 26;
+    static constexpr int stripWidth       = 168;
+    static constexpr int masterStripWidth = 172;
 
     te::Engine& engine;
     te::Edit* edit = nullptr;
@@ -105,6 +150,7 @@ private:
     juce::Viewport viewport;
     juce::Component stripsContainer;
     std::vector<std::unique_ptr<ChannelStrip>> strips;
+    MasterStrip masterStrip { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerComponent)
 };

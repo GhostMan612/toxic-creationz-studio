@@ -4,6 +4,7 @@
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <functional>
+#include <vector>
 
 namespace te = tracktion::engine;
 
@@ -11,6 +12,7 @@ class PianoRollComponent : public juce::Component
 {
 public:
     PianoRollComponent();
+    ~PianoRollComponent() override;
 
     void setTarget (te::Edit* targetEdit, tracktion::EditItemID clipID);
     void setSnapDivision (double beatsPerStep); // 0.25 == 1/16th note
@@ -20,8 +22,10 @@ public:
     float getPixelsPerBeat() const noexcept { return pixelsPerBeat; }
     void zoomIn();
     void zoomOut();
+    bool handleKeyPress (const juce::KeyPress& key);
 
     std::function<void()> onSequenceChanged;
+    std::function<void (int /*midiNote*/, bool /*noteOn*/)> onAuditionNote;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -35,23 +39,28 @@ private:
     {
         none,
         moveNote,
-        resizeNote
+        resizeNote,
+        lasso,
+        editVelocity
     };
 
     te::MidiClip* resolveClip() const;
     te::MidiNote* resolveActiveNote (te::MidiList& seq) const;
+    bool isNoteSelected (const juce::ValueTree& state) const;
     double snapBeat (double rawBeat) const;
     int getPitchAtY (int y) const;
     double getBeatAtX (int x) const;
     juce::Rectangle<int> getNoteRect (const te::MidiNote& note) const;
     static bool isBlackKey (int midiPitch);
     static juce::String getNoteLabel (int midiPitch);
+    static std::vector<int> getChordIntervals (int chordId);
 
-    static constexpr int topBarHeight    = 30;
-    static constexpr int pianoKeyWidth   = 58;
-    static constexpr int minPitch        = 24;  // C1
-    static constexpr int maxPitch        = 96;  // C7
-    static constexpr int visibleRowCount = 36;  // 3 octaves visible with vertical scroll
+    static constexpr int topBarHeight       = 30;
+    static constexpr int velocityLaneHeight = 42;
+    static constexpr int pianoKeyWidth      = 58;
+    static constexpr int minPitch           = 24;  // C1
+    static constexpr int maxPitch           = 96;  // C7
+    static constexpr int visibleRowCount    = 36;  // 3 octaves visible with vertical scroll
 
     int getHighestVisiblePitch() const noexcept
     {
@@ -73,11 +82,17 @@ private:
     // MidiNote has no EditItemID; its ValueTree identity is stable across the
     // lazy startBeat re-sort, so it is used as the drag token.
     juce::ValueTree activeNoteState;
+    std::vector<juce::ValueTree> selectedNoteStates;
+    juce::Point<int> lassoAnchor;
+    juce::Rectangle<int> lassoRect;
+    int auditioningPitch = -1;
     double dragStartBeatOffset = 0.0;
     double initialNoteStartBeat = 0.0;
     double initialNoteLengthBeats = 0.5;
 
     juce::ComboBox snapSelector;
+    juce::ComboBox chordSelector;
+    juce::ToggleButton ghostToggle { "Ghost" };
     juce::Label headerLabel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRollComponent)
