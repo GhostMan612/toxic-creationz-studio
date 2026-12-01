@@ -206,6 +206,10 @@ if(TCS_BUILD_DESKTOP_APP)
     )
 
     target_compile_options(AIDAW PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
+    if(MSVC AND TCS_ENABLE_ASAN)
+        # ASAN metadata cannot be linked incrementally (otherwise LNK4300).
+        target_link_options(AIDAW PRIVATE /INCREMENTAL:NO)
+    endif()
 
     target_compile_definitions(AIDAW PRIVATE
         JUCE_WEB_BROWSER=0

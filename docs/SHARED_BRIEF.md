@@ -1,9 +1,11 @@
 ## Pipeline State
 
 - Current base: `origin/main` / tag `v2.2.0` at `a17e701`; WO-001–WO-038 are merged.
-- WO-039 / Phase 22 is under implementation and verification on `dev/v2.3-fl-interface`
+- WO-039 / Phase 22 is implemented and locally verified on `dev/v2.3-fl-interface`
   in [PR #19](https://github.com/GhostMan612/toxic-creationz-studio/pull/19).
-  The user explicitly overrode the blueprint's old no-PR rule. No merge/release is implied.
+  The user explicitly overrode the blueprint's old no-PR rule. Release 5/5, Python 95/95,
+  default Windows ASAN and portable-package gates passed; see the verification record
+  and sanitizer limitation below. No merge/release is implied.
 - Remote inventory: ten branch heads (main + nine dev branches). No branches, tags,
   or existing releases are deleted or rewritten by this reconciliation.
 - See [Repository reconciliation](#repository-reconciliation-wo-001wo-039) for
@@ -100,7 +102,8 @@
   clamping, `StretchableLayoutManager` draggable splitters, detachable floating panel windows
   (`DetachablePanelWindow`), real Arrangement `ScrollBar`s + clickable `ArrangementOverviewStrip`
   minimap, `mouseMagnify` pinch zoom, inertial `Viewport` drag-scroll, workspace-bar swipe
-  navigation, touch-mode 32 px targets, and 100–200% UI scaling. Validation is tracked below.
+  navigation, touch-mode 32 px targets, and 100–200% UI scaling. Local automated gates
+  passed (Python 95/95, Release 5/5, default Windows ASAN, validated portable ZIP).
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android
@@ -183,7 +186,7 @@
 | WO-036 | Pro Arrangement and multi-format bounce | Merged to `main` (`a17e701`, `v2.2.0`) |
 | WO-037 | MIDI Production Powerhouse and retrospective capture | Merged to `main` (`a17e701`, `v2.2.0`) |
 | WO-038 | AutoPitch, spectral denoise and mastering | Merged to `main` (`a17e701`, `v2.2.0`) |
-| WO-039 | Fullscreen, persisted layout, splitters, detachable panes, touch and scaling | PR #19 / `dev/v2.3-fl-interface`; not merged |
+| WO-039 | Fullscreen, persisted layout, splitters, detachable panes, touch and scaling | Implemented and locally verified in PR #19 / `dev/v2.3-fl-interface`; not merged |
 
 **Phase 6+ Master Expansion Map (WO-016 → WO-020): COMPLETE.** All five work orders are implemented,
 verified and merged to `main` via PR #12 (the WO-012–WO-020 continuous-build batch).
@@ -240,11 +243,43 @@ external paid-provider, or Android application QA.
 
 ### WO-039 verification
 
-In progress. Release/core-isolation, all Python source compilation/unittests,
-five waited Release smoke runs, isolated RelWithDebInfo AddressSanitizer smoke,
-and rebuilt/validated portable packaging must pass before the PR is marked verified.
-Cross-platform CI results must refer to the new implementation head, not the
-earlier spec-only `be3c376` checks.
+Feature/test source: `378af41`. The follow-up changes only the ASAN linker setting
+and this verification record.
+
+| Gate | Result |
+| --- | --- |
+| Release `tcs_core_isolation` + `AIDAW` | PASS; zero compiler warnings |
+| Compile every `mcp/*.py` | PASS; all eight Python files |
+| Python unittest | PASS; 95/95 |
+| Waited Release `--smoke-test` | PASS; 5/5 consecutive instances, actual exit 0 and final PASS in every run, including WO-001–WO-039 regressions |
+| Isolated RelWithDebInfo ASAN | PASS; 1/1, exit 0, Windows defaults with `halt_on_error=1`; zero compiler/linker warnings and no sanitizer errors; owned `out/asan` removed after success |
+| Portable Windows ZIP | PASS; 12 expected files, all CRCs valid, x64 PE signatures checked, every packaged file hash matches its source |
+| Windows/macOS/Linux GitHub CI | All three passed on `378af41`; check PR #19 for the final ASAN-link/verification-note head rather than reusing spec-only `be3c376` checks |
+
+Archive: `dist/ToxicCreationzStudio-win64.zip` (10,679,977 bytes).
+SHA-256: `a7ec93d8b03d955b21d7a451e89b9f0437633d72ff786a0a94bd9e66da078ef7`.
+Local evidence is retained under `%LOCALAPPDATA%/Temp/opencode/tcs-wo039/`:
+`release-378af41-build.log`, `release-378af41-smoke/`, `python-tests-final.log`,
+`asan-final-build.log`, `asan-final-smoke/`, and `package-validation.log`.
+Interactive hardware/touch/multi-monitor QA and optional external providers are
+not certified by these automated gates. PR #19 remains open pending merge approval.
+
+#### Windows ASAN diagnostic limitation
+
+The additional `alloc_dealloc_mismatch=1` experiment is **not a passing gate** on
+the installed MSVC 14.44.35207 runtime: a standalone program (no JUCE/Tracktion)
+using matching `new char[]` / `delete[]` also fails at destruction of a global
+buffer, with allocation attributed to `asan_win_new_scalar_thunk` through
+`asan_win_new_array_thunk`. The same probe exits 0 with Windows ASAN defaults.
+JUCE String's source likewise pairs `new char[]` (`juce_String.cpp:82`) with
+`delete[]` (`:163`); vendored source was not changed to work around the report.
+
+The normal memory gate uses `ASAN_OPTIONS=halt_on_error=1`, leaving the optional
+allocation-family check at its documented Windows default (off). Standard
+AddressSanitizer bounds/use-after-free checks remain enabled; this does **not**
+claim that the supplementary allocation-family check passed. See
+[Microsoft's documentation](https://learn.microsoft.com/en-us/cpp/sanitizers/error-alloc-dealloc-mismatch?view=msvc-170).
+ASAN builds also disable incremental linking to avoid the unrelated LNK4300 warning.
 
 ---
 
