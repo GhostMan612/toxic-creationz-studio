@@ -9,6 +9,230 @@ ArrangementView::ArrangementView()
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
+
+    for (auto* bar : { &horizontalScrollBar, &verticalScrollBar })
+    {
+        bar->setAutoHide (true);
+        bar->addListener (this);
+        addAndMakeVisible (bar);
+    }
+
+    horizontalScrollBar.setSingleStepSize (1.0);
+    verticalScrollBar.setSingleStepSize (static_cast<double> (trackHeight) * 0.5);
+
+    overviewStrip = std::make_unique<ArrangementOverviewStrip> (*this);
+    addAndMakeVisible (*overviewStrip);
+
+    popOutButton.setTooltip ("Pop out Arrangement into a floating window");
+    popOutButton.onClick = [this] { if (onPopOut) onPopOut(); };
+    addChildComponent (popOutButton);
+}
+
+ArrangementView::~ArrangementView()
+{
+    popOutButton.onClick = nullptr;
+    onPopOut = nullptr;
+    overviewStrip.reset();
+    horizontalScrollBar.removeListener (this);
+    verticalScrollBar.removeListener (this);
+}
+
+void ArrangementView::setPopOutButtonVisible (bool visible)
+{
+    popOutButton.setVisible (visible);
+    resized();
+}
+
+double ArrangementView::getTotalBeats() const
+{
+    return static_cast<double> (getTotalBars() * 4);
+}
+
+double ArrangementView::getVisibleBeats() const
+{
+    return static_cast<double> (std::max (0, getWidth() - headerWidth - scrollBarSize)) / static_cast<double> (pixelsPerBeat);
+}
+
+void ArrangementView::setHorizontalScrollBeats (double newScrollBeats)
+{
+    horizontalScrollBeats = juce::jlimit (0.0, getTotalBeats(), newScrollBeats);
+    syncScrollBars();
+    repaint();
+}
+
+void ArrangementView::setVerticalScrollOffsetPx (int newOffsetPx)
+{
+    verticalScrollOffsetPx = juce::jlimit (0, getMaxVerticalScrollPx(), newOffsetPx);
+    syncScrollBars();
+    repaint();
+}
+
+void ArrangementView::zoomAround (int xPixels, float scaleFactor)
+{
+    if (! std::isfinite (scaleFactor) || scaleFactor <= 0.0f)
+        return;
+    const int x = std::max (headerWidth, xPixels);
+    const double anchorBeat = getBeatAtX (x);
+    setPixelsPerBeat (pixelsPerBeat * juce::jlimit (0.5f, 2.0f, scaleFactor));
+    setHorizontalScrollBeats (anchorBeat - static_cast<double> (x - headerWidth) / static_cast<double> (pixelsPerBeat));
+}
+
+void ArrangementView::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    if (e.x >= headerWidth)
+        zoomAround (e.x, scaleFactor);
+}
+
+void ArrangementView::resized()
+{
+    if (overviewStrip != nullptr)
+        overviewStrip->setBounds (headerWidth, 0, std::max (0, getWidth() - headerWidth), overviewHeight);
+    if (popOutButton.isVisible())
+        popOutButton.setBounds (headerWidth - 42, 1, 38, overviewHeight - 2);
+    verticalScrollBar.setBounds (getWidth() - scrollBarSize, timelineTop, scrollBarSize,
+                                 std::max (0, getHeight() - timelineTop - scrollBarSize));
+    horizontalScrollBar.setBounds (headerWidth, getHeight() - scrollBarSize,
+                                   std::max (0, getWidth() - headerWidth - scrollBarSize), scrollBarSize);
+    syncScrollBars();
+}
+
+void ArrangementView::syncScrollBars()
+{
+    clampVerticalScroll();
+    horizontalScrollBeats = juce::jlimit (0.0, getTotalBeats(), horizontalScrollBeats);
+    const double visibleBeats = std::max (1.0, getVisibleBeats());
+    horizontalScrollBar.setRangeLimits (0.0, getTotalBeats() + visibleBeats, juce::dontSendNotification);
+    horizontalScrollBar.setCurrentRange (horizontalScrollBeats, visibleBeats, juce::dontSendNotification);
+
+    const int viewportH = std::max (1, getHeight() - timelineTop - scrollBarSize);
+    verticalScrollBar.setRangeLimits (0.0, static_cast<double> (getMaxVerticalScrollPx() + viewportH), juce::dontSendNotification);
+    verticalScrollBar.setCurrentRange (static_cast<double> (verticalScrollOffsetPx), static_cast<double> (viewportH),
+                                       juce::dontSendNotification);
+}
+
+void ArrangementView::scrollBarMoved (juce::ScrollBar* scrollBarThatHasMoved, double newRangeStart)
+{
+    if (scrollBarThatHasMoved == &horizontalScrollBar)
+        horizontalScrollBeats = juce::jlimit (0.0, getTotalBeats(), newRangeStart);
+    else if (scrollBarThatHasMoved == &verticalScrollBar)
+        verticalScrollOffsetPx = juce::jlimit (0, getMaxVerticalScrollPx(), juce::roundToInt (newRangeStart));
+
+    syncScrollBars();
+    repaint();
+}
+
+//==============================================================================
+// ArrangementOverviewStrip
+//==============================================================================
+ArrangementOverviewStrip::ArrangementOverviewStrip (ArrangementView& viewToControl)
+    : view (viewToControl)
+{
+    setOpaque (true);
+    setTooltip ("Song overview - click or drag to scroll the arrangement");
+    startTimerHz (10);
+}
+
+ArrangementOverviewStrip::~ArrangementOverviewStrip()
+{
+    stopTimer();
+}
+
+void ArrangementOverviewStrip::timerCallback()
+{
+    if (isShowing())
+        repaint();
+}
+
+double ArrangementOverviewStrip::getStripBeats() const
+{
+    return std::max (16.0, view.getTotalBeats());
+}
+
+double ArrangementOverviewStrip::getBeatForX (int x) const
+{
+    const double norm = static_cast<double> (x) / static_cast<double> (std::max (1, getWidth()));
+    return juce::jlimit (0.0, getStripBeats(), norm * getStripBeats());
+}
+
+void ArrangementOverviewStrip::scrollToX (int x)
+{
+    view.setHorizontalScrollBeats (getBeatForX (x) - view.getVisibleBeats() * 0.5);
+}
+
+void ArrangementOverviewStrip::mouseDown (const juce::MouseEvent& e)
+{
+    const double beat = getBeatForX (e.x);
+    const double start = view.getHorizontalScrollBeats();
+    if (beat >= start && beat <= start + view.getVisibleBeats())
+        dragOffsetBeats = beat - start;
+    else
+    {
+        scrollToX (e.x);
+        dragOffsetBeats = beat - view.getHorizontalScrollBeats();
+    }
+}
+
+void ArrangementOverviewStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    view.setHorizontalScrollBeats (getBeatForX (e.x) - dragOffsetBeats);
+}
+
+void ArrangementOverviewStrip::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds();
+    g.fillAll (juce::Colour (0xff0f1218));
+    g.setColour (juce::Colour (0xff2b3344));
+    g.drawHorizontalLine (bounds.getBottom() - 1, 0.0f, static_cast<float> (bounds.getWidth()));
+
+    auto* edit = view.getEdit();
+    if (edit == nullptr || bounds.getWidth() < 8)
+        return;
+
+    const double stripBeats = getStripBeats();
+    const float widthF = static_cast<float> (bounds.getWidth());
+    const auto beatToX = [&] (double beat)
+    {
+        return static_cast<float> (beat / stripBeats) * widthF;
+    };
+
+    const auto tracks = te::getAudioTracks (*edit);
+    const int laneCount = std::max (1, static_cast<int> (tracks.size()));
+    const float laneH = std::max (1.0f, static_cast<float> (bounds.getHeight() - 4) / static_cast<float> (laneCount));
+
+    for (int t = 0; t < tracks.size(); ++t)
+    {
+        for (auto* clip : tracks[t]->getClips())
+        {
+            const double s = edit->tempoSequence.toBeats (clip->getPosition().getStart()).inBeats();
+            const double en = edit->tempoSequence.toBeats (clip->getPosition().getEnd()).inBeats();
+            const float x1 = beatToX (s);
+            const float x2 = std::max (x1 + 1.0f, beatToX (en));
+            g.setColour (dynamic_cast<te::MidiClip*> (clip) != nullptr ? juce::Colour (0xff38bdf8).withAlpha (0.85f)
+                                                                      : juce::Colour (0xff34d399).withAlpha (0.85f));
+            g.fillRect (x1, 2.0f + static_cast<float> (t) * laneH, x2 - x1, std::max (1.0f, laneH - 1.0f));
+        }
+    }
+
+    const auto loopRange = edit->getTransport().getLoopRange();
+    if (edit->getTransport().looping.get() && ! loopRange.isEmpty())
+    {
+        const float lx1 = beatToX (edit->tempoSequence.toBeats (loopRange.getStart()).inBeats());
+        const float lx2 = beatToX (edit->tempoSequence.toBeats (loopRange.getEnd()).inBeats());
+        g.setColour (juce::Colour (0xff22d3ee).withAlpha (0.25f));
+        g.fillRect (lx1, 0.0f, std::max (1.0f, lx2 - lx1), static_cast<float> (bounds.getHeight()));
+    }
+
+    const float playX = beatToX (edit->tempoSequence.toBeats (edit->getTransport().getPosition()).inBeats());
+    g.setColour (juce::Colour (0xfff43f5e));
+    g.drawVerticalLine (static_cast<int> (playX), 0.0f, static_cast<float> (bounds.getHeight()));
+
+    const float vx1 = beatToX (view.getHorizontalScrollBeats());
+    const float vx2 = beatToX (view.getHorizontalScrollBeats() + view.getVisibleBeats());
+    const juce::Rectangle<float> viewRect (vx1, 0.5f, std::max (4.0f, vx2 - vx1), static_cast<float> (bounds.getHeight()) - 2.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.10f));
+    g.fillRect (viewRect);
+    g.setColour (juce::Colours::white.withAlpha (0.85f));
+    g.drawRect (viewRect, 1.0f);
 }
 
 void ArrangementView::setEdit (te::Edit* newEdit)
@@ -38,6 +262,7 @@ void ArrangementView::setEdit (te::Edit* newEdit)
         }
     }
 
+    syncScrollBars();
     repaint();
 
     if (onClipSelected != nullptr)
@@ -53,6 +278,7 @@ void ArrangementView::setRecordingManager (RecordingManager* manager)
 void ArrangementView::setPixelsPerBeat (float newPixelsPerBeat)
 {
     pixelsPerBeat = juce::jlimit (16.0f, 96.0f, newPixelsPerBeat);
+    syncScrollBars();
     repaint();
 }
 
@@ -125,7 +351,7 @@ int ArrangementView::getMaxVerticalScrollPx() const
 
     const int trackCount = static_cast<int> (te::getAudioTracks (*edit).size());
     const int contentHeight = trackCount * trackHeight;
-    const int viewportHeight = std::max (1, getHeight() - rulerHeight);
+    const int viewportHeight = std::max (1, getHeight() - timelineTop - scrollBarSize);
     return std::max (0, contentHeight - viewportHeight);
 }
 
@@ -145,7 +371,7 @@ void ArrangementView::ensureTrackVisible (int trackIdx)
         return;
 
     const int safeIdx = juce::jlimit (0, tracks.size() - 1, trackIdx);
-    const int viewportHeight = std::max (trackHeight, getHeight() - rulerHeight);
+    const int viewportHeight = std::max (trackHeight, getHeight() - timelineTop - scrollBarSize);
     const int trackTop = safeIdx * trackHeight;
     const int trackBottom = trackTop + trackHeight;
 
@@ -155,6 +381,7 @@ void ArrangementView::ensureTrackVisible (int trackIdx)
         verticalScrollOffsetPx = trackBottom - viewportHeight;
 
     clampVerticalScroll();
+    syncScrollBars();
 }
 
 te::MidiClip* ArrangementView::resolveSelectedClip() const
@@ -187,15 +414,15 @@ int ArrangementView::getTotalBars() const
         }
     }
 
-    return juce::jlimit (16, 128, maxBar);
+    return std::max (16, maxBar);
 }
 
 int ArrangementView::getTrackIndexAtY (int y) const
 {
-    if (y < rulerHeight)
+    if (y < timelineTop)
         return -1;
 
-    return (y - rulerHeight + verticalScrollOffsetPx) / trackHeight;
+    return (y - timelineTop + verticalScrollOffsetPx) / trackHeight;
 }
 
 double ArrangementView::getBeatAtX (int x) const
@@ -278,21 +505,30 @@ void ArrangementView::paint (juce::Graphics& g)
 
     const auto bounds = getLocalBounds();
 
-    // Top ruler bar
+    // Overview left header badge
+    g.setColour (juce::Colour (0xff0f1218));
+    g.fillRect (0, 0, headerWidth, overviewHeight);
+    g.setColour (juce::Colour (0xff64748b));
+    g.setFont (juce::Font (juce::FontOptions (9.5f, juce::Font::bold)));
+    g.drawText ("OVERVIEW", 10, 0, headerWidth - 56, overviewHeight, juce::Justification::centredLeft);
+    g.setColour (juce::Colour (0xff2b3344));
+    g.drawHorizontalLine (overviewHeight - 1, 0.0f, static_cast<float> (bounds.getWidth()));
+
+    // Top ruler bar (directly below overview minimap)
     g.setColour (juce::Colour (0xff1e2128));
-    g.fillRect (0, 0, bounds.getWidth(), rulerHeight);
+    g.fillRect (0, overviewHeight, bounds.getWidth(), rulerHeight);
     g.setColour (juce::Colour (0xff2d323d));
-    g.drawHorizontalLine (rulerHeight - 1, 0.0f, static_cast<float> (bounds.getWidth()));
+    g.drawHorizontalLine (timelineTop - 1, 0.0f, static_cast<float> (bounds.getWidth()));
 
     g.setColour (juce::Colours::lightgrey);
     g.setFont (juce::Font (juce::FontOptions (12.0f)));
     g.drawText ("ARRANGEMENT",
-                10, 0, automationOverlayEnabled ? headerWidth - 78 : headerWidth - 20, rulerHeight,
+                10, overviewHeight, automationOverlayEnabled ? headerWidth - 78 : headerWidth - 20, rulerHeight,
                 juce::Justification::centredLeft);
 
     if (automationOverlayEnabled)
     {
-        const juce::Rectangle<int> autoParamRect (headerWidth - 70, 5, 62, 18);
+        const juce::Rectangle<int> autoParamRect (headerWidth - 70, overviewHeight + 5, 62, 18);
         g.setColour (automationParamName == "pan" ? juce::Colour (0xff0e7490)
                      : automationParamName.startsWith ("eq_") ? juce::Colour (0xff7c3aed)
                      : juce::Colour (0xffb45309));
@@ -310,9 +546,12 @@ void ArrangementView::paint (juce::Graphics& g)
 
     {
         juce::Graphics::ScopedSaveState timelineClip (g);
-        g.reduceClipRegion (headerWidth, 0, bounds.getWidth() - headerWidth, bounds.getHeight());
+        g.reduceClipRegion (headerWidth, overviewHeight, bounds.getWidth() - headerWidth,
+                            std::max (0, bounds.getHeight() - overviewHeight));
 
-        for (int beat = 0; beat <= totalBeats; ++beat)
+        const int firstBeat = std::max (0, static_cast<int> (std::floor (horizontalScrollBeats)));
+        const int lastBeat = std::min (totalBeats, static_cast<int> (std::ceil (horizontalScrollBeats + getVisibleBeats())) + 1);
+        for (int beat = firstBeat; beat <= lastBeat; ++beat)
         {
             const int x = getXForBeat (static_cast<double> (beat));
             if (x > bounds.getWidth())
@@ -322,14 +561,14 @@ void ArrangementView::paint (juce::Graphics& g)
 
             const bool isBar = (beat % 4 == 0);
             g.setColour (isBar ? juce::Colour (0xff3a404e) : juce::Colour (0xff232731));
-            g.drawVerticalLine (x, static_cast<float> (rulerHeight),
+            g.drawVerticalLine (x, static_cast<float> (timelineTop),
                                 static_cast<float> (bounds.getHeight()));
 
             if (isBar)
             {
                 g.setColour (juce::Colour (0xff9aa3b2));
                 g.drawText ("Bar " + juce::String (beat / 4 + 1),
-                            x + 4, 2, 54, rulerHeight - 4,
+                            x + 4, overviewHeight + 2, 54, rulerHeight - 4,
                             juce::Justification::centredLeft);
             }
         }
@@ -343,14 +582,14 @@ void ArrangementView::paint (juce::Graphics& g)
 
     {
         juce::Graphics::ScopedSaveState tracksClip (g);
-        g.reduceClipRegion (0, rulerHeight, bounds.getWidth(), std::max (0, bounds.getHeight() - rulerHeight));
+        g.reduceClipRegion (0, timelineTop, bounds.getWidth(), std::max (0, bounds.getHeight() - timelineTop));
 
         for (int i = 0; i < tracks.size(); ++i)
         {
             auto* track = tracks[i];
             const int top = getTrackTopY (i);
 
-            if (top + trackHeight <= rulerHeight)
+            if (top + trackHeight <= timelineTop)
                 continue;
 
             if (top > bounds.getHeight())
@@ -579,27 +818,7 @@ void ArrangementView::paint (juce::Graphics& g)
         }
     }
 
-    const int maxVScroll = getMaxVerticalScrollPx();
-    if (maxVScroll > 0 && bounds.getHeight() > rulerHeight + 16)
-    {
-        const int sbTrackX = bounds.getWidth() - 6;
-        const int sbTrackY = rulerHeight + 2;
-        const int sbTrackH = bounds.getHeight() - rulerHeight - 4;
-        const int totalContentH = static_cast<int> (tracks.size()) * trackHeight;
-        const int thumbH = std::max (20, juce::roundToInt (
-            static_cast<float> (sbTrackH) * static_cast<float> (sbTrackH)
-            / static_cast<float> (std::max (1, totalContentH))));
-        const int thumbY = sbTrackY + juce::roundToInt (
-            (static_cast<float> (verticalScrollOffsetPx) / static_cast<float> (maxVScroll))
-            * static_cast<float> (std::max (0, sbTrackH - thumbH)));
-
-        g.setColour (juce::Colour (0xff1c212b));
-        g.fillRoundedRectangle (static_cast<float> (sbTrackX), static_cast<float> (sbTrackY),
-                                4.0f, static_cast<float> (sbTrackH), 2.0f);
-        g.setColour (juce::Colour (0xff64748b));
-        g.fillRoundedRectangle (static_cast<float> (sbTrackX), static_cast<float> (thumbY),
-                                4.0f, static_cast<float> (thumbH), 2.0f);
-    }
+    syncScrollBars();
 
     // Header / timeline divider
     g.setColour (juce::Colour (0xff363c4a));
@@ -625,10 +844,10 @@ void ArrangementView::paint (juce::Graphics& g)
             {
                 const juce::Colour loopCyan (0xff22d3ee);
                 g.setColour (loopCyan.withAlpha (0.28f));
-                g.fillRect (x1, 0, x2 - x1, rulerHeight - 1);
+                g.fillRect (x1, overviewHeight, x2 - x1, rulerHeight - 1);
                 g.setColour (loopCyan);
-                g.fillRect (x1, 0, x2 - x1, 2);
-                g.fillRect (x1, rulerHeight - 3, x2 - x1, 2);
+                g.fillRect (x1, overviewHeight, x2 - x1, 2);
+                g.fillRect (x1, timelineTop - 3, x2 - x1, 2);
             }
         }
     }
@@ -642,8 +861,8 @@ void ArrangementView::paint (juce::Graphics& g)
         if (mx >= headerWidth && mx <= bounds.getWidth())
         {
             g.setColour (juce::Colour (0xfffbbf24));
-            g.fillRect (mx - 3, 2, 6, 10);
-            g.drawText (m->getName(), mx + 4, 1, 80, 14, juce::Justification::centredLeft, true);
+            g.fillRect (mx - 3, overviewHeight + 2, 6, 10);
+            g.drawText (m->getName(), mx + 4, overviewHeight + 1, 80, 14, juce::Justification::centredLeft, true);
         }
     }
 
@@ -654,7 +873,7 @@ void ArrangementView::paint (juce::Graphics& g)
     if (playheadX >= headerWidth && playheadX <= bounds.getWidth())
     {
         g.setColour (juce::Colour (0xfff43f5e));
-        g.drawVerticalLine (playheadX, 0.0f, static_cast<float> (bounds.getHeight()));
+        g.drawVerticalLine (playheadX, static_cast<float> (overviewHeight), static_cast<float> (bounds.getHeight()));
     }
 }
 
@@ -663,9 +882,9 @@ void ArrangementView::mouseDown (const juce::MouseEvent& e)
     if (edit == nullptr)
         return;
 
-    if (automationOverlayEnabled && e.y < rulerHeight && e.x < headerWidth)
+    if (automationOverlayEnabled && e.y >= overviewHeight && e.y < timelineTop && e.x < headerWidth)
     {
-        const juce::Rectangle<int> autoParamRect (headerWidth - 70, 5, 62, 18);
+        const juce::Rectangle<int> autoParamRect (headerWidth - 70, overviewHeight + 5, 62, 18);
         if (autoParamRect.contains (e.getPosition()))
         {
             const juce::String next = (automationParamName == "volume") ? "pan"
@@ -679,7 +898,7 @@ void ArrangementView::mouseDown (const juce::MouseEvent& e)
     }
 
     // Ruler click -> Right-click creates marker; Shift+Click sets loop end; plain click seeks playhead
-    if (e.y < rulerHeight && e.x >= headerWidth)
+    if (e.y >= overviewHeight && e.y < timelineTop && e.x >= headerWidth)
     {
         const double rawBeat = getBeatAtX (e.x);
 
@@ -860,7 +1079,7 @@ void ArrangementView::mouseDown (const juce::MouseEvent& e)
     }
 
     // Automation overlay editing inside track lane
-    if (automationOverlayEnabled && e.y >= rulerHeight && e.x >= headerWidth)
+    if (automationOverlayEnabled && e.y >= timelineTop && e.x >= headerWidth)
     {
         const auto pts = AutomationManager::getAutomationPoints (*edit, *track, automationParamName);
         int hitIdx = -1;
@@ -1269,17 +1488,15 @@ void ArrangementView::mouseWheelMove (const juce::MouseEvent& e, const juce::Mou
 {
     if (e.mods.isCtrlDown())
     {
-        if (wheel.deltaY > 0.0f) zoomIn();
-        else if (wheel.deltaY < 0.0f) zoomOut();
+        if (wheel.deltaY > 0.0f) zoomAround (e.x, 1.25f);
+        else if (wheel.deltaY < 0.0f) zoomAround (e.x, 1.0f / 1.25f);
         return;
     }
 
     if (e.mods.isShiftDown() || std::abs (wheel.deltaX) > 0.0f)
     {
         const double delta = (std::abs (wheel.deltaX) > 0.0f) ? -wheel.deltaX : -wheel.deltaY;
-        horizontalScrollBeats = juce::jlimit (0.0, static_cast<double> (getTotalBars() * 4),
-                                              horizontalScrollBeats + delta * 2.0);
-        repaint();
+        setHorizontalScrollBeats (horizontalScrollBeats + delta * 2.0);
         return;
     }
 
@@ -1289,15 +1506,14 @@ void ArrangementView::mouseWheelMove (const juce::MouseEvent& e, const juce::Mou
         if (maxScroll > 0)
         {
             const int stepPx = juce::roundToInt (-wheel.deltaY * 120.0f);
-            verticalScrollOffsetPx = juce::jlimit (0, maxScroll, verticalScrollOffsetPx + stepPx);
-            repaint();
+            setVerticalScrollOffsetPx (verticalScrollOffsetPx + stepPx);
         }
     }
 }
 
 void ArrangementView::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (edit == nullptr || e.x < headerWidth || e.y < rulerHeight)
+    if (edit == nullptr || e.x < headerWidth || e.y < timelineTop)
         return;
 
     const int trackIdx = getTrackIndexAtY (e.y);

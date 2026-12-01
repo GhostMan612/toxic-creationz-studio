@@ -29,9 +29,13 @@
 #include "AdrCueGenerator.h"
 #include "StudioLookAndFeel.h"
 #include "StudioPluginWindow.h"
+#include "LayoutState.h"
+#include "DetachablePanelWindow.h"
 
+#include <array>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace te = tracktion::engine;
@@ -62,8 +66,61 @@ public:
     void setWorkspaceMode (WorkspaceMode mode);
     WorkspaceMode getWorkspaceMode() const noexcept { return workspaceMode; }
 
+    // WO-039: FL-Studio-style interface (fullscreen, layout persistence, splitters,
+    // detachable panels, UI scaling, touch targets, workspace swipe).
+    enum class DetachablePanel
+    {
+        arrangement = 0,
+        pianoRoll   = 1,
+        waveEditor  = 2,
+        mixer       = 3,
+        rack        = 4
+    };
+
+    void setFullScreenMode (bool shouldBeFullScreen);
+    void toggleFullScreenMode() { setFullScreenMode (! fullScreenActive); }
+    bool isFullScreenMode() const noexcept { return fullScreenActive; }
+    int getRealFullScreenCallCountForSmokeTest() const noexcept { return realFullScreenCallCount; }
+    std::function<void (bool /*enter*/, juce::Rectangle<int>& /*savedBoundsInOut*/)> onFullScreenChange;
+
+    void setLayoutFileForTesting (const juce::File& file);
+    juce::File getLayoutFile() const;
+    tcs::ui::LayoutState captureLayoutState() const;
+    void applyLayoutState (const tcs::ui::LayoutState& state);
+    bool saveLayoutState() const;
+    bool loadLayoutState();
+
+    void setPersistedWindowPlacement (juce::Rectangle<int> bounds, bool maximized);
+    juce::Rectangle<int> getPersistedWindowBounds() const noexcept { return persistedWindowBounds; }
+    bool isPersistedWindowMaximized() const noexcept { return persistedWindowMaximized; }
+    bool hasSavedWindowPlacement() const noexcept { return hasPersistedWindowBounds; }
+
+    void setSplitterWeights (std::array<double, 4> weights);
+    std::array<double, 4> getSplitterWeights() const noexcept { return splitWeights; }
+
+    bool detachPanel (DetachablePanel panel, juce::Rectangle<int> bounds = {});
+    bool redockPanel (DetachablePanel panel);
+    bool isPanelDetached (DetachablePanel panel) const noexcept;
+    DetachablePanelWindow* getDetachedPanelWindow (DetachablePanel panel) const noexcept;
+
+    void setUiScalePercent (int percent);
+    int getUiScalePercent() const noexcept { return uiScalePercent; }
+    void setTouchModeEnabled (bool enabled);
+    bool isTouchModeEnabled() const noexcept { return touchModeEnabled; }
+
+    void cycleWorkspaceMode (int delta);
+    void handleWorkspaceBarSwipe (int deltaX);
+
 private:
     class Vst3ScanThread;
+    class SplitterBar;
+    class WorkspaceSwipeListener;
+
+    juce::Component& getPanelComponent (DetachablePanel panel);
+    juce::String getPanelTitle (DetachablePanel panel) const;
+    void setPanelPopOutVisible (DetachablePanel panel, bool visible);
+    void setPanelVisible (DetachablePanel panel, bool visible);
+    void handleSplitterMoved();
 
     // juce::ValueTree::Listener
     void valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasChanged,
@@ -237,9 +294,45 @@ private:
     juce::TextButton captureMidiButton     { "Cap MIDI" };
     WorkspaceMode workspaceMode = WorkspaceMode::studio;
     juce::TextButton audioSettingsButton { "Audio Settings" };
+    juce::TextButton fullscreenButton    { "Fullscreen" };
     juce::Slider bpmSlider;
     juce::Label transportPosLabel      { {}, "Bar 1.1" };
     juce::Label statusLabel            { {}, "Ready" };
+
+    // WO-039 layout & gesture state (strictly outside te::Edit / UndoManager).
+    const bool headlessSmokeTest;
+    bool fullScreenActive = false;
+    juce::Rectangle<int> preFullScreenBounds { 0, 0, 1280, 840 };
+    int realFullScreenCallCount = 0;
+
+    juce::File customLayoutFile;
+    juce::File ownedSmokeLayoutDirectory;
+    bool hasPersistedWindowBounds = false;
+    juce::Rectangle<int> persistedWindowBounds { 0, 0, 1280, 840 };
+    bool persistedWindowMaximized = false;
+    int uiScalePercent = 100;
+    bool touchModeEnabled = false;
+    bool suppressLayoutSaves = false;
+
+    bool splitUserAdjusted = false;
+    std::array<double, 4> splitWeights { 0.30, 0.32, 0.19, 0.19 };
+    juce::StretchableLayoutManager verticalLayoutManager;
+    std::array<std::unique_ptr<SplitterBar>, 3> splitterBars;
+    std::array<int, 4> activeDockedSlots { -1, -1, -1, -1 };
+    int activeDockedCount = 0;
+
+    // Keep the pane minima and fixed dock heights even on small/scaled displays.
+    // Overflow scrolls here instead of shrinking panes to unusable/zero heights.
+    juce::Viewport workspaceViewport;
+    juce::Component dockedPanelContainer;
+
+    struct WorkspaceSwipeBar : public juce::Component, public juce::SettableTooltipClient {};
+    WorkspaceSwipeBar workspaceSwipeBar;
+    std::unique_ptr<WorkspaceSwipeListener> workspaceSwipeListener;
+
+    // Declared AFTER all panel components so windows tear down first if needed.
+    std::array<std::unique_ptr<DetachablePanelWindow>, tcs::ui::LayoutState::numPanels> detachedWindows;
+    std::array<juce::Rectangle<int>, tcs::ui::LayoutState::numPanels> detachedPanelBounds;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

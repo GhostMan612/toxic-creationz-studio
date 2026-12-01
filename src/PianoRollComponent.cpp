@@ -17,6 +17,10 @@ PianoRollComponent::PianoRollComponent()
     addAndMakeVisible (ghostToggle);
     ghostToggle.onClick = [this] { repaint(); };
 
+    popOutButton.setTooltip ("Pop out Piano Roll into a floating window");
+    popOutButton.onClick = [this] { if (onPopOut) onPopOut(); };
+    addChildComponent (popOutButton);
+
     addAndMakeVisible (chordSelector);
     chordSelector.addItem ("Chord: Single", 1);
     chordSelector.addItem ("Chord: Minor",  2);
@@ -50,8 +54,16 @@ PianoRollComponent::~PianoRollComponent()
 {
     snapSelector.onChange = nullptr;
     ghostToggle.onClick = nullptr;
+    popOutButton.onClick = nullptr;
     onSequenceChanged = nullptr;
     onAuditionNote = nullptr;
+    onPopOut = nullptr;
+}
+
+void PianoRollComponent::setPopOutButtonVisible (bool visible)
+{
+    popOutButton.setVisible (visible);
+    resized();
 }
 
 void PianoRollComponent::setTarget (te::Edit* targetEdit, tracktion::EditItemID clipID)
@@ -215,6 +227,11 @@ juce::Rectangle<int> PianoRollComponent::getNoteRect (const te::MidiNote& note) 
 void PianoRollComponent::resized()
 {
     auto topBar = getLocalBounds().removeFromTop (topBarHeight).reduced (6, 3);
+    if (popOutButton.isVisible())
+    {
+        popOutButton.setBounds (topBar.removeFromRight (40));
+        topBar.removeFromRight (4);
+    }
     snapSelector.setBounds (topBar.removeFromRight (105));
     topBar.removeFromRight (4);
     chordSelector.setBounds (topBar.removeFromRight (116));
@@ -654,12 +671,30 @@ bool PianoRollComponent::handleKeyPress (const juce::KeyPress& key)
     return false;
 }
 
+void PianoRollComponent::zoomAround (int xPixels, float scaleFactor)
+{
+    if (! std::isfinite (scaleFactor) || scaleFactor <= 0.0f)
+        return;
+    const int x = std::max (pianoKeyWidth, xPixels);
+    const double anchorBeat = horizontalScrollBeats + static_cast<double> (x - pianoKeyWidth) / static_cast<double> (pixelsPerBeat);
+    setPixelsPerBeat (pixelsPerBeat * juce::jlimit (0.5f, 2.0f, scaleFactor));
+    horizontalScrollBeats = juce::jlimit (0.0, 128.0,
+                                          anchorBeat - static_cast<double> (x - pianoKeyWidth) / static_cast<double> (pixelsPerBeat));
+    repaint();
+}
+
+void PianoRollComponent::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    if (e.x >= pianoKeyWidth)
+        zoomAround (e.x, scaleFactor);
+}
+
 void PianoRollComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
     if (e.mods.isCtrlDown())
     {
-        if (wheel.deltaY > 0.0f) zoomIn();
-        else if (wheel.deltaY < 0.0f) zoomOut();
+        if (wheel.deltaY > 0.0f) zoomAround (e.x, 1.25f);
+        else if (wheel.deltaY < 0.0f) zoomAround (e.x, 1.0f / 1.25f);
         return;
     }
 

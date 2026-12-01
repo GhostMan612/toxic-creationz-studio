@@ -25,7 +25,7 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 
 ---
 
-## Implemented Work Orders (`WO-001` through `WO-022`)
+## Implemented Work Orders (`WO-001` through `WO-039`)
 
 | Phase | Highlights |
 | --- | --- |
@@ -70,6 +70,7 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 | **WO-036 (Phase 19)** | Pro Arrangement & Bounce Suite: drag-and-drop audio/MIDI import, timeline clip move/trim/fade/split/markers & cached waveforms, draggable rack nodes with bypass/delete, RTZ (`Home`), multi-format export (WAV 16/24, FLAC-24, OGG), and `track.bounce_to_stem`. |
 | **WO-037 (Phase 20)** | MIDI Production Powerhouse: Piano Roll velocity stalk lane, Shift-lasso, chord stamping, ghost notes & key audition, 6x16 FL-style Step Sequencer dock with swing (`midi.write_step_pattern`), and 256-note retrospective MIDI capture (`recording.capture_retrospective`). |
 | **WO-038 (Phase 21)** | Pitch, Spectral & Mastering Suite: YIN-based `AutoPitchPlugin` with live needle tuner faceplate, cached FFT spectrogram & spectral-subtraction `Denoise` with wheel zoom/pan, and pinned `MasterStrip` (`mixer.apply_mastering`). |
+| **WO-039 (Phase 22)** | FL-Studio-Style Interface: F11/Esc fullscreen & `layout.xml` window/layout persistence with display clamping, draggable `StretchableLayoutManager` splitters, detachable floating panel windows (`DetachablePanelWindow`), Arrangement scrollbars + clickable song overview minimap, pinch-zoom (`mouseMagnify`), inertial viewport drag-scroll, workspace-bar swipe navigation, touch mode (32 px targets), and 100–200% live UI scaling. |
 
 ### Free Plugins
 
@@ -95,10 +96,38 @@ Full reference also lives in [docs/PLUGIN_LINKS.md](docs/PLUGIN_LINKS.md).
 ## Keyboard Shortcuts & Zoom Controls
 
 - **`Space`**: Toggle Play / Stop (or stop active recording)
+- **`Home`**: Return transport to the start
+- **`F11`**: Toggle fullscreen; **`Esc`** exits fullscreen
 - **`Ctrl + Z`** / **`Ctrl + Y`** (or **`Ctrl + Shift + Z`**): Undo / Redo
 - **`Ctrl + S`**: Save session
 - **`Ctrl + =`** (or **`Ctrl + +`**) / **`Ctrl + -`**: Horizontal zoom in / out across Timeline and Piano Roll
 - **`Ctrl + Mouse Wheel`**: Zoom timeline or piano roll at cursor; **`Shift + Mouse Wheel`** (or horizontal wheel): scroll beat offset
+- **`Ctrl + 1 / 2 / 3`**: Studio / Modular Rack / VO Booth workspace
+
+### Layout, detached panels & touch (WO-039)
+
+- Drag the 4 px dividers to resize Arrangement, Piano/Wave Editor, Mixer and Rack.
+  Pane minima are 120 / 120 / 80 / 80 logical pixels; a tall dock stack scrolls
+  instead of crushing the panes. Default dock heights and the 30/32/rest split are preserved.
+- Use a pane's **Pop** button to float it; **Re-dock** or the window close button
+  returns the same component, without reloading the session or changing Undo.
+- Arrangement has draggable horizontal/vertical scrollbars and a whole-song
+  overview above the ruler. Click the overview to navigate or drag its viewport.
+- Pinch zoom is available in Arrangement, Piano Roll and Wave Editor.
+  Drag empty Mixer/Rack/plugin-parameter backgrounds to scroll with inertia;
+  faders, parameter sliders and rack-module drags retain their editing behaviour.
+- Swipe horizontally **on the workspace switcher only** to cycle workspaces.
+  Swipes inside Arrangement remain timeline scrolling.
+- **Audio Settings** includes **UI Scale** (100 / 125 / 150 / 175 / 200%) and
+  **Touch Mode** (at least 32 px transport/workspace targets). Header rows wrap
+  when needed rather than overlap.
+- Window placement, native maximization, panel visibility, splitter positions,
+  floating windows, scale and touch mode are saved separately from the session in
+  `Documents/Toxic Creationz Studio/layout.xml`. Off-screen windows are clamped
+  to connected monitors. F11 fullscreen is never restored at startup.
+
+Repository/branch and work-order reconciliation is recorded in
+[docs/SHARED_BRIEF.md](docs/SHARED_BRIEF.md#repository-reconciliation-wo-001wo-039).
 
 ---
 
@@ -127,7 +156,7 @@ cmake -B build -S . -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release -j 8
 
 # 2. Run headless end-to-end engine & IPC smoke test
-Start-Process -FilePath ".\build\AIDAW_artefacts\Release\AI DAW.exe" -ArgumentList "--smoke-test" -NoNewWindow -Wait -PassThru
+.\scripts\test-windows-smoke.ps1 -Runs 5
 
 # 3. Run zero-dependency Python MCP worker unit tests
 python -B -m unittest discover -s mcp -p "test_*.py" -v
@@ -179,6 +208,8 @@ src/
   MainComponent.h/.cpp               # Engine/Edit lifecycle, two-row studio header, shortcuts, IPC
   StudioLookAndFeel.h                # Dark studio LookAndFeel palette
   StudioPluginWindow.h               # Native VST3, preset bar, 4OSC/Sampler & generic plugin editors
+  LayoutState.h                      # Desktop-only layout.xml model and connected-display clamping
+  DetachablePanelWindow.h/.cpp        # Non-owning floating panel host with safe asynchronous re-dock
   PluginPresetManager.h/.cpp         # Factory preset bank, .trkpreset XML save/load & 808 Sampler kit seeder
   ArrangementView.h/.cpp             # Zoomable multi-track timeline, loop range, arm pills & automation overlay
   PianoRollComponent.h/.cpp          # Zoomable grid-snapping MIDI editor

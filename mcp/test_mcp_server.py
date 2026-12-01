@@ -1647,6 +1647,22 @@ class McpWorkerTests(unittest.TestCase):
         mixer_cpp = (repo_root / "src" / "MixerComponent.cpp").read_text(encoding="utf-8")
         self.assertIn("applyMasteringPreset", mixer_cpp)
 
+    def test_wo039_fl_interface_sources_and_core_isolation(self) -> None:
+        repo_root = _MCP_DIR.parent
+        cmake_txt = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
+        tcs_core_block = cmake_txt.split("add_library(tcs_core STATIC", 1)[1].split(")", 1)[0]
+        self.assertNotIn("DetachablePanelWindow", tcs_core_block)
+        self.assertNotIn("LayoutState", tcs_core_block)
+        self.assertIn("src/DetachablePanelWindow.cpp", cmake_txt)
+        self.assertIn("src/LayoutState.h", cmake_txt)
+        arr_h = (repo_root / "src" / "ArrangementView.h").read_text(encoding="utf-8")
+        self.assertIn("ArrangementOverviewStrip", arr_h)
+        self.assertIn("mouseMagnify", arr_h)
+        mixer_cpp = (repo_root / "src" / "MixerComponent.cpp").read_text(encoding="utf-8")
+        self.assertIn("setScrollOnDragMode", mixer_cpp)
+        rack_cpp = (repo_root / "src" / "ModularRackComponent.cpp").read_text(encoding="utf-8")
+        self.assertIn("setScrollOnDragMode", rack_cpp)
+
 
 if __name__ == "__main__":
     unittest.main()

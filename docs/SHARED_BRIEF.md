@@ -1,5 +1,16 @@
 ## Pipeline State
 
+- Current base: `origin/main` / tag `v2.2.0` at `a17e701`; WO-001–WO-038 are merged.
+- WO-039 / Phase 22 is under implementation and verification on `dev/v2.3-fl-interface`
+  in [PR #19](https://github.com/GhostMan612/toxic-creationz-studio/pull/19).
+  The user explicitly overrode the blueprint's old no-PR rule. No merge/release is implied.
+- Remote inventory: ten branch heads (main + nine dev branches). No branches, tags,
+  or existing releases are deleted or rewritten by this reconciliation.
+- See [Repository reconciliation](#repository-reconciliation-wo-001wo-039) for
+  content-equivalence findings, specification gaps, release metadata and verification scope.
+
+### Historical implementation milestones (not current branch/PR status)
+
 - Merged (PRs #1-#11): WO-001 through WO-011 on `main` (`c632f8c`, PR #11 merge of WO-011 `918625a`).
 - Merged (PR #12): WO-012 through WO-020 from `dev/v1-complete` into `main` — continuous-build batch
   reconciled; zero open PRs remain.
@@ -84,6 +95,12 @@
   velocity lane/lasso/chord stamps/ghost/audition, 6x16 Step Sequencer dock, 256-note
   retrospective MIDI capture, `AutoPitchPlugin` YIN tuner, FFT Spectrogram + `Denoise`, and
   pinned `MasterStrip` (`mixer.apply_mastering`); Python 94/94.
+- Phase 22 FL-Studio-Style Interface (WO-039) implementation on `dev/v2.3-fl-interface`:
+  F11/Esc fullscreen toggle, `layout.xml` window/splitter/panel/scale persistence with display
+  clamping, `StretchableLayoutManager` draggable splitters, detachable floating panel windows
+  (`DetachablePanelWindow`), real Arrangement `ScrollBar`s + clickable `ArrangementOverviewStrip`
+  minimap, `mouseMagnify` pinch zoom, inertial `Viewport` drag-scroll, workspace-bar swipe
+  navigation, touch-mode 32 px targets, and 100–200% UI scaling. Validation is tracked below.
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android
@@ -146,9 +163,88 @@
 | WO-018 | AI Co-Producer Scaling: `midi.generate_progression`, `midi.quantize_scale`, `mixer.auto_balance_lufs`, `arrangement.duplicate_section` & Cloud/Demucs Stem Worker | Merged to `main` (`dev/v1-complete`, `d424c5e`, PR #12) |
 | WO-019 | Advanced Audio DSP & Recording Polish: `SidechainCompressorPlugin` Pin 3/4 ducking, multi-take loop comping (`recording.comp_takes`), polyphonic Constant-Q Audio-to-MIDI + `basic_pitch` fallback | Merged to `main` (`dev/v1-complete`, `e5000ab`, PR #12) |
 | WO-020 | Cross-Platform CMake (MSVC guards, macOS/Linux/Android-Oboe), `tcs_core` / `tcs_core_isolation`, `PlatformConfig.h` & `cross-platform-build.yml` | Merged to `main` (`dev/v1-complete`, `dbe72a4`, PR #12) |
+| WO-021 | Voice Acting Studio: vocal DSP, punch-and-roll, auditions and spec analysis | Merged to `main` (`6ed8045`, `v1.1.0`) |
+| WO-022 | Script Teleprompter, ADR cue, Character FX and Voice Director | Merged to `main` (`6ed8045`, `v1.1.0`) |
+| WO-022B | Hardware faceplates and workspace suite switcher | Merged to `main` (`6ed8045`, `v1.1.0`); local blueprint intentionally untracked |
+| WO-023 | Procedural game SFX and seamless loop renderer | Merged to `main` (`b40f420`, `v1.2.0`) |
+| WO-024 | Adaptive stems, VOX barks and Game Audio Asset Forge | Merged to `main` (`b40f420`, `v1.2.0`) |
+| WO-024B | Deep MusicTheoryEngine and seeded song forms | Merged to `main` (`b40f420`, `v1.2.0`); blueprint `wo_024b.md` |
+| WO-025 | RPG procedural soundboard and biome crossfader | Merged to `main` (`d467289`, `v1.3.0`) |
+| WO-026 | Live pad dock, GM voice and encounter cues | Merged to `main` (`d467289`, `v1.3.0`) |
+| WO-027 | Ghost Tutor chat, walkthroughs and confirm-before-act | Merged to `main` (`5445770`, included in `v1.4.0`) |
+| WO-028 | GhostBrain Co-Producer, local voice prints and one-undo stems | Merged to `main` (`4e35e7d`, `v1.4.0`) |
+| WO-029 | True-to-hardware rack faceplates | Merged to `main` (`bc582e0`, `v1.5.0`) |
+| WO-030 | SFX Forge UI and monitor-only touch sounds | Merged to `main` (`ca0d9e1`, `v1.6.0`) |
+| WO-031 | Curated in-app free plugin discovery | Merged to `main` (`bdd8b24`, `v1.7.0`) |
+| WO-032 | Hybrid AI Brain, UVR5 reuse and song deconstruction | Merged to `main` (`97b9595`, `v1.8.0`) |
+| WO-033 | Guitar tab solver, pedalboard and de-stubbing sweep | Merged to `main` (`7ac7dce`, `v1.9.0`) |
+| WO-034 | Studio FX fingerprinting and riff remixer | Merged to `main` (`20dce8f`, `v2.0.0`) |
+| WO-035 | Seamless Mix-CD Blender and VO Career Academy | Merged to `main` (`8b328d6`, `v2.1.0`) |
+| WO-036 | Pro Arrangement and multi-format bounce | Merged to `main` (`a17e701`, `v2.2.0`) |
+| WO-037 | MIDI Production Powerhouse and retrospective capture | Merged to `main` (`a17e701`, `v2.2.0`) |
+| WO-038 | AutoPitch, spectral denoise and mastering | Merged to `main` (`a17e701`, `v2.2.0`) |
+| WO-039 | Fullscreen, persisted layout, splitters, detachable panes, touch and scaling | PR #19 / `dev/v2.3-fl-interface`; not merged |
 
 **Phase 6+ Master Expansion Map (WO-016 → WO-020): COMPLETE.** All five work orders are implemented,
-verified and merged to `main` via PR #12 (the WO-012–WO-020 continuous-build batch); no PRs remain open.
+verified and merged to `main` via PR #12 (the WO-012–WO-020 continuous-build batch).
+
+## Repository reconciliation (WO-001–WO-039)
+
+Rechecked against remote `origin/main` (`a17e701`) and all ten remote heads.
+The runtime regression harness in `src/Main.cpp` retains WO-001–WO-038 checks
+and adds WO-039 UI/layout regressions; Python worker tests cover the MCP bridge
+and deterministic/offline workers. This is not a claim of interactive hardware,
+external paid-provider, or Android application QA.
+
+| Remote dev branch | Tip at audit | Behind / ahead of main | Reconciliation |
+| --- | --- | --- | --- |
+| `dev/v1.2-game-forge` | `a9fa18c` | 29 / 1 | Not an ancestor, but its sole unique commit adds WO-027–WO-031 blueprints whose five blob IDs are identical to main. No missing implementation to merge. |
+| `dev/v1.3-rpg-soundboard` | `82e8185` | 26 / 0 | Fully merged |
+| `dev/v1.4-ghost-tutor` | `619d582` | 23 / 0 | Fully merged |
+| `dev/v1.4b-ghostbrain` | `d174a5e` | 20 / 0 | Fully merged |
+| `dev/v1.5-faceplates` | `db02ef7` | 17 / 0 | Fully merged |
+| `dev/v1.6-sfx-forge` | `ab95012` | 14 / 0 | Fully merged |
+| `dev/v1.7-plugin-links` | `7b35b63` | 11 / 0 | Fully merged |
+| `dev/v1.8-hybrid-uvr5` | `38764cd` | 9 / 0 | Fully merged |
+| `dev/v2.3-fl-interface` | PR #19 head | 0 / spec + implementation commits | Only active unmerged feature work |
+
+- Local-only `dev/v1.1-vas`, `dev/v1.9-guitar-suite`, `dev/v2.0-fx-remixer`,
+  `dev/v2.1-mixcd-vo-academy`, and `dev/v2.2-daw-pro-suite` are ancestors of main.
+  They are retained; cleanup was not requested.
+- WO-001–WO-020 have historical engineering records in this brief rather than
+  separate tracked blueprint files. WO-016B is the recorded Hardware Rack Suite.
+  Tracked standalone blueprints cover WO-021–WO-035, WO-024B (`wo_024b.md`) and WO-039.
+  WO-036–WO-038 are implemented in `13e34b4` and indexed above, but have no
+  standalone blueprint files; no original specifications were invented.
+- `Muse.txt`, `docs/TO_HERMES.md`, and `docs/blueprints/wo_022b.md` remain
+  untracked and excluded from implementation commits.
+- All thirteen version tags `v1.0.0`–`v2.2.0` (including `v1.9.0`, `v2.0.0`,
+  `v2.1.0`) exist remotely and point into main history. GitHub has ten published
+  Releases; **v1.9.0, v2.0.0 and v2.1.0 have tags but no Release entries**.
+  Creating/backfilling releases or uploading assets is deliberately left for release approval.
+- JUCE is pinned at `d60b7a7` (9.0.5), Tracktion Engine at `c629312`.
+  CMake uses the top-level JUCE checkout; Tracktion's unused nested JUCE
+  submodule is uninitialized, not a second required build dependency.
+- Release metadata debt: `project(AIDAW VERSION 0.1.0)` still supplies the binary's
+  JUCE application version, despite later Git tags. No version/tag is silently
+  bumped in this feature PR; align binary version metadata in the next release cut.
+- Optional cloud/TTS/voice/Demucs/basic-pitch providers have explicit unavailable
+  or fallback paths. Offline tests do not certify those optional integrations.
+- CI now waits for the GUI smoke executable via `scripts/test-windows-smoke.ps1`,
+  verifies each actual process exit and final PASS, and runs five sequential
+  smoke instances. Bare PowerShell GUI invocation was not a reliable exit-code gate.
+- Phase 22 reconciliation fixes include isolated per-instance smoke settings,
+  live scrollbar synchronization, anchored wheel/pinch zoom, preserving fader
+  and rack drag editing, non-owning/re-entrancy-safe floating windows, scrollable
+  dock overflow with hard pane minima, and layout-only Ghost-panel visibility.
+
+### WO-039 verification
+
+In progress. Release/core-isolation, all Python source compilation/unittests,
+five waited Release smoke runs, isolated RelWithDebInfo AddressSanitizer smoke,
+and rebuilt/validated portable packaging must pass before the PR is marked verified.
+Cross-platform CI results must refer to the new implementation head, not the
+earlier spec-only `be3c376` checks.
 
 ---
 

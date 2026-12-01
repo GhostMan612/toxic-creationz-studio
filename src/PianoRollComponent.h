@@ -22,10 +22,15 @@ public:
     float getPixelsPerBeat() const noexcept { return pixelsPerBeat; }
     void zoomIn();
     void zoomOut();
+    /** Zooms around a pixel x position (pinch / magnify gesture path). */
+    void zoomAround (int xPixels, float scaleFactor);
+    double getHorizontalScrollBeats() const noexcept { return horizontalScrollBeats; }
     bool handleKeyPress (const juce::KeyPress& key);
 
     std::function<void()> onSequenceChanged;
     std::function<void (int /*midiNote*/, bool /*noteOn*/)> onAuditionNote;
+    std::function<void()> onPopOut;
+    void setPopOutButtonVisible (bool visible);
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -33,6 +38,7 @@ public:
     void mouseDrag (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseMagnify (const juce::MouseEvent& e, float scaleFactor) override;
 
 private:
     enum class DragMode
@@ -94,6 +100,7 @@ private:
     juce::ComboBox chordSelector;
     juce::ToggleButton ghostToggle { "Ghost" };
     juce::Label headerLabel;
+    juce::TextButton popOutButton { "Pop" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRollComponent)
 };

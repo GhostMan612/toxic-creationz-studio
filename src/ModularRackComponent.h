@@ -63,6 +63,9 @@ public:
     juce::Rectangle<int> getModuleBoundsInRack (int index) const;
     juce::Point<float> getPinCentreInRack (te::EditItemID pluginID, int pinIndex, bool isInput) const;
     bool verifyNonOverlappingLayoutForSmokeTest() const;
+    bool isDragScrollEnabled() const noexcept { return nodesViewport.getScrollOnDragMode() == juce::Viewport::ScrollOnDragMode::all; }
+    void setPopOutButtonVisible (bool visible);
+    std::function<void()> onPopOut;
 
 private:
     enum class NodeRole
@@ -117,6 +120,7 @@ private:
     juce::TextButton addSplitterButton { "+ CV Splitter" };
     juce::TextButton connectModeButton { "Connect: Off" };
     juce::TextButton clearRackButton   { "Clear Rack" };
+    juce::TextButton popOutButton      { "Pop" };
     juce::Label rackInfoLabel          { {}, "No Rack" };
 
     juce::Viewport nodesViewport;

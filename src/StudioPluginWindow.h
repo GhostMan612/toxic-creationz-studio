@@ -54,6 +54,7 @@ public:
         addAndMakeVisible (viewport);
         viewport.setViewedComponent (&paramsContainer, false);
         viewport.setScrollBarsShown (true, false);
+        viewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
 
         rebuildPresetList();
 
@@ -81,6 +82,7 @@ public:
 
             row.slider = std::make_unique<juce::Slider> (juce::Slider::LinearHorizontal,
                                                          juce::Slider::NoTextBox);
+            row.slider->setViewportIgnoreDragFlag (true);
             const auto range = p->getValueRange();
             const double minVal = range.getLength() > 0.0f ? static_cast<double> (range.getStart()) : 0.0;
             const double maxVal = range.getLength() > 0.0f ? static_cast<double> (range.getEnd()) : 1.0;
@@ -775,7 +777,7 @@ private:
         userTriedToCloseWindow();
     }
 
-    float getDesktopScaleFactor() const override { return 1.0f; }
+    float getDesktopScaleFactor() const override { return juce::Desktop::getInstance().getGlobalScaleFactor(); }
 
     std::unique_ptr<te::Plugin::EditorComponent> editor;
     te::Plugin& plugin;
