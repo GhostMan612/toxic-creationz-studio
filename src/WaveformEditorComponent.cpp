@@ -127,12 +127,24 @@ WaveformEditorComponent::WaveformEditorComponent()
         if (edit != nullptr && targetClipID.isValid() && onMatchFxRequested)
             onMatchFxRequested (targetClipID);
     };
+
+    popOutButton.setTooltip ("Pop out Waveform Editor into a floating window");
+    popOutButton.onClick = [this] { if (onPopOut) onPopOut(); };
+    addChildComponent (popOutButton);
 }
 
 WaveformEditorComponent::~WaveformEditorComponent()
 {
+    popOutButton.onClick = nullptr;
+    onPopOut = nullptr;
     onMatchFxRequested = nullptr;
     setTarget (nullptr, {});
+}
+
+void WaveformEditorComponent::setPopOutButtonVisible (bool visible)
+{
+    popOutButton.setVisible (visible);
+    resized();
 }
 
 juce::File WaveformEditorComponent::getDefaultTakesDirectory (const juce::File& currentEditFile)
@@ -618,6 +630,29 @@ int WaveformEditorComponent::normToX (double norm, const juce::Rectangle<int>& w
     return wb.getX() + static_cast<int> (std::lround (rel * static_cast<double> (wb.getWidth())));
 }
 
+void WaveformEditorComponent::zoomAround (int xPixels, float scaleFactor)
+{
+    if (! std::isfinite (scaleFactor) || scaleFactor <= 0.0f)
+        return;
+    if (! getWaveformBounds().contains (xPixels, getWaveformBounds().getCentreY()))
+        return;
+
+    const double span = std::max (0.02, viewEndNorm - viewStartNorm);
+    const double anchor = xToNorm (xPixels);
+    const double factor = static_cast<double> (juce::jlimit (0.5f, 2.0f, scaleFactor));
+    const double newSpan = juce::jlimit (0.04, 1.0, span / factor);
+    const double ratio = (anchor - viewStartNorm) / span;
+    viewStartNorm = juce::jlimit (0.0, std::max (0.0, 1.0 - newSpan), anchor - ratio * newSpan);
+    viewEndNorm   = juce::jlimit (viewStartNorm + 0.04, 1.0, viewStartNorm + newSpan);
+    repaint();
+}
+
+void WaveformEditorComponent::mouseMagnify (const juce::MouseEvent& e, float scaleFactor)
+{
+    if (getWaveformBounds().contains (e.getPosition()))
+        zoomAround (e.x, scaleFactor);
+}
+
 void WaveformEditorComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
     if (! getWaveformBounds().contains (e.getPosition()))
@@ -632,12 +667,7 @@ void WaveformEditorComponent::mouseWheelMove (const juce::MouseEvent& e, const j
     }
     else if (std::abs (wheel.deltaY) > 1.0e-4f)
     {
-        const double anchor = xToNorm (e.x);
-        const double factor = (wheel.deltaY > 0.0f) ? 0.80 : 1.25;
-        const double newSpan = juce::jlimit (0.04, 1.0, span * factor);
-        const double ratio = (anchor - viewStartNorm) / span;
-        viewStartNorm = juce::jlimit (0.0, std::max (0.0, 1.0 - newSpan), anchor - ratio * newSpan);
-        viewEndNorm   = juce::jlimit (viewStartNorm + 0.04, 1.0, viewStartNorm + newSpan);
+        zoomAround (e.x, wheel.deltaY > 0.0f ? 1.25f : 0.8f);
     }
     repaint();
 }
@@ -669,6 +699,11 @@ void WaveformEditorComponent::resized()
 {
     auto bar = getLocalBounds().removeFromTop (topBarHeight).reduced (8, 4);
 
+    if (popOutButton.isVisible())
+    {
+        popOutButton.setBounds (bar.removeFromRight (38));
+        bar.removeFromRight (4);
+    }
     matchFxButton.setBounds (bar.removeFromRight (64));
     bar.removeFromRight (4);
     toMidiButton.setBounds (bar.removeFromRight (56));

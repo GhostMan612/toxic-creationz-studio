@@ -5,6 +5,7 @@
 #include "VocalPitchTunerPlugins.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <cmath>
 
 //==============================================================================
 // Owned, Interruptible Background VST3 Scanner (Cooperative Cancellation)
@@ -96,19 +97,131 @@ private:
 };
 
 //==============================================================================
+// WO-039: Resizer bar and workspace switcher horizontal swipe detector
+//==============================================================================
+class MainComponent::SplitterBar : public juce::StretchableLayoutResizerBar,
+                                   public juce::SettableTooltipClient
+{
+public:
+    SplitterBar (juce::StretchableLayoutManager* layoutToUse, int itemIndexInLayout,
+                 std::function<void()> onMovedCallback)
+        : juce::StretchableLayoutResizerBar (layoutToUse, itemIndexInLayout, false),
+          onMoved (std::move (onMovedCallback))
+    {
+        setTooltip ("Drag to resize studio panels");
+    }
+
+    ~SplitterBar() override
+    {
+        onMoved = nullptr;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colour (0xff1e2430));
+        g.setColour (isMouseOverOrDragging() ? juce::Colour (0xff2dff8f) : juce::Colour (0xff3a4354));
+        const float cx = static_cast<float> (getWidth()) * 0.5f;
+        const float cy = static_cast<float> (getHeight()) * 0.5f;
+        g.fillRoundedRectangle (cx - 24.0f, cy - 1.0f, 48.0f, 2.0f, 1.0f);
+    }
+
+    void hasBeenMoved() override
+    {
+        if (onMoved != nullptr)
+            onMoved();
+    }
+
+private:
+    std::function<void()> onMoved;
+};
+
+class MainComponent::WorkspaceSwipeListener : public juce::MouseListener
+{
+public:
+    explicit WorkspaceSwipeListener (MainComponent& ownerComp) : owner (ownerComp) {}
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        downScreenPos = e.getScreenPosition();
+        tracking = true;
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto delta = e.getScreenPosition() - downScreenPos;
+        if (tracking && std::abs (delta.x) >= 48
+            && std::abs (delta.x) > static_cast<int> (std::abs (delta.y) * 1.5))
+        {
+            // Mouse listeners run after Button::mouseDrag. Clear its down state
+            // so releasing a swipe cannot also click a workspace/dock toggle.
+            if (auto* button = dynamic_cast<juce::Button*> (e.eventComponent))
+                button->setState (juce::Button::buttonNormal);
+        }
+    }
+
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
+    {
+        if (std::abs (wheel.deltaX) <= std::abs (wheel.deltaY))
+            return;
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (now - lastWheelTime > 300.0)
+        {
+            wheelDelta = 0.0f;
+            wheelLatched = false;
+        }
+        lastWheelTime = now;
+        if (wheelLatched || wheel.isInertial)
+            return;
+        wheelDelta += wheel.deltaX;
+        if (std::abs (wheelDelta) >= 0.25f)
+        {
+            owner.handleWorkspaceBarSwipe (wheelDelta < 0.0f ? -80 : 80);
+            wheelLatched = true;
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! tracking)
+            return;
+        tracking = false;
+        const auto delta = e.getScreenPosition() - downScreenPos;
+        if (std::abs (delta.x) >= 48 && std::abs (delta.x) > static_cast<int> (std::abs (delta.y) * 1.5))
+            owner.handleWorkspaceBarSwipe (delta.x);
+    }
+
+private:
+    MainComponent& owner;
+    juce::Point<int> downScreenPos;
+    bool tracking = false;
+    double lastWheelTime = 0.0;
+    float wheelDelta = 0.0f;
+    bool wheelLatched = false;
+};
+
+//==============================================================================
 // MainComponent
 //==============================================================================
 MainComponent::MainComponent()
+    : headlessSmokeTest (juce::JUCEApplicationBase::getCommandLineParameters().contains ("--smoke-test"))
 {
     setLookAndFeel (&studioLookAndFeel);
     setWantsKeyboardFocus (true);
 
+    if (headlessSmokeTest)
+    {
+        ownedSmokeLayoutDirectory = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                        .getChildFile ("tcs_layout_" + juce::Uuid().toString());
+        customLayoutFile = ownedSmokeLayoutDirectory.getChildFile ("layout.xml");
+    }
+    addAndMakeVisible (workspaceViewport);
+    workspaceViewport.setViewedComponent (&dockedPanelContainer, false);
+    workspaceViewport.setScrollBarsShown (true, false);
+    workspaceViewport.setScrollBarThickness (12);
+
     // A live WASAPI real-time callback thread races the rapid headless
     // Edit/RackType teardown that --smoke-test performs, so don't open audio
     // devices on that path.
-    const bool headlessSmokeTest =
-        juce::JUCEApplicationBase::getCommandLineParameters().contains ("--smoke-test");
-
     if (! headlessSmokeTest)
     {
         engine.getDeviceManager().initialise (2, 2);
@@ -745,8 +858,9 @@ MainComponent::MainComponent()
     mixerToggleButton.setToggleState (true, juce::dontSendNotification);
     mixerToggleButton.onClick = [this]
     {
-        mixerComponent.setVisible (mixerToggleButton.getToggleState());
+        setPanelVisible (DetachablePanel::mixer, mixerToggleButton.getToggleState());
         resized();
+        saveLayoutState();
     };
 
     mixerComponent.onMixerChanged = [this] { arrangementView.repaint(); };
@@ -755,8 +869,9 @@ MainComponent::MainComponent()
     rackToggleButton.setToggleState (true, juce::dontSendNotification);
     rackToggleButton.onClick = [this]
     {
-        modularRackComponent.setVisible (rackToggleButton.getToggleState());
+        setPanelVisible (DetachablePanel::rack, rackToggleButton.getToggleState());
         resized();
+        saveLayoutState();
     };
 
     bgmToggleButton.setClickingTogglesState (true);
@@ -765,6 +880,7 @@ MainComponent::MainComponent()
     {
         bgmGeneratorComponent.setVisible (bgmToggleButton.getToggleState());
         resized();
+        saveLayoutState();
     };
 
     bgmGeneratorComponent.onBgmGenerated = [this] (int clipsCreated)
@@ -784,6 +900,7 @@ MainComponent::MainComponent()
         const bool on = keysToggleButton.getToggleState();
         midiKeyboardDock.setVisible (on);
         resized();
+        saveLayoutState();
 
         if (on && midiKeyboardDock.isShowing())
             midiKeyboardDock.focusKeyboard();
@@ -795,13 +912,16 @@ MainComponent::MainComponent()
     {
         const bool on = waveEditorToggleButton.getToggleState();
 
-        waveformEditorComponent.setVisible (on);
-        pianoRoll.setVisible (! on);
+        if (! isPanelDetached (DetachablePanel::waveEditor))
+            waveformEditorComponent.setVisible (on);
+        if (! isPanelDetached (DetachablePanel::pianoRoll))
+            pianoRoll.setVisible (! on);
 
         if (on && edit != nullptr)
             waveformEditorComponent.setTarget (edit.get(), arrangementView.getSelectedClipID());
 
         resized();
+        saveLayoutState();
     };
 
     voBoothToggleButton.setClickingTogglesState (true);
@@ -814,6 +934,7 @@ MainComponent::MainComponent()
         rpgSoundboardComponent.setEdit (edit.get());
         ghostTutorComponent.setEdit (edit.get());
         resized();
+        saveLayoutState();
     };
 
     addAndMakeVisible (voBoothToggleButton);
@@ -828,6 +949,7 @@ MainComponent::MainComponent()
     {
         gameForgeComponent.setVisible (gameForgePlaceholder.getToggleState());
         resized();
+        saveLayoutState();
     };
     gameForgeComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
     {
@@ -885,6 +1007,7 @@ MainComponent::MainComponent()
         rpgSoundboardComponent.setEdit (edit.get());
         ghostTutorComponent.setEdit (edit.get());
         resized();
+        saveLayoutState();
     };
     rpgSoundboardComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
     {
@@ -915,11 +1038,8 @@ MainComponent::MainComponent()
     {
         const bool open = ghostToggleButton.getToggleState();
         ghostTutorComponent.setVisible (open);
-        ghostTutorComponent.setEdit (edit.get());
-        if (edit != nullptr)
-            edit->state.getOrCreateChildWithName ("GHOST_TUTOR", nullptr)
-                .setProperty ("panel_open", open, nullptr);
         resized();
+        saveLayoutState();
     };
 
     mixCdToggleButton.setClickingTogglesState (true);
@@ -928,6 +1048,7 @@ MainComponent::MainComponent()
     {
         mixCdBlenderComponent.setVisible (mixCdToggleButton.getToggleState());
         resized();
+        saveLayoutState();
     };
     mixCdBlenderComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
     {
@@ -942,35 +1063,6 @@ MainComponent::MainComponent()
         ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (request), true));
     };
 
-    stepsToggleButton.setClickingTogglesState (true);
-    stepsToggleButton.onClick = [this]
-    {
-        stepSequencerComponent.setVisible (stepsToggleButton.getToggleState());
-        stepSequencerComponent.setEdit (edit.get());
-        resized();
-    };
-    stepSequencerComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
-    {
-        juce::var parsedParams;
-        if (! juce::JSON::parse (paramsJson, parsedParams).wasOk())
-            return;
-        auto* request = new juce::DynamicObject();
-        request->setProperty ("jsonrpc", "2.0");
-        request->setProperty ("id", 371);
-        request->setProperty ("method", method);
-        request->setProperty ("params", parsedParams);
-        ipcServer.executeJsonRpcOnMessageThread (juce::JSON::toString (juce::var (request), true));
-    };
-    captureMidiButton.onClick = [this]
-    {
-        if (edit == nullptr) return;
-        const int n = recordingManager.commitRetrospectiveMidi (*edit, -1);
-        arrangementView.repaint();
-        pianoRoll.repaint();
-        statusLabel.setText (n > 0 ? ("Captured " + juce::String (n) + " retrospective MIDI notes")
-                                   : "No recent live MIDI notes to capture",
-                             juce::dontSendNotification);
-    };
     ghostTutorComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
     {
         juce::var parsedParams;
@@ -990,6 +1082,7 @@ MainComponent::MainComponent()
         stepSequencerComponent.setVisible (stepsToggleButton.getToggleState());
         stepSequencerComponent.setEdit (edit.get());
         resized();
+        saveLayoutState();
     };
     stepSequencerComponent.onAction = [this] (const juce::String& method, const juce::String& paramsJson)
     {
@@ -1019,16 +1112,119 @@ MainComponent::MainComponent()
     rackWorkspaceButton.onClick   = [this] { setWorkspaceMode (WorkspaceMode::modularRack); };
     voWorkspaceButton.onClick     = [this] { setWorkspaceMode (WorkspaceMode::voBooth); };
 
+    // WO-039: Workspace switcher swipe bar & tooltip
+    const juce::String swipeTip = "Workspace Switcher - click or swipe horizontally to cycle Studio -> Modular Rack -> VO Booth";
+    workspaceSwipeBar.setTooltip (swipeTip);
+    addAndMakeVisible (workspaceSwipeBar);
+    workspaceSwipeBar.toBack();
+    workspaceSwipeListener = std::make_unique<WorkspaceSwipeListener> (*this);
+    workspaceSwipeBar.addMouseListener (workspaceSwipeListener.get(), false);
+    for (auto* wsBtn : { &studioWorkspaceButton, &rackWorkspaceButton, &voWorkspaceButton,
+                         &gameForgePlaceholder, &rpgBoardPlaceholder, &ghostToggleButton,
+                         &guitarTabToggleButton, &mixCdToggleButton, &stepsToggleButton })
+    {
+        wsBtn->addMouseListener (workspaceSwipeListener.get(), false);
+    }
+    studioWorkspaceButton.setTooltip (swipeTip);
+    rackWorkspaceButton.setTooltip (swipeTip);
+    voWorkspaceButton.setTooltip (swipeTip);
+
+    // WO-039: Fullscreen toggle button (F11 / Esc)
+    fullscreenButton.setClickingTogglesState (true);
+    fullscreenButton.setToggleState (false, juce::dontSendNotification);
+    fullscreenButton.setTooltip ("Toggle Fullscreen (F11 to toggle, Esc to exit)");
+    fullscreenButton.onClick = [this] { setFullScreenMode (fullscreenButton.getToggleState()); };
+    addAndMakeVisible (fullscreenButton);
+
+    // WO-039: Draggable splitters between docked middle panes
+    for (size_t i = 0; i < splitterBars.size(); ++i)
+    {
+        splitterBars[i] = std::make_unique<SplitterBar> (
+            &verticalLayoutManager, static_cast<int> (i * 2 + 1), [this] { handleSplitterMoved(); });
+        dockedPanelContainer.addChildComponent (*splitterBars[i]);
+    }
+
+    // WO-039: Detachable panel pop-out hooks
+    arrangementView.onPopOut         = [this] { detachPanel (DetachablePanel::arrangement); };
+    pianoRoll.onPopOut               = [this] { detachPanel (DetachablePanel::pianoRoll); };
+    waveformEditorComponent.onPopOut = [this] { detachPanel (DetachablePanel::waveEditor); };
+    mixerComponent.onPopOut          = [this] { detachPanel (DetachablePanel::mixer); };
+    modularRackComponent.onPopOut    = [this] { detachPanel (DetachablePanel::rack); };
+    for (int p = 0; p < tcs::ui::LayoutState::numPanels; ++p)
+        setPanelPopOutVisible (static_cast<DetachablePanel> (p), true);
+
     audioSettingsButton.onClick = [this]
     {
-        auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (
+        struct SettingsDialogContent : public juce::Component
+        {
+            SettingsDialogContent (juce::Component::SafePointer<MainComponent> safeOwner,
+                                   juce::AudioDeviceManager& dm, int currentScale, bool currentTouch)
+                : owner (safeOwner),
+                  deviceSelector (dm, 0, 2, 0, 2, true, false, true, false)
+            {
+                addAndMakeVisible (scaleLabel);
+                scaleLabel.setText ("UI Scale:", juce::dontSendNotification);
+                scaleLabel.setColour (juce::Label::textColourId, juce::Colours::white);
+
+                addAndMakeVisible (scaleCombo);
+                static constexpr int scales[] = { 100, 125, 150, 175, 200 };
+                for (int i = 0; i < 5; ++i)
+                    scaleCombo.addItem (juce::String (scales[i]) + "%", scales[i]);
+                scaleCombo.setSelectedId (tcs::ui::LayoutState::sanitiseScalePercent (currentScale),
+                                          juce::dontSendNotification);
+                scaleCombo.onChange = [this]
+                {
+                    if (owner != nullptr)
+                        owner->setUiScalePercent (scaleCombo.getSelectedId());
+                };
+
+                addAndMakeVisible (touchToggle);
+                touchToggle.setButtonText ("Touch Mode (32px targets)");
+                touchToggle.setToggleState (currentTouch, juce::dontSendNotification);
+                touchToggle.onClick = [this]
+                {
+                    if (owner != nullptr)
+                        owner->setTouchModeEnabled (touchToggle.getToggleState());
+                };
+
+                addAndMakeVisible (deviceSelector);
+                setSize (540, 476);
+            }
+
+            ~SettingsDialogContent() override
+            {
+                scaleCombo.onChange = nullptr;
+                touchToggle.onClick = nullptr;
+            }
+
+            void resized() override
+            {
+                auto area = getLocalBounds().reduced (8);
+                auto top = area.removeFromTop (34);
+                scaleLabel.setBounds (top.removeFromLeft (68));
+                scaleCombo.setBounds (top.removeFromLeft (96).reduced (0, 3));
+                top.removeFromLeft (14);
+                touchToggle.setBounds (top);
+                area.removeFromTop (6);
+                deviceSelector.setBounds (area);
+            }
+
+            juce::Component::SafePointer<MainComponent> owner;
+            juce::Label scaleLabel;
+            juce::ComboBox scaleCombo;
+            juce::ToggleButton touchToggle;
+            juce::AudioDeviceSelectorComponent deviceSelector;
+        };
+
+        auto content = std::make_unique<SettingsDialogContent> (
+            juce::Component::SafePointer<MainComponent> (this),
             engine.getDeviceManager().deviceManager,
-            0, 2, 0, 2, true, false, true, false);
-        selector->setSize (520, 420);
+            uiScalePercent,
+            touchModeEnabled);
 
         juce::DialogWindow::LaunchOptions opts;
-        opts.content.setOwned (selector.release());
-        opts.dialogTitle = "Audio & MIDI Device Settings";
+        opts.content.setOwned (content.release());
+        opts.dialogTitle = "Studio & Audio Settings";
         opts.dialogBackgroundColour = juce::Colour (0xff1e2128);
         opts.escapeKeyTriggersCloseButton = true;
         opts.useNativeTitleBar = true;
@@ -1042,7 +1238,16 @@ MainComponent::MainComponent()
             edit->tempoSequence.getTempo (0)->setBpm (bpmSlider.getValue());
     };
 
-    loadWorkspaceMode();
+    for (auto* panel : std::vector<juce::Component*> {
+             &arrangementView, &pianoRoll, &waveformEditorComponent, &mixerComponent,
+             &modularRackComponent, &bgmGeneratorComponent, &midiKeyboardDock,
+             &scriptPrompter, &guitarTabRoll, &mixCdBlenderComponent,
+             &stepSequencerComponent, &gameForgeComponent, &rpgSoundboardComponent,
+             &ghostTutorComponent })
+        dockedPanelContainer.addChildComponent (panel);
+
+    if (! loadLayoutState())
+        loadWorkspaceMode();
     setSize (1280, 840);
     startTimerHz (30);
     updateWindowTitle();
@@ -1059,9 +1264,9 @@ void MainComponent::setWorkspaceMode (WorkspaceMode mode)
     const bool vo = mode == WorkspaceMode::voBooth;
 
     mixerToggleButton.setToggleState (studio, juce::dontSendNotification);
-    mixerComponent.setVisible (studio);
+    setPanelVisible (DetachablePanel::mixer, studio);
     rackToggleButton.setToggleState (! vo, juce::dontSendNotification);
-    modularRackComponent.setVisible (! vo);
+    setPanelVisible (DetachablePanel::rack, ! vo);
     voBoothToggleButton.setToggleState (vo, juce::dontSendNotification);
     scriptPrompter.setVisible (vo);
 
@@ -1073,11 +1278,15 @@ void MainComponent::setWorkspaceMode (WorkspaceMode mode)
     }
 
     saveWorkspaceMode();
+    saveLayoutState();
     resized();
 }
 
 void MainComponent::loadWorkspaceMode()
 {
+    if (headlessSmokeTest)
+        return;
+
     const juce::File file = getStudioRootDir().getChildFile ("workspace_mode.xml");
     if (! file.existsAsFile())
         return;
@@ -1085,14 +1294,17 @@ void MainComponent::loadWorkspaceMode()
     if (auto xml = juce::XmlDocument::parse (file))
     {
         const int stored = xml->getIntAttribute ("mode", 0);
-        workspaceMode = stored == 1 ? WorkspaceMode::modularRack
-                      : stored == 2 ? WorkspaceMode::voBooth
-                                    : WorkspaceMode::studio;
+        const juce::ScopedValueSetter<bool> guard (suppressLayoutSaves, true);
+        setWorkspaceMode (stored == 1 ? WorkspaceMode::modularRack
+                        : stored == 2 ? WorkspaceMode::voBooth : WorkspaceMode::studio);
     }
 }
 
 void MainComponent::saveWorkspaceMode() const
 {
+    if (headlessSmokeTest)
+        return;
+
     juce::XmlElement xml ("WORKSPACE");
     const int stored = workspaceMode == WorkspaceMode::modularRack ? 1
                      : workspaceMode == WorkspaceMode::voBooth ? 2 : 0;
@@ -1102,8 +1314,407 @@ void MainComponent::saveWorkspaceMode() const
     xml.writeTo (file);
 }
 
+//==============================================================================
+// WO-039: Fullscreen, layout persistence, splitters, detachable panels, scaling
+//==============================================================================
+juce::Component& MainComponent::getPanelComponent (DetachablePanel panel)
+{
+    switch (panel)
+    {
+        case DetachablePanel::arrangement: return arrangementView;
+        case DetachablePanel::pianoRoll:   return pianoRoll;
+        case DetachablePanel::waveEditor:  return waveformEditorComponent;
+        case DetachablePanel::mixer:       return mixerComponent;
+        case DetachablePanel::rack:        return modularRackComponent;
+    }
+    return arrangementView;
+}
+
+juce::String MainComponent::getPanelTitle (DetachablePanel panel) const
+{
+    switch (panel)
+    {
+        case DetachablePanel::arrangement: return "Toxic Creationz Studio - Arrangement";
+        case DetachablePanel::pianoRoll:   return "Toxic Creationz Studio - Piano Roll";
+        case DetachablePanel::waveEditor:  return "Toxic Creationz Studio - Waveform Editor";
+        case DetachablePanel::mixer:       return "Toxic Creationz Studio - Mixer";
+        case DetachablePanel::rack:        return "Toxic Creationz Studio - Modular Rack";
+    }
+    return "Toxic Creationz Studio";
+}
+
+void MainComponent::setPanelPopOutVisible (DetachablePanel panel, bool visible)
+{
+    switch (panel)
+    {
+        case DetachablePanel::arrangement: arrangementView.setPopOutButtonVisible (visible); break;
+        case DetachablePanel::pianoRoll:   pianoRoll.setPopOutButtonVisible (visible); break;
+        case DetachablePanel::waveEditor:  waveformEditorComponent.setPopOutButtonVisible (visible); break;
+        case DetachablePanel::mixer:       mixerComponent.setPopOutButtonVisible (visible); break;
+        case DetachablePanel::rack:        modularRackComponent.setPopOutButtonVisible (visible); break;
+    }
+}
+
+void MainComponent::setPanelVisible (DetachablePanel panel, bool visible)
+{
+    getPanelComponent (panel).setVisible (visible);
+    if (auto* window = getDetachedPanelWindow (panel))
+        window->setVisible (visible && ! headlessSmokeTest);
+}
+
+void MainComponent::setFullScreenMode (bool shouldBeFullScreen)
+{
+    if (shouldBeFullScreen == fullScreenActive)
+    {
+        fullscreenButton.setToggleState (fullScreenActive, juce::dontSendNotification);
+        return;
+    }
+
+    fullScreenActive = shouldBeFullScreen;
+    fullscreenButton.setToggleState (fullScreenActive, juce::dontSendNotification);
+
+    if (headlessSmokeTest)
+    {
+        if (fullScreenActive)
+            preFullScreenBounds = getBounds();
+        else if (! preFullScreenBounds.isEmpty())
+            setBounds (preFullScreenBounds);
+        return;
+    }
+
+    ++realFullScreenCallCount;
+    if (onFullScreenChange != nullptr)
+        onFullScreenChange (fullScreenActive, preFullScreenBounds);
+}
+
+void MainComponent::setLayoutFileForTesting (const juce::File& file)
+{
+    customLayoutFile = file;
+}
+
+juce::File MainComponent::getLayoutFile() const
+{
+    if (customLayoutFile != juce::File())
+        return customLayoutFile;
+
+    return getStudioRootDir().getChildFile ("layout.xml");
+}
+
+void MainComponent::setPersistedWindowPlacement (juce::Rectangle<int> bounds, bool maximized)
+{
+    if (! bounds.isEmpty())
+    {
+        persistedWindowBounds = bounds;
+        hasPersistedWindowBounds = true;
+    }
+    persistedWindowMaximized = maximized;
+}
+
+tcs::ui::LayoutState MainComponent::captureLayoutState() const
+{
+    tcs::ui::LayoutState st;
+    st.hasWindow = hasPersistedWindowBounds;
+    st.windowBounds = persistedWindowBounds;
+    // Never persist F11 fullscreen state: app always launches windowed.
+    // Native maximization is independent of the temporary F11 state.
+    st.maximized = persistedWindowMaximized;
+    st.workspaceMode = workspaceMode == WorkspaceMode::modularRack ? 1
+                     : workspaceMode == WorkspaceMode::voBooth ? 2 : 0;
+    st.scalePercent = uiScalePercent;
+    st.touchMode = touchModeEnabled;
+    st.splitUserAdjusted = splitUserAdjusted;
+    st.splitWeights = splitWeights;
+
+    st.panelVisible["mixer"]      = mixerToggleButton.getToggleState();
+    st.panelVisible["rack"]       = rackToggleButton.getToggleState();
+    st.panelVisible["bgm"]        = bgmToggleButton.getToggleState();
+    st.panelVisible["keys"]       = keysToggleButton.getToggleState();
+    st.panelVisible["waveEditor"] = waveEditorToggleButton.getToggleState();
+    st.panelVisible["voBooth"]    = voBoothToggleButton.getToggleState();
+    st.panelVisible["gameForge"]  = gameForgePlaceholder.getToggleState();
+    st.panelVisible["rpgBoard"]   = rpgBoardPlaceholder.getToggleState();
+    st.panelVisible["ghost"]      = ghostToggleButton.getToggleState();
+    st.panelVisible["guitarTab"]  = guitarTabToggleButton.getToggleState();
+    st.panelVisible["mixCd"]      = mixCdToggleButton.getToggleState();
+    st.panelVisible["steps"]      = stepsToggleButton.getToggleState();
+
+    for (size_t i = 0; i < detachedWindows.size(); ++i)
+    {
+        st.detached[i] = (detachedWindows[i] != nullptr);
+        st.detachedBounds[i] = (detachedWindows[i] != nullptr)
+                                   ? detachedWindows[i]->getBounds()
+                                   : detachedPanelBounds[i];
+    }
+
+    return st;
+}
+
+void MainComponent::applyLayoutState (const tcs::ui::LayoutState& state)
+{
+    const bool prevSuppress = suppressLayoutSaves;
+    suppressLayoutSaves = true;
+
+    for (int i = 0; i < tcs::ui::LayoutState::numPanels; ++i)
+        if (isPanelDetached (static_cast<DetachablePanel> (i)))
+            redockPanel (static_cast<DetachablePanel> (i));
+
+    hasPersistedWindowBounds = state.hasWindow;
+    if (state.hasWindow)
+        persistedWindowBounds = state.windowBounds;
+    persistedWindowMaximized = state.maximized;
+
+    workspaceMode = state.workspaceMode == 1 ? WorkspaceMode::modularRack
+                  : state.workspaceMode == 2 ? WorkspaceMode::voBooth
+                                             : WorkspaceMode::studio;
+    studioWorkspaceButton.setToggleState (workspaceMode == WorkspaceMode::studio, juce::dontSendNotification);
+    rackWorkspaceButton.setToggleState (workspaceMode == WorkspaceMode::modularRack, juce::dontSendNotification);
+    voWorkspaceButton.setToggleState (workspaceMode == WorkspaceMode::voBooth, juce::dontSendNotification);
+
+    splitUserAdjusted = state.splitUserAdjusted;
+    splitWeights = state.splitWeights;
+    touchModeEnabled = state.touchMode;
+    setUiScalePercent (state.scalePercent);
+
+    auto applyVis = [&] (const char* key, juce::TextButton& btn, juce::Component& comp)
+    {
+        auto it = state.panelVisible.find (key);
+        if (it != state.panelVisible.end())
+        {
+            btn.setToggleState (it->second, juce::dontSendNotification);
+            comp.setVisible (it->second);
+        }
+    };
+
+    applyVis ("mixer", mixerToggleButton, mixerComponent);
+    applyVis ("rack", rackToggleButton, modularRackComponent);
+    applyVis ("bgm", bgmToggleButton, bgmGeneratorComponent);
+    applyVis ("keys", keysToggleButton, midiKeyboardDock);
+    if (auto it = state.panelVisible.find ("waveEditor"); it != state.panelVisible.end())
+        waveEditorToggleButton.setToggleState (it->second, juce::dontSendNotification);
+    applyVis ("voBooth", voBoothToggleButton, scriptPrompter);
+    applyVis ("gameForge", gameForgePlaceholder, gameForgeComponent);
+    applyVis ("rpgBoard", rpgBoardPlaceholder, rpgSoundboardComponent);
+    applyVis ("ghost", ghostToggleButton, ghostTutorComponent);
+    applyVis ("guitarTab", guitarTabToggleButton, guitarTabRoll);
+    applyVis ("mixCd", mixCdToggleButton, mixCdBlenderComponent);
+    applyVis ("steps", stepsToggleButton, stepSequencerComponent);
+
+    for (int i = 0; i < tcs::ui::LayoutState::numPanels; ++i)
+    {
+        const auto panel = static_cast<DetachablePanel> (i);
+        detachedPanelBounds[static_cast<size_t> (i)] = state.detachedBounds[static_cast<size_t> (i)];
+        if (state.detached[static_cast<size_t> (i)])
+            detachPanel (panel, state.detachedBounds[static_cast<size_t> (i)]);
+        else if (isPanelDetached (panel))
+            redockPanel (panel);
+    }
+
+    suppressLayoutSaves = prevSuppress;
+    resized();
+}
+
+bool MainComponent::saveLayoutState() const
+{
+    if (suppressLayoutSaves)
+        return true;
+
+    return captureLayoutState().saveToFile (getLayoutFile());
+}
+
+bool MainComponent::loadLayoutState()
+{
+    tcs::ui::LayoutState loaded;
+    if (! tcs::ui::LayoutState::loadFromFile (getLayoutFile(), loaded))
+        return false;
+
+    applyLayoutState (loaded);
+    return true;
+}
+
+void MainComponent::setSplitterWeights (std::array<double, 4> weights)
+{
+    for (size_t i = 0; i < weights.size(); ++i)
+        weights[i] = std::isfinite (weights[i]) ? juce::jlimit (0.05, 0.90, weights[i]) : splitWeights[i];
+    splitWeights = weights;
+    splitUserAdjusted = true;
+    resized();
+    saveLayoutState();
+}
+
+void MainComponent::handleSplitterMoved()
+{
+    if (activeDockedCount < 2)
+        return;
+
+    double total = 0.0;
+    std::array<double, 4> heights {};
+    for (int i = 0; i < activeDockedCount; ++i)
+    {
+        const int h = std::max (1, verticalLayoutManager.getItemCurrentAbsoluteSize (i * 2));
+        heights[static_cast<size_t> (i)] = static_cast<double> (h);
+        total += static_cast<double> (h);
+    }
+
+    if (total > 1.0)
+    {
+        for (int i = 0; i < activeDockedCount; ++i)
+        {
+            const int slot = activeDockedSlots[static_cast<size_t> (i)];
+            if (slot >= 0 && slot < 4)
+                splitWeights[static_cast<size_t> (slot)] = juce::jlimit (0.05, 0.90, heights[static_cast<size_t> (i)] / total);
+        }
+        splitUserAdjusted = true;
+    }
+
+    resized();
+    saveLayoutState();
+}
+
+bool MainComponent::detachPanel (DetachablePanel panel, juce::Rectangle<int> bounds)
+{
+    const auto idx = static_cast<size_t> (panel);
+    if (idx >= detachedWindows.size())
+        return false;
+    if (detachedWindows[idx] != nullptr)
+        return true;
+
+    auto& comp = getPanelComponent (panel);
+    const bool wasVisible = comp.isVisible();
+    setPanelPopOutVisible (panel, false);
+
+    auto initialBounds = ! bounds.isEmpty() ? bounds : detachedPanelBounds[idx];
+    if (initialBounds.isEmpty())
+        initialBounds = { 100 + static_cast<int> (idx) * 28, 90 + static_cast<int> (idx) * 24, 920, 420 };
+    if (! headlessSmokeTest)
+        initialBounds = tcs::ui::LayoutState::clampToConnectedDisplays (
+            initialBounds, DetachablePanelWindow::minWidth, DetachablePanelWindow::minHeight);
+
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    detachedWindows[idx] = std::make_unique<DetachablePanelWindow> (
+        getPanelTitle (panel),
+        comp,
+        [safeThis, panel]
+        {
+            if (safeThis != nullptr)
+                safeThis->redockPanel (panel);
+        },
+        ! headlessSmokeTest,
+        initialBounds);
+    setPanelVisible (panel, wasVisible);
+
+    resized();
+    saveLayoutState();
+    return true;
+}
+
+bool MainComponent::redockPanel (DetachablePanel panel)
+{
+    const auto idx = static_cast<size_t> (panel);
+    if (idx >= detachedWindows.size() || detachedWindows[idx] == nullptr)
+        return false;
+
+    detachedPanelBounds[idx] = detachedWindows[idx]->getBounds();
+
+    auto& comp = getPanelComponent (panel);
+    dockedPanelContainer.addChildComponent (comp);
+
+    const bool showWave = waveEditorToggleButton.getToggleState();
+    switch (panel)
+    {
+        case DetachablePanel::arrangement: comp.setVisible (true); break;
+        case DetachablePanel::pianoRoll:   comp.setVisible (! showWave); break;
+        case DetachablePanel::waveEditor:  comp.setVisible (showWave); break;
+        case DetachablePanel::mixer:       comp.setVisible (mixerToggleButton.getToggleState()); break;
+        case DetachablePanel::rack:        comp.setVisible (rackToggleButton.getToggleState()); break;
+    }
+    setPanelPopOutVisible (panel, true);
+
+    detachedWindows[idx].reset();
+    resized();
+    saveLayoutState();
+    return true;
+}
+
+bool MainComponent::isPanelDetached (DetachablePanel panel) const noexcept
+{
+    const auto idx = static_cast<size_t> (panel);
+    return idx < detachedWindows.size() && detachedWindows[idx] != nullptr;
+}
+
+DetachablePanelWindow* MainComponent::getDetachedPanelWindow (DetachablePanel panel) const noexcept
+{
+    const auto idx = static_cast<size_t> (panel);
+    return idx < detachedWindows.size() ? detachedWindows[idx].get() : nullptr;
+}
+
+void MainComponent::setUiScalePercent (int percent)
+{
+    uiScalePercent = tcs::ui::LayoutState::sanitiseScalePercent (percent);
+    if (! headlessSmokeTest)
+        juce::Desktop::getInstance().setGlobalScaleFactor (static_cast<float> (uiScalePercent) / 100.0f);
+    resized();
+    saveLayoutState();
+}
+
+void MainComponent::setTouchModeEnabled (bool enabled)
+{
+    touchModeEnabled = enabled;
+    resized();
+    saveLayoutState();
+}
+
+void MainComponent::cycleWorkspaceMode (int delta)
+{
+    const int cur = workspaceMode == WorkspaceMode::modularRack ? 1
+                  : workspaceMode == WorkspaceMode::voBooth ? 2 : 0;
+    const int next = ((cur + delta) % 3 + 3) % 3;
+    setWorkspaceMode (next == 1 ? WorkspaceMode::modularRack
+                    : next == 2 ? WorkspaceMode::voBooth
+                                : WorkspaceMode::studio);
+}
+
+void MainComponent::handleWorkspaceBarSwipe (int deltaX)
+{
+    if (deltaX <= -48)
+        cycleWorkspaceMode (1);
+    else if (deltaX >= 48)
+        cycleWorkspaceMode (-1);
+}
+
 MainComponent::~MainComponent()
 {
+    saveLayoutState();
+    suppressLayoutSaves = true;
+    fullscreenButton.onClick = nullptr;
+    onFullScreenChange = nullptr;
+
+    arrangementView.onPopOut = nullptr;
+    pianoRoll.onPopOut = nullptr;
+    waveformEditorComponent.onPopOut = nullptr;
+    mixerComponent.onPopOut = nullptr;
+    modularRackComponent.onPopOut = nullptr;
+
+    if (workspaceSwipeListener != nullptr)
+    {
+        workspaceSwipeBar.removeMouseListener (workspaceSwipeListener.get());
+        for (auto* wsBtn : { &studioWorkspaceButton, &rackWorkspaceButton, &voWorkspaceButton,
+                             &gameForgePlaceholder, &rpgBoardPlaceholder, &ghostToggleButton,
+                             &guitarTabToggleButton, &mixCdToggleButton, &stepsToggleButton })
+        {
+            wsBtn->removeMouseListener (workspaceSwipeListener.get());
+        }
+    }
+
+    for (int i = 0; i < tcs::ui::LayoutState::numPanels; ++i)
+    {
+        if (detachedWindows[static_cast<size_t> (i)] != nullptr)
+        {
+            dockedPanelContainer.addChildComponent (getPanelComponent (static_cast<DetachablePanel> (i)));
+            detachedWindows[static_cast<size_t> (i)].reset();
+        }
+    }
+    workspaceViewport.setViewedComponent (nullptr, false);
+
     if (monitorCallbackRegistered)
     {
         engine.getDeviceManager().deviceManager.removeAudioCallback (&studioMonitorCallback);
@@ -1153,6 +1764,10 @@ MainComponent::~MainComponent()
         detachStateListener (*edit);
         edit->filePathResolver = nullptr;
         edit.reset();
+    }
+    if (ownedSmokeLayoutDirectory != juce::File())
+    {
+        ownedSmokeLayoutDirectory.deleteRecursively(); // Unique directory created by this smoke instance only.
     }
 }
 
@@ -1276,6 +1891,11 @@ void MainComponent::detachStateListener (te::Edit& editToUnwatch)
 //==============================================================================
 juce::File MainComponent::getStudioRootDir() const
 {
+    if (headlessSmokeTest && ownedSmokeLayoutDirectory != juce::File())
+    {
+        ownedSmokeLayoutDirectory.createDirectory();
+        return ownedSmokeLayoutDirectory;
+    }
     auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                    .getChildFile ("Toxic Creationz Studio");
 
@@ -1884,6 +2504,18 @@ void MainComponent::paint (juce::Graphics& g)
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::F11Key)
+    {
+        toggleFullScreenMode();
+        return true;
+    }
+
+    if (key == juce::KeyPress::escapeKey && fullScreenActive)
+    {
+        setFullScreenMode (false);
+        return true;
+    }
+
     if (key == juce::KeyPress::homeKey)
     {
         if (edit != nullptr)
@@ -1978,75 +2610,195 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 void MainComponent::resized()
 {
     auto area = getLocalBounds().reduced (12);
-    auto row1 = area.removeFromTop (30);
-    area.removeFromTop (4);
-    auto row2 = area.removeFromTop (30);
-    area.removeFromTop (6);
+    const bool useDefaultFixedHeader = (uiScalePercent == 100 && ! touchModeEnabled && area.getWidth() >= 1240);
 
-    auto addRowItem = [] (juce::Rectangle<int>& row, juce::Component& comp, int width, int gap = 4)
+    if (useDefaultFixedHeader)
     {
-        comp.setBounds (row.removeFromLeft (width));
-        row.removeFromLeft (gap);
+        auto row1 = area.removeFromTop (30);
+        area.removeFromTop (4);
+        auto row2 = area.removeFromTop (30);
+        area.removeFromTop (6);
+
+        auto addRowItem = [] (juce::Rectangle<int>& row, juce::Component& comp, int width, int gap = 4)
+        {
+            comp.setBounds (row.removeFromLeft (width));
+            row.removeFromLeft (gap);
+        };
+
+        // Row 1 Left: Session, Export, Scanner, Device Settings & Fullscreen
+        addRowItem (row1, newButton, 52);
+        addRowItem (row1, openButton, 64);
+        addRowItem (row1, saveButton, 54);
+        addRowItem (row1, saveAsButton, 74);
+        addRowItem (row1, exportWavButton, 84);
+        row1.removeFromLeft (8);
+        addRowItem (row1, scanPluginsButton, 84);
+        addRowItem (row1, getMorePluginsButton, 118);
+        addRowItem (row1, aiBrainButton, 70);
+        addRowItem (row1, audioSettingsButton, 106);
+        addRowItem (row1, fullscreenButton, 78);
+
+        // Row 1 Right (left-to-right visual order: VO Booth, BGM Gen, Wave Edit, Keys, Rack, Mixer)
+        mixerToggleButton.setBounds (row1.removeFromRight (56));
+        row1.removeFromRight (4);
+        rackToggleButton.setBounds (row1.removeFromRight (52));
+        row1.removeFromRight (4);
+        keysToggleButton.setBounds (row1.removeFromRight (52));
+        row1.removeFromRight (4);
+        waveEditorToggleButton.setBounds (row1.removeFromRight (78));
+        row1.removeFromRight (4);
+        bgmToggleButton.setBounds (row1.removeFromRight (74));
+        row1.removeFromRight (4);
+        voBoothToggleButton.setBounds (row1.removeFromRight (70));
+
+        // WO-022B / WO-039: workspace suite switcher bar directly beneath the transport header.
+        auto workspaceRow = area.removeFromTop (28);
+        workspaceSwipeBar.setBounds (workspaceRow);
+        area.removeFromTop (4);
+        addRowItem (workspaceRow, studioWorkspaceButton, 70);
+        addRowItem (workspaceRow, rackWorkspaceButton, 104);
+        addRowItem (workspaceRow, voWorkspaceButton, 112);
+        addRowItem (workspaceRow, gameForgePlaceholder, 118);
+        addRowItem (workspaceRow, rpgBoardPlaceholder, 104);
+        addRowItem (workspaceRow, ghostToggleButton, 52);
+        addRowItem (workspaceRow, guitarTabToggleButton, 86);
+        addRowItem (workspaceRow, mixCdToggleButton, 62);
+        addRowItem (workspaceRow, stepsToggleButton, 58);
+
+        // Row 2: Transport, Record, Loop/Click/Count-In, Edit actions, BPM, Bar:Beat & Status
+        addRowItem (row2, rtzButton, 28);
+        addRowItem (row2, playButton, 46);
+        addRowItem (row2, stopButton, 46);
+        addRowItem (row2, recordButton, 44);
+        addRowItem (row2, loopToggleButton, 46);
+        addRowItem (row2, clickToggleButton, 46);
+        addRowItem (row2, countInButton, 64);
+        addRowItem (row2, autoToggleButton, 44);
+        addRowItem (row2, captureMidiButton, 64);
+        row2.removeFromLeft (4);
+        addRowItem (row2, addTrackButton, 58);
+        addRowItem (row2, undoButton, 46);
+        addRowItem (row2, redoButton, 46);
+        row2.removeFromLeft (4);
+        bpmSlider.setBounds (row2.removeFromLeft (120));
+        row2.removeFromLeft (4);
+        transportPosLabel.setBounds (row2.removeFromLeft (78));
+        row2.removeFromLeft (6);
+        statusLabel.setBounds (row2);
+    }
+    else
+    {
+        // WO-039: Scaled / Touch / Narrow wrapping header (zero clipping or overlap up to 200%).
+        // Desktop's global scale already converts logical pixels to physical
+        // pixels. Do not multiply the controls a second time.
+        constexpr float layoutScale = 1.0f;
+        const int btnH = std::max ((touchModeEnabled || uiScalePercent > 100) ? 32 : 30,
+                                   juce::roundToInt (30.0f * layoutScale));
+        const int gap = std::max (4, juce::roundToInt (4.0f * layoutScale));
+        const int maxRowW = std::max (200, area.getWidth());
+
+        struct HeaderItem { juce::Component* comp; int baseW; };
+        auto layoutFlowGroup = [&] (const std::vector<HeaderItem>& items, juce::Component* trailingFill = nullptr)
+        {
+            juce::Rectangle<int> groupBounds;
+            auto row = area.removeFromTop (btnH);
+            groupBounds = row;
+            int x = row.getX();
+
+            for (const auto& it : items)
+            {
+                const int w = juce::jlimit (24, maxRowW, juce::roundToInt (static_cast<float> (it.baseW) * layoutScale));
+                if (x > row.getX() && x + w > row.getRight())
+                {
+                    area.removeFromTop (gap);
+                    row = area.removeFromTop (btnH);
+                    groupBounds = groupBounds.getUnion (row);
+                    x = row.getX();
+                }
+                it.comp->setBounds (x, row.getY(), w, btnH);
+                x += w + gap;
+            }
+
+            if (trailingFill != nullptr)
+            {
+                const int rem = row.getRight() - x;
+                if (rem >= std::min (180, maxRowW))
+                {
+                    trailingFill->setBounds (x, row.getY(), rem, btnH);
+                }
+                else
+                {
+                    area.removeFromTop (gap);
+                    row = area.removeFromTop (btnH);
+                    groupBounds = groupBounds.getUnion (row);
+                    trailingFill->setBounds (row);
+                }
+            }
+
+            area.removeFromTop (gap);
+            return groupBounds;
+        };
+
+        layoutFlowGroup ({
+            { &newButton, 52 }, { &openButton, 64 }, { &saveButton, 54 }, { &saveAsButton, 74 },
+            { &exportWavButton, 84 }, { &scanPluginsButton, 84 }, { &getMorePluginsButton, 118 },
+            { &aiBrainButton, 70 }, { &audioSettingsButton, 106 }, { &fullscreenButton, 78 },
+            { &voBoothToggleButton, 70 }, { &bgmToggleButton, 74 }, { &waveEditorToggleButton, 78 },
+            { &keysToggleButton, 52 }, { &rackToggleButton, 52 }, { &mixerToggleButton, 56 }
+        });
+
+        layoutFlowGroup ({
+            { &rtzButton, 32 }, { &playButton, 46 }, { &stopButton, 46 }, { &recordButton, 44 },
+            { &loopToggleButton, 46 }, { &clickToggleButton, 46 }, { &countInButton, 64 },
+            { &autoToggleButton, 44 }, { &captureMidiButton, 64 }, { &addTrackButton, 58 },
+            { &undoButton, 46 }, { &redoButton, 46 }, { &bpmSlider, 120 }, { &transportPosLabel, 78 }
+        }, &statusLabel);
+
+        const auto wsBounds = layoutFlowGroup ({
+            { &studioWorkspaceButton, 70 }, { &rackWorkspaceButton, 104 }, { &voWorkspaceButton, 112 },
+            { &gameForgePlaceholder, 118 }, { &rpgBoardPlaceholder, 104 }, { &ghostToggleButton, 52 },
+            { &guitarTabToggleButton, 86 }, { &mixCdToggleButton, 62 }, { &stepsToggleButton, 58 }
+        });
+        workspaceSwipeBar.setBounds (wsBounds);
+    }
+
+    int minWorkspaceHeight = 0;
+    int numDockedPanes = 0;
+    auto includePane = [&] (bool included, int minimumHeight)
+    {
+        if (included)
+        {
+            minWorkspaceHeight += minimumHeight;
+            ++numDockedPanes;
+        }
     };
+    includePane (! isPanelDetached (DetachablePanel::arrangement), 120);
+    includePane (! isPanelDetached (waveEditorToggleButton.getToggleState()
+                                       ? DetachablePanel::waveEditor : DetachablePanel::pianoRoll), 120);
+    includePane (mixerComponent.isVisible() && ! isPanelDetached (DetachablePanel::mixer), 80);
+    includePane (modularRackComponent.isVisible() && ! isPanelDetached (DetachablePanel::rack), 80);
+    minWorkspaceHeight += std::max (0, numDockedPanes - 1) * 4;
 
-    // Row 1 Left: Session, Export, Scanner & Device Settings
-    addRowItem (row1, newButton, 52);
-    addRowItem (row1, openButton, 64);
-    addRowItem (row1, saveButton, 54);
-    addRowItem (row1, saveAsButton, 74);
-    addRowItem (row1, exportWavButton, 84);
-    row1.removeFromLeft (8);
-    addRowItem (row1, scanPluginsButton, 84);
-    addRowItem (row1, getMorePluginsButton, 118);
-    addRowItem (row1, aiBrainButton, 70);
-    addRowItem (row1, audioSettingsButton, 106);
+    auto includeDock = [&] (const juce::Component& dock, int height)
+    {
+        if (dock.isVisible())
+            minWorkspaceHeight += height + 4;
+    };
+    includeDock (bgmGeneratorComponent, 34);
+    includeDock (midiKeyboardDock, 74);
+    includeDock (scriptPrompter, 170);
+    includeDock (guitarTabRoll, 176);
+    includeDock (mixCdBlenderComponent, 172);
+    includeDock (stepSequencerComponent, 164);
+    includeDock (gameForgeComponent, 196);
+    includeDock (rpgSoundboardComponent, 190);
+    includeDock (ghostTutorComponent, 220);
 
-    // Row 1 Right (left-to-right visual order: BGM Gen, Wave Edit, Keys, Rack, Mixer)
-    mixerToggleButton.setBounds (row1.removeFromRight (56));
-    row1.removeFromRight (4);
-    rackToggleButton.setBounds (row1.removeFromRight (52));
-    row1.removeFromRight (4);
-    keysToggleButton.setBounds (row1.removeFromRight (52));
-    row1.removeFromRight (4);
-    waveEditorToggleButton.setBounds (row1.removeFromRight (78));
-    row1.removeFromRight (4);
-    bgmToggleButton.setBounds (row1.removeFromRight (74));
-    row1.removeFromRight (4);
-    voBoothToggleButton.setBounds (row1.removeFromRight (70));
-
-    // WO-022B: workspace suite switcher bar directly beneath the transport header.
-    auto workspaceRow = area.removeFromTop (28);
-    area.removeFromTop (4);
-    addRowItem (workspaceRow, studioWorkspaceButton, 70);
-    addRowItem (workspaceRow, rackWorkspaceButton, 104);
-    addRowItem (workspaceRow, voWorkspaceButton, 112);
-    addRowItem (workspaceRow, gameForgePlaceholder, 118);
-    addRowItem (workspaceRow, rpgBoardPlaceholder, 104);
-    addRowItem (workspaceRow, ghostToggleButton, 52);
-    addRowItem (workspaceRow, guitarTabToggleButton, 86);
-    addRowItem (workspaceRow, mixCdToggleButton, 62);
-    addRowItem (workspaceRow, stepsToggleButton, 58);
-
-    // Row 2: Transport, Record, Loop/Click/Count-In, Edit actions, BPM, Bar:Beat & Status
-    addRowItem (row2, rtzButton, 28);
-    addRowItem (row2, playButton, 46);
-    addRowItem (row2, stopButton, 46);
-    addRowItem (row2, recordButton, 44);
-    addRowItem (row2, loopToggleButton, 46);
-    addRowItem (row2, clickToggleButton, 46);
-    addRowItem (row2, countInButton, 64);
-    addRowItem (row2, autoToggleButton, 44);
-    addRowItem (row2, captureMidiButton, 64);
-    row2.removeFromLeft (4);
-    addRowItem (row2, addTrackButton, 58);
-    addRowItem (row2, undoButton, 46);
-    addRowItem (row2, redoButton, 46);
-    row2.removeFromLeft (4);
-    bpmSlider.setBounds (row2.removeFromLeft (120));
-    row2.removeFromLeft (4);
-    transportPosLabel.setBounds (row2.removeFromLeft (78));
-    row2.removeFromLeft (6);
-    statusLabel.setBounds (row2);
+    workspaceViewport.setBounds (area);
+    const bool needsScroll = minWorkspaceHeight > area.getHeight();
+    dockedPanelContainer.setSize (std::max (1, area.getWidth() - (needsScroll ? 12 : 0)),
+                                 std::max (area.getHeight(), minWorkspaceHeight));
+    area = dockedPanelContainer.getLocalBounds();
 
     if (bgmGeneratorComponent.isVisible())
     {
@@ -2102,47 +2854,123 @@ void MainComponent::resized()
         area.removeFromBottom (4);
     }
 
-    const bool showMixer = mixerComponent.isVisible();
-    const bool showRack   = modularRackComponent.isVisible();
-
-    // Middle pane: the waveform editor replaces the piano roll while Wave Edit
-    // is enabled.
+    // Middle pane: the waveform editor replaces the piano roll while Wave Edit is enabled.
     const bool showWaveEditor = waveEditorToggleButton.getToggleState();
-    waveformEditorComponent.setVisible (showWaveEditor);
-    pianoRoll.setVisible (! showWaveEditor);
+    if (! isPanelDetached (DetachablePanel::waveEditor))
+        waveformEditorComponent.setVisible (showWaveEditor);
+    if (! isPanelDetached (DetachablePanel::pianoRoll))
+        pianoRoll.setVisible (! showWaveEditor);
+
+    const bool showMixer = mixerComponent.isVisible() && ! isPanelDetached (DetachablePanel::mixer);
+    const bool showRack  = modularRackComponent.isVisible() && ! isPanelDetached (DetachablePanel::rack);
+    const bool showArr   = ! isPanelDetached (DetachablePanel::arrangement);
+    const DetachablePanel activeMiddleId = showWaveEditor ? DetachablePanel::waveEditor : DetachablePanel::pianoRoll;
+    const bool showMiddle = ! isPanelDetached (activeMiddleId);
 
     juce::Component* const middlePane = showWaveEditor
                                           ? static_cast<juce::Component*> (&waveformEditorComponent)
                                           : static_cast<juce::Component*> (&pianoRoll);
 
-    if (showMixer || showRack)
+    std::array<juce::Component*, 4> dockedPanes {};
+    std::array<double, 4> dockedMinH {};
+    std::array<double, 4> dockedPrefW {};
+    activeDockedSlots = { -1, -1, -1, -1 };
+    activeDockedCount = 0;
+
+    auto pushDocked = [&] (int slot, juce::Component* comp, double minH, double prefW)
     {
-        const int available = area.getHeight();
-        const int arrangementHeight = juce::roundToInt (available * 0.30f);
-        const int pianoHeight       = juce::roundToInt (available * 0.32f);
+        dockedPanes[static_cast<size_t> (activeDockedCount)] = comp;
+        dockedMinH[static_cast<size_t> (activeDockedCount)] = minH;
+        dockedPrefW[static_cast<size_t> (activeDockedCount)] = prefW;
+        activeDockedSlots[static_cast<size_t> (activeDockedCount)] = slot;
+        ++activeDockedCount;
+    };
 
-        arrangementView.setBounds (area.removeFromTop (arrangementHeight));
-        area.removeFromTop (4);
-        middlePane->setBounds (area.removeFromTop (pianoHeight));
-        area.removeFromTop (4);
+    const bool anyLower = showMixer || showRack;
+    const double defArr  = anyLower ? 0.30 : 0.44;
+    const double defMid  = anyLower ? 0.32 : 0.56;
+    const double defLow  = (showMixer && showRack) ? 0.19 : 0.38;
 
-        const int panelCount = (showMixer ? 1 : 0) + (showRack ? 1 : 0);
-        const int gap = 4;
-        const int panelHeight = juce::jmax (20, (area.getHeight() - gap * (panelCount - 1)) / panelCount);
+    if (showArr)    pushDocked (0, &arrangementView,       120.0, splitUserAdjusted ? splitWeights[0] : defArr);
+    if (showMiddle) pushDocked (1, middlePane,             120.0, splitUserAdjusted ? splitWeights[1] : defMid);
+    if (showMixer)  pushDocked (2, &mixerComponent,         80.0, splitUserAdjusted ? splitWeights[2] : defLow);
+    if (showRack)   pushDocked (3, &modularRackComponent,   80.0, splitUserAdjusted ? splitWeights[3] : defLow);
 
-        if (showMixer)
-        {
-            mixerComponent.setBounds (area.removeFromTop (panelHeight));
-            if (showRack) area.removeFromTop (gap);
-        }
-        if (showRack)
-            modularRackComponent.setBounds (area);
+    for (auto& bar : splitterBars)
+        if (bar != nullptr)
+            bar->setVisible (false);
+
+    if (activeDockedCount == 1)
+    {
+        dockedPanes[0]->setBounds (area);
     }
-    else
+    else if (activeDockedCount >= 2 && area.getHeight() > 0 && area.getWidth() > 0)
     {
-        const int arrangementHeight = juce::roundToInt (area.getHeight() * 0.44f);
-        arrangementView.setBounds (area.removeFromTop (arrangementHeight));
-        area.removeFromTop (4);
-        middlePane->setBounds (area);
+        constexpr int barThickness = 4;
+        const int numBars = activeDockedCount - 1;
+        const int numItems = activeDockedCount + numBars;
+
+        double sumWeights = 0.0;
+        for (int i = 0; i < activeDockedCount; ++i)
+        {
+            sumWeights += std::max (0.05, dockedPrefW[static_cast<size_t> (i)]);
+        }
+
+        const double availForPanes = static_cast<double> (std::max (1, area.getHeight() - numBars * barThickness));
+        std::array<double, 4> preferredHeights {};
+        for (int i = 0; i < activeDockedCount; ++i)
+            preferredHeights[static_cast<size_t> (i)] =
+                std::max (0.05, dockedPrefW[static_cast<size_t> (i)]) / std::max (0.01, sumWeights) * availForPanes;
+
+        // Exactly preserve the original 30/32/rest (or 44/rest) pixel split
+        // until the user moves a splitter. The bars replace the existing 4px gaps.
+        if (! splitUserAdjusted && showArr && showMiddle)
+        {
+            const int available = area.getHeight();
+            const int arrangementHeight = juce::roundToInt (static_cast<float> (available) * (anyLower ? 0.30f : 0.44f));
+            preferredHeights[0] = static_cast<double> (arrangementHeight);
+            if (anyLower)
+            {
+                const int middleHeight = juce::roundToInt (static_cast<float> (available) * 0.32f);
+                preferredHeights[1] = static_cast<double> (middleHeight);
+                const int lowerCount = activeDockedCount - 2;
+                const int remainder = available - arrangementHeight - middleHeight - numBars * barThickness;
+                const int lowerHeight = remainder / lowerCount;
+                for (int i = 2; i < activeDockedCount; ++i)
+                    preferredHeights[static_cast<size_t> (i)] = static_cast<double> (
+                        i == activeDockedCount - 1 ? remainder - lowerHeight * (lowerCount - 1) : lowerHeight);
+            }
+            else
+            {
+                preferredHeights[1] = static_cast<double> (available - arrangementHeight - barThickness);
+            }
+        }
+
+        verticalLayoutManager.clearAllItems();
+        std::array<juce::Component*, 7> layoutComps {};
+
+        for (int i = 0; i < activeDockedCount; ++i)
+        {
+            verticalLayoutManager.setItemLayout (i * 2,
+                                                 dockedMinH[static_cast<size_t> (i)],
+                                                 -1.0,
+                                                 preferredHeights[static_cast<size_t> (i)]);
+            layoutComps[static_cast<size_t> (i * 2)] = dockedPanes[static_cast<size_t> (i)];
+
+            if (i < numBars && splitterBars[static_cast<size_t> (i)] != nullptr)
+            {
+                verticalLayoutManager.setItemLayout (i * 2 + 1,
+                                                     static_cast<double> (barThickness),
+                                                     static_cast<double> (barThickness),
+                                                     static_cast<double> (barThickness));
+                splitterBars[static_cast<size_t> (i)]->setVisible (true);
+                layoutComps[static_cast<size_t> (i * 2 + 1)] = splitterBars[static_cast<size_t> (i)].get();
+            }
+        }
+
+        verticalLayoutManager.layOutComponents (layoutComps.data(), numItems,
+                                                area.getX(), area.getY(),
+                                                area.getWidth(), area.getHeight(),
+                                                true, true);
     }
 }

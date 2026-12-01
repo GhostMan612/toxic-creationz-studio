@@ -31,6 +31,9 @@ MixerComponent::ChannelStrip::ChannelStrip (MixerComponent& ownerMixer,
     addAndMakeVisible (armButton);
     addAndMakeVisible (addPluginButton);
     addAndMakeVisible (inputSelector);
+    for (auto* button : { &muteButton, &soloButton, &armButton, &addPluginButton })
+        button->setViewportIgnoreDragFlag (true);
+    inputSelector.setViewportIgnoreDragFlag (true);
 
     muteButton.setClickingTogglesState (true);
     soloButton.setClickingTogglesState (true);
@@ -98,6 +101,7 @@ MixerComponent::ChannelStrip::ChannelStrip (MixerComponent& ownerMixer,
         lbl.setJustificationType (juce::Justification::centredLeft);
 
         addAndMakeVisible (slider);
+        slider.setViewportIgnoreDragFlag (true);
         slider.setSliderStyle (juce::Slider::LinearHorizontal);
         slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         slider.setRange (-18.0, 18.0, 0.1);
@@ -115,6 +119,7 @@ MixerComponent::ChannelStrip::ChannelStrip (MixerComponent& ownerMixer,
 
     // Pan (-1.0 L .. +1.0 R)
     addAndMakeVisible (panSlider);
+    panSlider.setViewportIgnoreDragFlag (true);
     panSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     panSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     panSlider.setRange (-1.0, 1.0, 0.01);
@@ -129,6 +134,7 @@ MixerComponent::ChannelStrip::ChannelStrip (MixerComponent& ownerMixer,
 
     // Vertical volume fader (-60 dB .. +6 dB)
     addAndMakeVisible (volumeSlider);
+    volumeSlider.setViewportIgnoreDragFlag (true);
     volumeSlider.setSliderStyle (juce::Slider::LinearVertical);
     volumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     volumeSlider.setRange (-60.0, 6.0, 0.1);
@@ -369,6 +375,7 @@ void MixerComponent::ChannelStrip::rebuildPluginSlots()
         row.pluginID = plugin->itemID;
 
         row.openButton = std::make_unique<juce::TextButton> (plugin->getName());
+        row.openButton->setViewportIgnoreDragFlag (true);
         row.openButton->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff263147));
         row.openButton->setTooltip ("Open plugin editor window");
 
@@ -385,6 +392,7 @@ void MixerComponent::ChannelStrip::rebuildPluginSlots()
         };
 
         row.removeButton = std::make_unique<juce::TextButton> ("x");
+        row.removeButton->setViewportIgnoreDragFlag (true);
         row.removeButton->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff4b2630));
         row.removeButton->setTooltip ("Remove plugin from track");
         row.removeButton->onClick = [this, targetPluginID]
@@ -1020,12 +1028,25 @@ MixerComponent::MixerComponent (te::Engine& targetEngine)
     addAndMakeVisible (viewport);
     viewport.setViewedComponent (&stripsContainer, false);
     viewport.setScrollBarsShown (true, true);
+    viewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
     addAndMakeVisible (masterStrip);
+
+    popOutButton.setTooltip ("Pop out Mixer into a floating window");
+    popOutButton.onClick = [this] { if (onPopOut) onPopOut(); };
+    addChildComponent (popOutButton);
 }
 
 MixerComponent::~MixerComponent()
 {
+    popOutButton.onClick = nullptr;
+    onPopOut = nullptr;
     setEdit (nullptr);
+}
+
+void MixerComponent::setPopOutButtonVisible (bool visible)
+{
+    popOutButton.setVisible (visible);
+    resized();
 }
 
 void MixerComponent::setEdit (te::Edit* newEdit)
@@ -1200,6 +1221,9 @@ void MixerComponent::paint (juce::Graphics& g)
 
 void MixerComponent::resized()
 {
+    if (popOutButton.isVisible())
+        popOutButton.setBounds (getWidth() - 48, 3, 42, headerHeight - 6);
+
     auto body = getLocalBounds().withTrimmedTop (headerHeight);
     masterStrip.setBounds (body.removeFromRight (masterStripWidth));
     viewport.setBounds (body);

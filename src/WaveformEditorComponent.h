@@ -55,6 +55,8 @@ public:
     std::function<void (const juce::String& /*statusMessage*/)> onWaveformBounced;
     std::function<void (int /*trackIndex*/, tracktion::EditItemID /*clipID*/, int /*noteCount*/)> onTranscribedToMidi;
     std::function<void (tracktion::EditItemID /*clipID*/)> onMatchFxRequested;
+    std::function<void()> onPopOut;
+    void setPopOutButtonVisible (bool visible);
     std::function<juce::File()> getTakesDirectoryCallback;
 
     void paint (juce::Graphics& g) override;
@@ -62,6 +64,10 @@ public:
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseMagnify (const juce::MouseEvent& e, float scaleFactor) override;
+    /** Zooms the visible span around a pixel x position (pinch / magnify gesture path). */
+    void zoomAround (int xPixels, float scaleFactor);
+    double getViewSpanNorm() const noexcept { return viewEndNorm - viewStartNorm; }
 
 private:
     te::WaveAudioClip* resolveWaveClip() const;
@@ -103,6 +109,7 @@ private:
     juce::TextButton selectAllButton { "All" };
     juce::TextButton toMidiButton    { "To MIDI" };
     juce::TextButton matchFxButton   { "Match FX" };
+    juce::TextButton popOutButton    { "Pop" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformEditorComponent)
 };

@@ -32,7 +32,11 @@ public:
     static juce::StringArray getMasteringPresetNames();
     static bool applyMasteringPreset (te::Edit& edit, const juce::String& preset);
 
+    bool isDragScrollEnabled() const noexcept { return viewport.getScrollOnDragMode() == juce::Viewport::ScrollOnDragMode::all; }
+    void setPopOutButtonVisible (bool visible);
+
     std::function<void()> onMixerChanged;
+    std::function<void()> onPopOut;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -151,6 +155,7 @@ private:
     juce::Component stripsContainer;
     std::vector<std::unique_ptr<ChannelStrip>> strips;
     MasterStrip masterStrip { *this };
+    juce::TextButton popOutButton { "Pop" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerComponent)
 };

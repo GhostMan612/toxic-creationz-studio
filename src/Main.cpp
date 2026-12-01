@@ -44,7 +44,10 @@ int MainComponent::runHeadlessSmokeTest()
     // MainComponent owns the Engine and exercises the real session/scanner code.
     MainComponent app;
 
-    const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory);
+    // Every fixture belongs to this smoke instance, including the older WO
+    // suites. A second build/test must never delete another instance's audio.
+    const auto tempDir = app.getStudioRootDir().getChildFile ("SmokeFixtures");
+    tempDir.createDirectory();
     const auto sessionFile = tempDir.getChildFile ("aidaw_wo002_smoke.tracktionedit");
     sessionFile.deleteFile();
 
@@ -578,8 +581,7 @@ int MainComponent::runHeadlessSmokeTest()
     // WO-006 Regression: Riff-Layering BGM Solver & WaveAudioClip Persistence
     //===========================================================================
     {
-        const auto riffTempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                   .getChildFile ("tcs_wo006_riff_smoke");
+        const auto riffTempDir = tempDir.getChildFile ("tcs_wo006_riff_smoke");
 
         riffTempDir.deleteRecursively();
         riffTempDir.createDirectory();
@@ -798,7 +800,7 @@ int MainComponent::runHeadlessSmokeTest()
             {
                 juce::StreamingSocket sock;
 
-                if (! sock.connect ("127.0.0.1", boundTestPort, 1500))
+                if (! sock.connect ("127.0.0.1", boundTestPort, 5000))
                     return {};
 
                 const juce::String payload = jsonLine + "\n";
@@ -810,7 +812,9 @@ int MainComponent::runHeadlessSmokeTest()
                 juce::MemoryBlock respBuf;
                 char ch = 0;
 
-                while (sock.waitUntilReady (true, 2000) == 1 && sock.read (&ch, 1, false) == 1)
+                // The server permits 2.5s for these methods; the test client
+                // must not give up sooner on an instrumented/loaded machine.
+                while (sock.waitUntilReady (true, 5000) == 1 && sock.read (&ch, 1, false) == 1)
                 {
                     if (ch == '\n')
                         break;
@@ -907,8 +911,7 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         // 5. Verify RPC-created track & notes survive save/load round-trip
-        const auto ipcTempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                  .getChildFile ("tcs_wo007_ipc_smoke");
+        const auto ipcTempDir = tempDir.getChildFile ("tcs_wo007_ipc_smoke");
 
         ipcTempDir.deleteRecursively();
         ipcTempDir.createDirectory();
@@ -947,8 +950,7 @@ int MainComponent::runHeadlessSmokeTest()
     // WO-008 Regression: Non-Destructive Bounce-to-Take Waveform Editor & Undo
     //===========================================================================
     {
-        const auto waveTempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                   .getChildFile ("tcs_wo008_wave_smoke");
+        const auto waveTempDir = tempDir.getChildFile ("tcs_wo008_wave_smoke");
 
         waveTempDir.deleteRecursively();
         waveTempDir.createDirectory();
@@ -1304,7 +1306,7 @@ int MainComponent::runHeadlessSmokeTest()
                 {
                     juce::StreamingSocket sock;
 
-                    if (! sock.connect ("127.0.0.1", boundTestPort, 1500))
+                    if (! sock.connect ("127.0.0.1", boundTestPort, 5000))
                         return {};
 
                     const juce::String payload = jsonLine + "\n";
@@ -1316,7 +1318,9 @@ int MainComponent::runHeadlessSmokeTest()
                     juce::MemoryBlock respBuf;
                     char ch = 0;
 
-                    while (sock.waitUntilReady (true, 10000) == 1 && sock.read (&ch, 1, false) == 1)
+                    // audio.export_wav has a 30s server budget. The previous
+                    // 10s client budget discarded valid slow render responses.
+                    while (sock.waitUntilReady (true, 35000) == 1 && sock.read (&ch, 1, false) == 1)
                     {
                         if (ch == '\n')
                             break;
@@ -5503,8 +5507,7 @@ int MainComponent::runHeadlessSmokeTest()
     //--- WO-036..038: Multi-format export, stems, step seq, retro MIDI, AutoPitch, Denoise, MasterStrip ---
     {
         // WO-036: FLAC-24 + OGG Vorbis export and track stem bounce
-        const auto wo36Dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                 .getChildFile ("tcs_smoke_wo036");
+        const auto wo36Dir = tempDir.getChildFile ("tcs_smoke_wo036");
         wo36Dir.createDirectory();
         const auto flacOut = wo36Dir.getChildFile ("mix.flac");
         const auto oggOut  = wo36Dir.getChildFile ("mix.ogg");
@@ -5696,6 +5699,376 @@ int MainComponent::runHeadlessSmokeTest()
         std::cout << "[SMOKE_TEST] WO-038 AutoPitch YIN, Denoise & Mastering RPC PASS" << std::endl;
     }
 
+    //--- WO-039: FL-Studio-Style Interface (Fullscreen, Layout Persistence, Splitters, Detach, Scroll/Overview, Touch/Swipe, UI Scaling) ---
+    {
+        const auto originalLayoutFile = app.getLayoutFile();
+        const auto wo39LayoutFile = originalLayoutFile.getSiblingFile ("wo039_layout.xml");
+        wo39LayoutFile.deleteFile();
+        app.setLayoutFileForTesting (wo39LayoutFile);
+        tcs::ui::LayoutState initialLayout;
+        initialLayout.panelVisible = {
+            { "mixer", true }, { "rack", true }, { "waveEditor", false },
+            { "bgm", false }, { "keys", false }, { "voBooth", false },
+            { "gameForge", false }, { "rpgBoard", false }, { "ghost", false },
+            { "guitarTab", false }, { "mixCd", false }, { "steps", false }
+        };
+        app.applyLayoutState (initialLayout);
+        app.snapshotSavedState();
+        app.refreshDirtyFromSavedState();
+
+        // 1. F11 & Esc fullscreen state machine (zero real fullscreen calls under --smoke-test)
+        const juce::Rectangle<int> origBounds (40, 50, 1280, 840);
+        app.setBounds (origBounds);
+        if (! app.keyPressed (juce::KeyPress (juce::KeyPress::F11Key))
+            || ! app.isFullScreenMode()
+            || app.getRealFullScreenCallCountForSmokeTest() != 0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 F11 fullscreen state machine failed" << std::endl;
+            return 1;
+        }
+        if (! app.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey))
+            || app.isFullScreenMode()
+            || app.getBounds() != origBounds
+            || app.getRealFullScreenCallCountForSmokeTest() != 0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 Esc fullscreen exit/bounds restore failed" << std::endl;
+            return 1;
+        }
+
+        // 2. Layout save/load round-trip + off-screen display bounds clamping
+        app.setSplitterWeights ({ 0.35, 0.25, 0.22, 0.18 });
+        app.setPersistedWindowPlacement ({ 120, 90, 1440, 900 }, true);
+        app.setUiScalePercent (125);
+        if (! app.detachPanel (MainComponent::DetachablePanel::mixer, { 200, 160, 720, 380 })
+            || ! app.saveLayoutState())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 layout save failed" << std::endl;
+            return 1;
+        }
+
+        {
+            // Mutate memory, not the file being tested: normal UI actions autosave.
+            const juce::ScopedValueSetter<bool> guard (app.suppressLayoutSaves, true);
+            app.redockPanel (MainComponent::DetachablePanel::mixer);
+            app.setSplitterWeights ({ 0.25, 0.25, 0.25, 0.25 });
+            app.setUiScalePercent (100);
+            app.setPersistedWindowPlacement ({ 10, 10, 800, 600 }, false);
+        }
+
+        if (! app.loadLayoutState())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 layout reload failed" << std::endl;
+            return 1;
+        }
+        const auto reloadedWeights = app.getSplitterWeights();
+        if (std::abs (reloadedWeights[0] - 0.35) > 1e-4
+            || std::abs (reloadedWeights[1] - 0.25) > 1e-4
+            || std::abs (reloadedWeights[2] - 0.22) > 1e-4
+            || std::abs (reloadedWeights[3] - 0.18) > 1e-4
+            || app.getPersistedWindowBounds() != juce::Rectangle<int> (120, 90, 1440, 900)
+            || ! app.isPersistedWindowMaximized()
+            || app.getUiScalePercent() != 125
+            || ! app.isPanelDetached (MainComponent::DetachablePanel::mixer))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 layout round-trip mismatch" << std::endl;
+            return 1;
+        }
+        const auto layoutXml = juce::XmlDocument::parse (wo39LayoutFile);
+        if (layoutXml == nullptr || layoutXml->hasAttribute ("fullscreen")
+            || app.getDetachedPanelWindow (DetachablePanel::mixer)->getBounds() != juce::Rectangle<int> (200, 160, 720, 380))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 detached bounds/fullscreen persistence" << std::endl;
+            return 1;
+        }
+        // A corrupt layout must not partially replace the in-memory layout.
+        {
+            const juce::ScopedValueSetter<bool> guard (app.suppressLayoutSaves, true);
+            wo39LayoutFile.replaceWithText ("<BROKEN/>");
+            if (app.loadLayoutState() || app.getSplitterWeights() != reloadedWeights)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-039 invalid layout rollback" << std::endl;
+                return 1;
+            }
+            layoutXml->writeTo (wo39LayoutFile);
+        }
+
+        const juce::Rectangle<int> displayArea (0, 0, 1920, 1080);
+        const auto clampedOffscreen = tcs::ui::LayoutState::clampWindowBounds (
+            { -9000, -5000, 1280, 840 }, displayArea, displayArea);
+        if (! displayArea.contains (clampedOffscreen)
+            || clampedOffscreen.getWidth() != 1280
+            || clampedOffscreen.getHeight() != 840)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 off-screen bounds clamp failed" << std::endl;
+            return 1;
+        }
+
+        // 3. Detach/re-dock round-trip for Mixer with zero session mutations
+        app.redockPanel (MainComponent::DetachablePanel::mixer);
+        app.mixerToggleButton.setToggleState (true, juce::dontSendNotification);
+        app.mixerComponent.setVisible (true);
+        app.resized();
+        app.snapshotSavedState();
+        app.refreshDirtyFromSavedState();
+        if (app.hasUnsavedChanges())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 fixture is dirty before detach" << std::endl;
+            return 1;
+        }
+
+        if (! app.detachPanel (MainComponent::DetachablePanel::mixer)
+            || app.getDetachedPanelWindow (MainComponent::DetachablePanel::mixer) == nullptr
+            || ! app.getDetachedPanelWindow (DetachablePanel::mixer)->isHostingPanel()
+            || app.getDetachedPanelWindow (DetachablePanel::mixer)->getPeer() != nullptr)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 mixer detach failed" << std::endl;
+            return 1;
+        }
+        if (! app.redockPanel (MainComponent::DetachablePanel::mixer)
+            || app.getDetachedPanelWindow (MainComponent::DetachablePanel::mixer) != nullptr
+            || app.mixerComponent.getParentComponent() != &app.dockedPanelContainer
+            || ! app.mixerComponent.isVisible()
+            || app.hasUnsavedChanges())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 mixer re-dock or dirty check failed" << std::endl;
+            return 1;
+        }
+        const auto beforeLayoutEdit = getContentState (app.edit->state);
+        const auto* editIdentity = app.edit.get();
+        const auto undoActionCount = app.edit->getUndoManager().getNumActionsInCurrentTransaction();
+        for (int i = 0; i < tcs::ui::LayoutState::numPanels; ++i)
+        {
+            const auto panel = static_cast<DetachablePanel> (i);
+            auto* componentIdentity = &app.getPanelComponent (panel);
+            const bool wasVisible = componentIdentity->isVisible();
+            if (! app.detachPanel (panel) || ! app.detachPanel (panel)
+                || &app.getDetachedPanelWindow (panel)->getPanel() != componentIdentity
+                || ! app.redockPanel (panel)
+                || &app.getPanelComponent (panel) != componentIdentity
+                || componentIdentity->getParentComponent() != &app.dockedPanelContainer
+                || componentIdentity->isVisible() != wasVisible)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-039 panel identity/visibility round-trip " << i << std::endl;
+                return 1;
+            }
+        }
+
+        // 4. Arrangement scrollbars reflect scroll offsets & overview click scrolls arrangement
+        app.arrangementView.setSize (900, 180);
+        app.arrangementView.resized();
+        app.arrangementView.setHorizontalScrollBeats (12.0);
+        app.arrangementView.setVerticalScrollOffsetPx (40);
+        if (std::abs (app.arrangementView.getHorizontalScrollBar().getCurrentRangeStart() - 12.0) > 0.05)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 horizontal scrollbar out of sync" << std::endl;
+            return 1;
+        }
+        if (app.arrangementView.getMaxVerticalScrollOffsetPx() > 0
+            && std::abs (app.arrangementView.getVerticalScrollBar().getCurrentRangeStart()
+                         - static_cast<double> (app.arrangementView.getVerticalScrollOffsetPx())) > 1.0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 vertical scrollbar out of sync" << std::endl;
+            return 1;
+        }
+        app.arrangementView.setHorizontalScrollBeats (0.0);
+        app.arrangementView.getOverviewStrip().setSize (710, 16);
+        app.arrangementView.getOverviewStrip().scrollToX (520);
+        if (app.arrangementView.getHorizontalScrollBeats() <= 4.0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 overview strip click did not scroll arrangement" << std::endl;
+            return 1;
+        }
+        app.arrangementView.setHorizontalScrollBeats (0.0);
+        app.arrangementView.setVerticalScrollOffsetPx (0);
+
+        // 5. mouseMagnify zoom, viewport drag-scroll & workspace switcher swipe
+        auto mouseEvent = [] (juce::Component& component, juce::Point<float> position,
+                              juce::ModifierKeys modifiers = juce::ModifierKeys())
+        {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), position, modifiers,
+                                     1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &component, &component,
+                                     now, position, now, 1, false);
+        };
+        app.arrangementView.setPixelsPerBeat (34.0f);
+        app.arrangementView.setHorizontalScrollBeats (12.0);
+        const float preZoom = app.arrangementView.getPixelsPerBeat();
+        const double arrangementAnchor = 12.0 + 110.0 / static_cast<double> (preZoom);
+        app.arrangementView.mouseMagnify (mouseEvent (app.arrangementView, { 300.0f, 90.0f }), 1.4f);
+        const double afterArrangementAnchor = app.arrangementView.getHorizontalScrollBeats()
+                                              + 110.0 / static_cast<double> (app.arrangementView.getPixelsPerBeat());
+        if (app.arrangementView.getPixelsPerBeat() <= preZoom
+            || std::abs (arrangementAnchor - afterArrangementAnchor) > 1e-4
+            || std::abs (app.arrangementView.getHorizontalScrollBar().getCurrentRangeStart()
+                         - app.arrangementView.getHorizontalScrollBeats()) > 1e-4)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 mouseMagnify/zoomAround did not zoom arrangement" << std::endl;
+            return 1;
+        }
+        app.arrangementView.setPixelsPerBeat (preZoom);
+        app.pianoRoll.setSize (900, 240);
+        app.pianoRoll.setPixelsPerBeat (72.0f);
+        app.pianoRoll.mouseMagnify (mouseEvent (app.pianoRoll, { 300.0f, 90.0f }), 1.25f);
+        app.waveformEditorComponent.setSize (900, 240);
+        app.waveformEditorComponent.mouseMagnify (mouseEvent (app.waveformEditorComponent, { 300.0f, 90.0f }), 1.25f);
+        if (app.pianoRoll.getPixelsPerBeat() <= 72.0f
+            || app.waveformEditorComponent.getViewSpanNorm() >= 1.0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 piano/waveform mouseMagnify" << std::endl;
+            return 1;
+        }
+        juce::MouseWheelDetails horizontalWheel;
+        horizontalWheel.deltaX = -0.5f;
+        app.arrangementView.setHorizontalScrollBeats (12.0);
+        app.arrangementView.mouseWheelMove (mouseEvent (app.arrangementView, { 300.0f, 90.0f }), horizontalWheel);
+        if (app.arrangementView.getHorizontalScrollBeats() <= 12.0
+            || std::abs (app.arrangementView.getHorizontalScrollBar().getCurrentRangeStart()
+                         - app.arrangementView.getHorizontalScrollBeats()) > 1e-4)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 two-finger/wheel scroll sync" << std::endl;
+            return 1;
+        }
+
+        if (! app.mixerComponent.isDragScrollEnabled() || ! app.modularRackComponent.isDragScrollEnabled())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 mixer/rack drag-scroll not enabled" << std::endl;
+            return 1;
+        }
+
+        app.setWorkspaceMode (MainComponent::WorkspaceMode::studio);
+        app.handleWorkspaceBarSwipe (10);
+        if (app.getWorkspaceMode() != WorkspaceMode::studio)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 short swipe should not switch workspace" << std::endl;
+            return 1;
+        }
+        app.handleWorkspaceBarSwipe (-80);
+        if (app.getWorkspaceMode() != MainComponent::WorkspaceMode::modularRack)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 workspace switcher swipe did not cycle mode" << std::endl;
+            return 1;
+        }
+        app.setWorkspaceMode (MainComponent::WorkspaceMode::studio);
+
+        // 6. UI scale 125% / 150% / 200% header non-overlap & positive sizes at 1920x1080
+        const std::vector<juce::Component*> allHeaderItems {
+            &app.newButton, &app.openButton, &app.saveButton, &app.saveAsButton,
+            &app.exportWavButton, &app.scanPluginsButton, &app.getMorePluginsButton,
+            &app.aiBrainButton, &app.audioSettingsButton, &app.fullscreenButton,
+            &app.voBoothToggleButton, &app.bgmToggleButton, &app.waveEditorToggleButton,
+            &app.keysToggleButton, &app.rackToggleButton, &app.mixerToggleButton,
+            &app.studioWorkspaceButton, &app.rackWorkspaceButton, &app.voWorkspaceButton,
+            &app.gameForgePlaceholder, &app.rpgBoardPlaceholder, &app.ghostToggleButton,
+            &app.guitarTabToggleButton, &app.mixCdToggleButton, &app.stepsToggleButton,
+            &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
+            &app.loopToggleButton, &app.clickToggleButton, &app.countInButton,
+            &app.autoToggleButton, &app.captureMidiButton, &app.addTrackButton,
+            &app.undoButton, &app.redoButton, &app.bpmSlider,
+            &app.transportPosLabel, &app.statusLabel
+        };
+
+        for (const int scalePct : { 100, 125, 150, 175, 200 })
+        {
+            app.setUiScalePercent (scalePct);
+            // Model a 1920x1080 physical window in the logical coordinates that
+            // Desktop supplies at this scale; smoke never changes desktop scale.
+            app.setSize (192000 / scalePct, 108000 / scalePct);
+            app.resized();
+            for (size_t i = 0; i < allHeaderItems.size(); ++i)
+            {
+                const auto bi = allHeaderItems[i]->getBounds();
+                if (bi.getWidth() <= 0 || bi.getHeight() <= 0 || ! app.getLocalBounds().contains (bi))
+                {
+                    std::cerr << "[SMOKE_TEST] FAIL: WO-039 zero-sized header control at scale " << scalePct << "%" << std::endl;
+                    return 1;
+                }
+                for (size_t j = i + 1; j < allHeaderItems.size(); ++j)
+                {
+                    if (bi.intersects (allHeaderItems[j]->getBounds()))
+                    {
+                        std::cerr << "[SMOKE_TEST] FAIL: WO-039 overlapping header controls at scale " << scalePct << "%" << std::endl;
+                        return 1;
+                    }
+                }
+            }
+            if (app.arrangementView.getHeight() < 120 || app.pianoRoll.getHeight() < 120
+                || app.mixerComponent.getHeight() < 80 || app.modularRackComponent.getHeight() < 80)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-039 splitter minima at scale " << scalePct << std::endl;
+                return 1;
+            }
+        }
+
+        // A dense dock stack must scroll, never crush the central panes.
+        app.midiKeyboardDock.setVisible (true);
+        app.gameForgeComponent.setVisible (true);
+        app.rpgSoundboardComponent.setVisible (true);
+        app.scriptPrompter.setVisible (true);
+        app.ghostTutorComponent.setVisible (true);
+        app.resized();
+        if (! app.workspaceViewport.canScrollVertically()
+            || app.midiKeyboardDock.getHeight() != 74
+            || app.gameForgeComponent.getHeight() != 196
+            || app.arrangementView.getHeight() < 120 || app.pianoRoll.getHeight() < 120
+            || app.mixerComponent.getHeight() < 80 || app.modularRackComponent.getHeight() < 80)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 dense dock stack lost minima/scroll" << std::endl;
+            return 1;
+        }
+        app.midiKeyboardDock.setVisible (false);
+        app.gameForgeComponent.setVisible (false);
+        app.rpgSoundboardComponent.setVisible (false);
+        app.scriptPrompter.setVisible (false);
+        app.ghostTutorComponent.setVisible (false);
+        app.guitarTabRoll.setVisible (false);
+        app.mixCdBlenderComponent.setVisible (false);
+        app.stepSequencerComponent.setVisible (false);
+        app.setUiScalePercent (100);
+        app.setSize (1280, 840);
+        app.splitUserAdjusted = false;
+        app.resized();
+        const int defaultAvailable = app.dockedPanelContainer.getHeight() - (app.bgmGeneratorComponent.isVisible() ? 38 : 0);
+        if (app.arrangementView.getHeight() != juce::roundToInt (static_cast<float> (defaultAvailable) * 0.30f)
+            || app.pianoRoll.getHeight() != juce::roundToInt (static_cast<float> (defaultAvailable) * 0.32f))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 default 30/32/rest split changed" << std::endl;
+            return 1;
+        }
+        app.verticalLayoutManager.setItemPosition (1, 180);
+        app.handleSplitterMoved();
+        if (! app.splitUserAdjusted || app.arrangementView.getHeight() < 120
+            || app.pianoRoll.getHeight() < 120 || app.mixerComponent.getHeight() < 80
+            || app.modularRackComponent.getHeight() < 80)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 splitter drag/minimum enforcement" << std::endl;
+            return 1;
+        }
+        app.setTouchModeEnabled (true);
+        for (const auto* target : { &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
+                                   &app.studioWorkspaceButton, &app.rackWorkspaceButton, &app.voWorkspaceButton })
+            if (target->getHeight() < 32)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-039 touch target height" << std::endl;
+                return 1;
+            }
+        app.setTouchModeEnabled (false);
+
+        if (app.hasUnsavedChanges() || app.edit.get() != editIdentity
+            || ! beforeLayoutEdit.isEquivalentTo (getContentState (app.edit->state))
+            || app.edit->getUndoManager().getNumActionsInCurrentTransaction() != undoActionCount)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 layout actions dirtied session" << std::endl;
+            return 1;
+        }
+
+        app.setUiScalePercent (100);
+        app.setSize (1280, 840);
+        app.resized();
+        wo39LayoutFile.deleteFile();
+        app.setLayoutFileForTesting (originalLayoutFile);
+        std::cout << "[SMOKE_TEST] WO-039 FL-Studio interface (fullscreen, layout.xml, splitters, detach, scroll/minimap, swipe, scaling) PASS" << std::endl;
+    }
+
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
     app.startVst3Scan();
     app.stopVst3Scan (10000);
@@ -5752,7 +6125,8 @@ int MainComponent::runHeadlessSmokeTest()
                  "and the WO-031 curated plugin links/freeware badge, "
                  "and the WO-032 AI Brain settings & no secret leakage, "
                  "and the WO-033 six-string tab & five native pedals, "
-                 "and WO-034..WO-038 FX remixer, MixCD/VO Academy, Pro Suite, AutoPitch, Denoise & Mastering verified."
+                 "and WO-034..WO-038 FX remixer, MixCD/VO Academy, Pro Suite, AutoPitch, Denoise & Mastering, "
+                 "and WO-039 FL-Studio-style interface verified."
               << std::endl;
     return 0;
 }
@@ -5789,23 +6163,88 @@ public:
         quit();
     }
 
-    class MainWindow : public juce::DocumentWindow
+    class MainWindow : public juce::DocumentWindow,
+                       private juce::Timer
     {
     public:
         explicit MainWindow (juce::String name)
             : DocumentWindow (name, juce::Colour (0xff181a1f), DocumentWindow::allButtons)
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (new MainComponent(), true);
+            auto* mc = new MainComponent();
+            setContentOwned (mc, true);
             setResizable (true, true);
-            centreWithSize (getWidth(), getHeight());
+            setResizeLimits (640, 400, 16384, 16384);
+
+            mc->onFullScreenChange = [this] (bool enter, juce::Rectangle<int>& savedBounds)
+            {
+                {
+                    const juce::ScopedValueSetter<bool> guard (changingFullScreen, true);
+                    if (enter)
+                    {
+                        wasMaximizedBeforeFullScreen = isFullScreen();
+                        savedBounds = getBounds();
+                        setFullScreen (true);
+                    }
+                    else
+                    {
+                        setFullScreen (false);
+                        if (! savedBounds.isEmpty())
+                            setBounds (savedBounds);
+                        if (wasMaximizedBeforeFullScreen)
+                            setFullScreen (true);
+                    }
+                }
+                recordPlacement();
+            };
+
+            if (mc->hasSavedWindowPlacement())
+            {
+                const auto clamped = tcs::ui::LayoutState::clampToConnectedDisplays (mc->getPersistedWindowBounds());
+                setBounds (clamped);
+                if (mc->isPersistedWindowMaximized())
+                    setFullScreen (true);
+            }
+            else
+            {
+                centreWithSize (getWidth(), getHeight());
+            }
+
             setVisible (true);
+            windowInitialised = true;
+            recordPlacement();
+        }
+
+        ~MainWindow() override
+        {
+            recordPlacement();
+            stopTimer();
+            if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
+            {
+                mc->saveLayoutState();
+                mc->onFullScreenChange = nullptr;
+            }
+            windowInitialised = false;
+        }
+
+        void moved() override
+        {
+            DocumentWindow::moved();
+            recordPlacement();
+        }
+
+        void resized() override
+        {
+            DocumentWindow::resized();
+            recordPlacement();
         }
 
         void closeButtonPressed() override
         {
             if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
             {
+                recordPlacement();
+                mc->saveLayoutState();
                 mc->guardUnsavedChanges ([] (bool proceed)
                 {
                     if (proceed)
@@ -5816,6 +6255,36 @@ public:
 
             JUCEApplication::getInstance()->systemRequestedQuit();
         }
+
+    private:
+        void recordPlacement()
+        {
+            if (! windowInitialised || changingFullScreen || isMinimised())
+                return;
+            if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
+            {
+                if (mc->isFullScreenMode())
+                    return;
+                const bool maximized = isFullScreen();
+                const auto windowState = getWindowStateAsString();
+                const auto normalBounds = maximized
+                                              ? juce::Rectangle<int>::fromString (windowState.substring (3))
+                                              : getBounds();
+                mc->setPersistedWindowPlacement (normalBounds, maximized);
+                startTimer (400);
+            }
+        }
+
+        void timerCallback() override
+        {
+            stopTimer();
+            if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
+                mc->saveLayoutState();
+        }
+
+        bool windowInitialised = false;
+        bool changingFullScreen = false;
+        bool wasMaximizedBeforeFullScreen = false;
     };
 
 private:

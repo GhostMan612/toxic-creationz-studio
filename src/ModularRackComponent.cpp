@@ -84,7 +84,12 @@ ModularRackComponent::ModularRackComponent (te::Engine& engineRef)
 
     nodesViewport.setViewedComponent (&nodesContainer, false);
     nodesViewport.setScrollBarsShown (true, true);
+    nodesViewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::all);
     nodesContainer.addMouseListener (this, false);
+
+    popOutButton.setTooltip ("Pop out Modular Rack into a floating window");
+    popOutButton.onClick = [this] { if (onPopOut) onPopOut(); };
+    addChildComponent (popOutButton);
 
     rackSelector.onChange = [this] { selectRack (rackSelector.getSelectedId() - 1); };
 
@@ -123,8 +128,16 @@ ModularRackComponent::ModularRackComponent (te::Engine& engineRef)
 
 ModularRackComponent::~ModularRackComponent()
 {
+    popOutButton.onClick = nullptr;
+    onPopOut = nullptr;
     nodesContainer.removeMouseListener (this);
     setEdit (nullptr);
+}
+
+void ModularRackComponent::setPopOutButtonVisible (bool visible)
+{
+    popOutButton.setVisible (visible);
+    resized();
 }
 
 void ModularRackComponent::setEdit (te::Edit* editToAttach)
@@ -445,6 +458,11 @@ void ModularRackComponent::resized()
     addSplitterButton.setBounds (toolbar.removeFromLeft (84));
     connectModeButton.setBounds (toolbar.removeFromLeft (94));
     clearRackButton.setBounds (toolbar.removeFromLeft (80));
+    if (popOutButton.isVisible())
+    {
+        popOutButton.setBounds (toolbar.removeFromRight (42));
+        toolbar.removeFromRight (4);
+    }
     rackInfoLabel.setBounds (toolbar);
 
     nodesViewport.setBounds (area);
@@ -1187,6 +1205,8 @@ ModularRackComponent::NodeView::NodeView (te::Plugin& pluginToView,
       name (displayName),
       role (nodeRole)
 {
+    // Node/header drags move modules; only empty canvas drags scroll the rack.
+    setViewportIgnoreDragFlag (true);
 }
 
 void ModularRackComponent::NodeView::paint (juce::Graphics& g)
