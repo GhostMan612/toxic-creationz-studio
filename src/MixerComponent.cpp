@@ -31,6 +31,9 @@ MixerComponent::ChannelStrip::ChannelStrip (MixerComponent& ownerMixer,
     addAndMakeVisible (armButton);
     addAndMakeVisible (addPluginButton);
     addAndMakeVisible (inputSelector);
+    for (auto* button : { &muteButton, &soloButton, &armButton, &addPluginButton })
+        button->setViewportIgnoreDragFlag (true);
+    inputSelector.setViewportIgnoreDragFlag (true);
 
     muteButton.setClickingTogglesState (true);
     soloButton.setClickingTogglesState (true);
@@ -372,6 +375,7 @@ void MixerComponent::ChannelStrip::rebuildPluginSlots()
         row.pluginID = plugin->itemID;
 
         row.openButton = std::make_unique<juce::TextButton> (plugin->getName());
+        row.openButton->setViewportIgnoreDragFlag (true);
         row.openButton->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff263147));
         row.openButton->setTooltip ("Open plugin editor window");
 
@@ -388,6 +392,7 @@ void MixerComponent::ChannelStrip::rebuildPluginSlots()
         };
 
         row.removeButton = std::make_unique<juce::TextButton> ("x");
+        row.removeButton->setViewportIgnoreDragFlag (true);
         row.removeButton->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff4b2630));
         row.removeButton->setTooltip ("Remove plugin from track");
         row.removeButton->onClick = [this, targetPluginID]

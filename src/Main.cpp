@@ -44,7 +44,10 @@ int MainComponent::runHeadlessSmokeTest()
     // MainComponent owns the Engine and exercises the real session/scanner code.
     MainComponent app;
 
-    const auto tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory);
+    // Every fixture belongs to this smoke instance, including the older WO
+    // suites. A second build/test must never delete another instance's audio.
+    const auto tempDir = app.getStudioRootDir().getChildFile ("SmokeFixtures");
+    tempDir.createDirectory();
     const auto sessionFile = tempDir.getChildFile ("aidaw_wo002_smoke.tracktionedit");
     sessionFile.deleteFile();
 
@@ -578,8 +581,7 @@ int MainComponent::runHeadlessSmokeTest()
     // WO-006 Regression: Riff-Layering BGM Solver & WaveAudioClip Persistence
     //===========================================================================
     {
-        const auto riffTempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                   .getChildFile ("tcs_wo006_riff_smoke");
+        const auto riffTempDir = tempDir.getChildFile ("tcs_wo006_riff_smoke");
 
         riffTempDir.deleteRecursively();
         riffTempDir.createDirectory();
@@ -798,7 +800,7 @@ int MainComponent::runHeadlessSmokeTest()
             {
                 juce::StreamingSocket sock;
 
-                if (! sock.connect ("127.0.0.1", boundTestPort, 1500))
+                if (! sock.connect ("127.0.0.1", boundTestPort, 5000))
                     return {};
 
                 const juce::String payload = jsonLine + "\n";
@@ -810,7 +812,9 @@ int MainComponent::runHeadlessSmokeTest()
                 juce::MemoryBlock respBuf;
                 char ch = 0;
 
-                while (sock.waitUntilReady (true, 2000) == 1 && sock.read (&ch, 1, false) == 1)
+                // The server permits 2.5s for these methods; the test client
+                // must not give up sooner on an instrumented/loaded machine.
+                while (sock.waitUntilReady (true, 5000) == 1 && sock.read (&ch, 1, false) == 1)
                 {
                     if (ch == '\n')
                         break;
@@ -907,8 +911,7 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         // 5. Verify RPC-created track & notes survive save/load round-trip
-        const auto ipcTempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                  .getChildFile ("tcs_wo007_ipc_smoke");
+        const auto ipcTempDir = tempDir.getChildFile ("tcs_wo007_ipc_smoke");
 
         ipcTempDir.deleteRecursively();
         ipcTempDir.createDirectory();
@@ -947,8 +950,7 @@ int MainComponent::runHeadlessSmokeTest()
     // WO-008 Regression: Non-Destructive Bounce-to-Take Waveform Editor & Undo
     //===========================================================================
     {
-        const auto waveTempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                   .getChildFile ("tcs_wo008_wave_smoke");
+        const auto waveTempDir = tempDir.getChildFile ("tcs_wo008_wave_smoke");
 
         waveTempDir.deleteRecursively();
         waveTempDir.createDirectory();
@@ -1304,7 +1306,7 @@ int MainComponent::runHeadlessSmokeTest()
                 {
                     juce::StreamingSocket sock;
 
-                    if (! sock.connect ("127.0.0.1", boundTestPort, 1500))
+                    if (! sock.connect ("127.0.0.1", boundTestPort, 5000))
                         return {};
 
                     const juce::String payload = jsonLine + "\n";
@@ -1316,7 +1318,9 @@ int MainComponent::runHeadlessSmokeTest()
                     juce::MemoryBlock respBuf;
                     char ch = 0;
 
-                    while (sock.waitUntilReady (true, 10000) == 1 && sock.read (&ch, 1, false) == 1)
+                    // audio.export_wav has a 30s server budget. The previous
+                    // 10s client budget discarded valid slow render responses.
+                    while (sock.waitUntilReady (true, 35000) == 1 && sock.read (&ch, 1, false) == 1)
                     {
                         if (ch == '\n')
                             break;
@@ -5503,8 +5507,7 @@ int MainComponent::runHeadlessSmokeTest()
     //--- WO-036..038: Multi-format export, stems, step seq, retro MIDI, AutoPitch, Denoise, MasterStrip ---
     {
         // WO-036: FLAC-24 + OGG Vorbis export and track stem bounce
-        const auto wo36Dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                 .getChildFile ("tcs_smoke_wo036");
+        const auto wo36Dir = tempDir.getChildFile ("tcs_smoke_wo036");
         wo36Dir.createDirectory();
         const auto flacOut = wo36Dir.getChildFile ("mix.flac");
         const auto oggOut  = wo36Dir.getChildFile ("mix.ogg");
@@ -5702,7 +5705,16 @@ int MainComponent::runHeadlessSmokeTest()
         const auto wo39LayoutFile = originalLayoutFile.getSiblingFile ("wo039_layout.xml");
         wo39LayoutFile.deleteFile();
         app.setLayoutFileForTesting (wo39LayoutFile);
+        tcs::ui::LayoutState initialLayout;
+        initialLayout.panelVisible = {
+            { "mixer", true }, { "rack", true }, { "waveEditor", false },
+            { "bgm", false }, { "keys", false }, { "voBooth", false },
+            { "gameForge", false }, { "rpgBoard", false }, { "ghost", false },
+            { "guitarTab", false }, { "mixCd", false }, { "steps", false }
+        };
+        app.applyLayoutState (initialLayout);
         app.snapshotSavedState();
+        app.refreshDirtyFromSavedState();
 
         // 1. F11 & Esc fullscreen state machine (zero real fullscreen calls under --smoke-test)
         const juce::Rectangle<int> origBounds (40, 50, 1280, 840);
@@ -5797,6 +5809,12 @@ int MainComponent::runHeadlessSmokeTest()
         app.mixerComponent.setVisible (true);
         app.resized();
         app.snapshotSavedState();
+        app.refreshDirtyFromSavedState();
+        if (app.hasUnsavedChanges())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-039 fixture is dirty before detach" << std::endl;
+            return 1;
+        }
 
         if (! app.detachPanel (MainComponent::DetachablePanel::mixer)
             || app.getDetachedPanelWindow (MainComponent::DetachablePanel::mixer) == nullptr

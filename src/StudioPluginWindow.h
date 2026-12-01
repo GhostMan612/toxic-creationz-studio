@@ -122,6 +122,10 @@ public:
         }
 
         const int extraH = getExtraControlsHeight();
+        for (auto* control : paramsContainer.getChildren())
+            if (dynamic_cast<juce::Button*> (control) != nullptr
+                || dynamic_cast<juce::ComboBox*> (control) != nullptr)
+                control->setViewportIgnoreDragFlag (true);
         const int initialH = juce::jlimit (170, 520, 76 + extraH + static_cast<int> (rows.size()) * 28);
         setSize (480, initialH);
         startTimerHz (10);
