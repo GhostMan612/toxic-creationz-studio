@@ -94,6 +94,56 @@ def _load_daw_mcp_server():
         return mod
 
 
+# Audit D1: the tcs_core isolation boundary is a SOURCE-LEVEL boundary, not a
+# link-level one. tcs_core links tracktion_engine PUBLIC, and Tracktion's own
+# module dependencies transitively pull juce_gui_extra -> juce_gui_basics onto
+# the isolation target's link line, so a GUI #include in core code would still
+# compile and link. These helpers are the real enforcement: they scan every
+# file compiled into tcs_core / tcs_core_isolation, plus every repo-local
+# header those files transitively #include, for JUCE GUI-module #includes.
+_GUI_MODULES = ("juce_gui_basics", "juce_gui_extra", "juce_graphics")
+_GUI_INCLUDE_RE = re.compile(
+    r"#\s*include\s*[<\"](?:juce_gui_basics|juce_gui_extra|juce_graphics)\b"
+)
+
+
+def _strip_cpp_comments(text: str) -> str:
+    """Remove // and /* */ comments so a commented-out #include can't trip the check."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
+
+
+def _core_isolation_sources(repo_root: Path) -> list[Path]:
+    """Files compiled into tcs_core / tcs_core_isolation, plus every repo-local header they transitively #include.
+
+    The seed list is parsed from CMakeLists.txt (the tcs_core target block and
+    the isolation TU) so it tracks the build definition instead of a hardcoded
+    list that drifts. Quoted #includes are followed relative to src/; angle
+    #includes are upstream (JUCE/Tracktion) and out of scope here.
+    """
+    cmake_txt = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
+    core_block = cmake_txt.split("add_library(tcs_core STATIC", 1)[1].split(")", 1)[0]
+    seeds = [repo_root / rel for rel in re.findall(r"src/\S+", core_block)]
+    seeds += [
+        repo_root / "src" / "CoreIsolationCheck.cpp",
+        repo_root / "src" / "CoreIsolationCheck.h",
+    ]
+    src_dir = repo_root / "src"
+    seen: list[Path] = []
+    queue = list(seeds)
+    while queue:
+        path = queue.pop(0)
+        if path in seen or not path.is_file():
+            continue
+        seen.append(path)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for inc in re.findall(r'#\s*include\s*"([^"]+)"', _strip_cpp_comments(text)):
+            candidate = src_dir / Path(inc).name
+            if candidate.is_file() and candidate not in seen:
+                queue.append(candidate)
+    return sorted(seen)
+
+
 class McpWorkerTests(unittest.TestCase):
     def test_parse_root_midi(self) -> None:
         self.assertEqual(parse_root_midi("Am"), (45, True))
@@ -1662,6 +1712,35 @@ class McpWorkerTests(unittest.TestCase):
         self.assertIn("setScrollOnDragMode", mixer_cpp)
         rack_cpp = (repo_root / "src" / "ModularRackComponent.cpp").read_text(encoding="utf-8")
         self.assertIn("setScrollOnDragMode", rack_cpp)
+
+    def test_core_isolation_no_gui_includes_or_gui_links(self) -> None:
+        """Audit D1: enforce the tcs_core isolation boundary at source level.
+
+        "No desktop UI" cannot be enforced by linking: tcs_core links
+        tracktion_engine PUBLIC, whose module dependencies transitively pull
+        juce_gui_extra -> juce_gui_basics onto the isolation target's link
+        line. Enforce it instead by scanning every core/isolation source (and
+        every repo-local header it transitively includes) for GUI-module
+        #includes, and by asserting tcs_core never DIRECTLY links a JUCE GUI
+        module. Runs in CI on every push/PR via the standard unittest
+        discovery step in both workflows.
+        """
+        repo_root = _MCP_DIR.parent
+        offenders = []
+        for path in _core_isolation_sources(repo_root):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for lineno, line in enumerate(_strip_cpp_comments(text).splitlines(), 1):
+                if _GUI_INCLUDE_RE.search(line):
+                    offenders.append(
+                        f"{path.relative_to(repo_root)}:{lineno}: {line.strip()}"
+                    )
+        self.assertEqual(offenders, [])
+        cmake_txt = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
+        core_link_block = cmake_txt.split(
+            "target_link_libraries(tcs_core PUBLIC", 1
+        )[1].split(")", 1)[0]
+        for module in _GUI_MODULES:
+            self.assertNotIn(module, core_link_block)
 
 
 if __name__ == "__main__":
