@@ -4669,7 +4669,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
         // A-M2: the track board's biome was set to "haunted_crypt" by the
         // rpg.set_scene RPC above, so the reloaded plugin's message-thread
-        // parsed index must match it (restorePluginStateFromValueTree sync).
+        // parsed index must match it (constructor sync from the saved state:
+        // the engine never calls restorePluginStateFromValueTree() on load).
         if (reloadedBiomeIndex != RpgSoundboardPlugin::parseBiome ("haunted_crypt"))
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-025/A-M2 reloaded biome index did not follow the saved state" << std::endl;

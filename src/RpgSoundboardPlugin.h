@@ -66,6 +66,14 @@ public:
         ceilingValue.referTo (state, juce::Identifier ("masterCeilingDb"), nullptr, -1.0f);
         biomeValue.referTo   (state, juce::Identifier ("biome"), nullptr, "drowned_stars");
 
+        // A-M2: sync the message-thread-parsed index from the persisted
+        // biome. The engine constructs a reloaded plugin from its saved
+        // state tree (referTo binds biomeValue to it) but never calls
+        // restorePluginStateFromValueTree() on load, and initialise() only
+        // runs once playback starts — so without this the atomic would stay
+        // at its default 0 and getBiomeIndex() would lie until then.
+        biomeIndex.store (parseBiome (biomeValue.get()), std::memory_order_relaxed);
+
         ambientParam = addParam ("ambientLevel", TRANS("Ambient Level"), { 0.0f, 1.0f });
         sfxParam     = addParam ("sfxLevel", TRANS("SFX Level"), { 0.0f, 1.0f });
         moodParam    = addParam ("moodIntensity", TRANS("Mood Intensity"), { 0.0f, 1.0f });
