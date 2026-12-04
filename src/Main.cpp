@@ -4563,6 +4563,21 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
         board->setBiome ("drowned_stars");
+        // A-M2: the biome index is parsed once on the message thread in setBiome();
+        // applyToBuffer() reads the atomic only, so no heap String is ever built
+        // on the audio thread.
+        board->setBiome ("bogus_biome_name");
+        if (board->getBiomeIndex() != 0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-025/A-M2 unknown biome did not fall back to index 0" << std::endl;
+            return 1;
+        }
+        board->setBiome ("drowned_stars");
+        if (board->getBiomeIndex() != RpgSoundboardPlugin::parseBiome ("drowned_stars"))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-025/A-M2 biome index was not parsed on the message thread" << std::endl;
+            return 1;
+        }
         board->initialise (te::PluginInitialisationInfo {
             tracktion::TimePosition::fromSeconds (0.0), 44100.0, 1024 });
         juce::AudioBuffer<float> ambient (2, 4096);
@@ -4574,6 +4589,11 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         board->setBiome ("boss_altar");
+        if (board->getBiomeIndex() != RpgSoundboardPlugin::parseBiome ("boss_altar"))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-025/A-M2 biome index did not follow setBiome (\"boss_altar\")" << std::endl;
+            return 1;
+        }
         juce::AudioBuffer<float> crossfade (2, 4096);
         const float bossRms = renderBoard (board, crossfade, 4096, 1.0f);
         if (! std::isfinite (bossRms) || bossRms <= 1.0e-5f || bossRms <= quietRms)
@@ -4634,13 +4654,25 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
         bool persistedBoard = false;
+        int reloadedBiomeIndex = -1;
         for (auto* track : te::getAudioTracks (*app.edit))
-            if (track->pluginList.findFirstPluginOfType<RpgSoundboardPlugin>() != nullptr)
+            if (auto* found = track->pluginList.findFirstPluginOfType<RpgSoundboardPlugin>())
+            {
                 persistedBoard = true;
+                reloadedBiomeIndex = found->getBiomeIndex();
+            }
         rpgSession.deleteFile();
         if (! persistedBoard)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-025 RpgSoundboardPlugin did not persist" << std::endl;
+            return 1;
+        }
+        // A-M2: the track board's biome was set to "haunted_crypt" by the
+        // rpg.set_scene RPC above, so the reloaded plugin's message-thread
+        // parsed index must match it (restorePluginStateFromValueTree sync).
+        if (reloadedBiomeIndex != RpgSoundboardPlugin::parseBiome ("haunted_crypt"))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-025/A-M2 reloaded biome index did not follow the saved state" << std::endl;
             return 1;
         }
 

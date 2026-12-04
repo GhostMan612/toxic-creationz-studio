@@ -122,6 +122,9 @@ public:
     {
         te::copyPropertiesToCachedValues (v, ambientValue, sfxValue, moodValue,
                                           crossfadeValue, ceilingValue, biomeValue);
+        // A-M2: the biome index is parsed once on the message thread; the audio
+        // thread reads the atomic only, never the CachedValue<String>.
+        biomeIndex.store (parseBiome (biomeValue.get()), std::memory_order_relaxed);
         for (auto* p : getAutomatableParameters())
             p->updateFromAttachedValue();
     }
@@ -133,6 +136,7 @@ public:
         rng = 0x9e3779b9u ^ static_cast<std::uint32_t> (static_cast<std::int64_t> (sampleRate));
         fadePos = 1.0;
         activeBiome = parseBiome (biomeValue.get());
+        biomeIndex.store (activeBiome, std::memory_order_relaxed);
         previousBiome = activeBiome;
         for (auto& voice : voices)
         {
@@ -161,7 +165,18 @@ public:
         triggerMask.fetch_or (1u << pad, std::memory_order_release);
     }
 
-    void setBiome (const juce::String& biome) { biomeValue = biome.trim().toLowerCase(); }
+    /** Message-thread biome setter: parses the name once and publishes the
+        index to the audio thread via the atomic. Never call parseBiome() from
+        applyToBuffer() — trim()/toLowerCase() allocate on the heap. */
+    void setBiome (const juce::String& biome)
+    {
+        const auto normalised = biome.trim().toLowerCase();
+        biomeIndex.store (parseBiome (normalised), std::memory_order_relaxed);
+        biomeValue = normalised;
+    }
+
+    /** Parsed biome index (0..numBiomes-1) published for the audio thread. */
+    int getBiomeIndex() const noexcept { return biomeIndex.load (std::memory_order_relaxed); }
 
     juce::String getActiveBiome() const { return biomeNames()[activeBiome]; }
     float getMoodIntensity() const { return juce::jlimit (0.0f, 1.0f, static_cast<float> (moodValue.get())); }
@@ -187,7 +202,9 @@ public:
                         triggerPad (note - 36, juce::jlimit (0.0f, 1.0f, msg.getFloatVelocity()));
                 }
 
-        const int requestedBiome = parseBiome (biomeValue.get());
+        // A-M2: read the message-thread-parsed atomic; parsing here would build
+        // heap Strings (trim()/toLowerCase()) on the audio thread every block.
+        const int requestedBiome = biomeIndex.load (std::memory_order_relaxed);
         if (requestedBiome != targetBiome)
         {
             previousBiome = activeBiome;
@@ -348,6 +365,7 @@ private:
 
     std::array<std::atomic<float>, 16> triggerVelocities {};
     std::atomic<std::uint32_t> triggerMask { 0 };
+    std::atomic<int> biomeIndex { 0 };
     Voice voices[numVoices];
     double sampleRate = 44100.0;
     double phase = 0.0;
