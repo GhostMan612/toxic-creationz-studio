@@ -5228,9 +5228,12 @@ int MainComponent::runHeadlessSmokeTest()
         {
             PluginLinksComponent panel;
             panel.setSize (640, 460);
-            if (panel.getWidth() != 640 || panel.getHeight() != 460 || ! panel.areAllButtonsVisible())
+            // setSize() drives resized(), which lays out the eight row buttons;
+            // a plain Component size check would be tautological, so assert the
+            // layout result instead: every row button must have non-zero bounds.
+            if (! panel.areAllButtonsVisible())
             {
-                std::cerr << "[SMOKE_TEST] FAIL: WO-031 panel size or hidden row button" << std::endl;
+                std::cerr << "[SMOKE_TEST] FAIL: WO-031 hidden row button" << std::endl;
                 return 1;
             }
         }
@@ -5245,9 +5248,19 @@ int MainComponent::runHeadlessSmokeTest()
         {
             AiBrainSettingsComponent panel;
             panel.setSize (520, 300);
-            if (panel.getWidth() != 520 || panel.getHeight() != 300)
+            // setSize() drives resized(), which lays out every field row; a plain
+            // Component size check would be tautological, so assert the layout
+            // result instead: every child control must have non-zero bounds.
+            bool allChildrenLaidOut = panel.getNumChildComponents() > 0;
+            for (int i = 0; i < panel.getNumChildComponents(); ++i)
             {
-                std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain panel size mismatch" << std::endl;
+                const auto* child = panel.getChildComponent (i);
+                if (child == nullptr || child->getBounds().isEmpty() || ! child->isVisible())
+                    allChildrenLaidOut = false;
+            }
+            if (! allChildrenLaidOut)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain panel child not laid out" << std::endl;
                 return 1;
             }
         }

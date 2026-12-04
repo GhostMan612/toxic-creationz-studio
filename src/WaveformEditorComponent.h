@@ -72,7 +72,6 @@ public:
 private:
     te::WaveAudioClip* resolveWaveClip() const;
     void reloadWaveformSummary();
-    void rebuildSpectrogram (const juce::AudioBuffer<float>& monoBuffer);
     void triggerOperation (DspOperation op);
     juce::Rectangle<int> getWaveformBounds() const;
     double xToNorm (int x) const;

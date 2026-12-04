@@ -1,12 +1,11 @@
 ## Pipeline State
 
-- Current base: `origin/main` / tag `v2.2.0` at `a17e701`; WO-001–WO-038 are merged.
-- WO-039 / Phase 22 is implemented and locally verified on `dev/v2.3-fl-interface`
-  in [PR #19](https://github.com/GhostMan612/toxic-creationz-studio/pull/19).
+- Current base: `origin/main` / tag `v2.3.0` at `f5a8af8` (merges of PR #20 A-M1, PR #21 A-M2 and PR #22 D1, on top of the PR #19 / WO-039 merge `41694fe`); WO-001–WO-039 are merged.
+- WO-039 / Phase 22 is merged to `main` in [PR #19](https://github.com/GhostMan612/toxic-creationz-studio/pull/19) (`41694fe`, tag `v2.3.0`).
   The user explicitly overrode the blueprint's old no-PR rule. Release 5/5, Python 95/95,
   default Windows ASAN and portable-package gates passed; see the verification record
-  and sanitizer limitation below. No merge/release is implied.
-- Remote inventory: ten branch heads (main + nine dev branches). No branches, tags,
+  and sanitizer limitation below.
+- Remote inventory: fifteen branch heads (main + eight dev branches + six audit-fix branches). No branches, tags,
   or existing releases are deleted or rewritten by this reconciliation.
 - See [Repository reconciliation](#repository-reconciliation-wo-001wo-039) for
   content-equivalence findings, specification gaps, release metadata and verification scope.
@@ -60,7 +59,7 @@
   Python 69/69.
 - Phase 12 True-to-Hardware Rack Faceplates (WO-029) is complete on
   `dev/v1.5-faceplates`: 11-column TR-808 strip with 10 bound voice-level knobs
-  and a display-only 16-step LED row, SP-1200 4×4 pad grid and LCD, rotating tape
+  and a display-only 16-step LED row, SP-1200 4×4 pad grid and waveform preview + sample-name label, rotating tape
   reels, hardware bus-comp and vocal channel strips, all vector-drawn and
   image-free.
 - Phase 13 SFX Forge Panel & UI Touch Sounds (WO-030) extends `GameForgeComponent`
@@ -97,7 +96,7 @@
   velocity lane/lasso/chord stamps/ghost/audition, 6x16 Step Sequencer dock, 256-note
   retrospective MIDI capture, `AutoPitchPlugin` YIN tuner, FFT Spectrogram + `Denoise`, and
   pinned `MasterStrip` (`mixer.apply_mastering`); Python 94/94.
-- Phase 22 FL-Studio-Style Interface (WO-039) implementation on `dev/v2.3-fl-interface`:
+- Phase 22 FL-Studio-Style Interface (WO-039) merged to `main` in PR #19 (`41694fe`, `v2.3.0`):
   F11/Esc fullscreen toggle, `layout.xml` window/splitter/panel/scale persistence with display
   clamping, `StretchableLayoutManager` draggable splitters, detachable floating panel windows
   (`DetachablePanelWindow`), real Arrangement `ScrollBar`s + clickable `ArrangementOverviewStrip`
@@ -186,16 +185,16 @@
 | WO-036 | Pro Arrangement and multi-format bounce | Merged to `main` (`a17e701`, `v2.2.0`) |
 | WO-037 | MIDI Production Powerhouse and retrospective capture | Merged to `main` (`a17e701`, `v2.2.0`) |
 | WO-038 | AutoPitch, spectral denoise and mastering | Merged to `main` (`a17e701`, `v2.2.0`) |
-| WO-039 | Fullscreen, persisted layout, splitters, detachable panes, touch and scaling | Implemented and locally verified in PR #19 / `dev/v2.3-fl-interface`; not merged |
+| WO-039 | Fullscreen, persisted layout, splitters, detachable panes, touch and scaling | Merged to `main` (`41694fe`, PR #19, `v2.3.0`) |
 
 **Phase 6+ Master Expansion Map (WO-016 → WO-020): COMPLETE.** All five work orders are implemented,
 verified and merged to `main` via PR #12 (the WO-012–WO-020 continuous-build batch).
 
 ## Repository reconciliation (WO-001–WO-039)
 
-Rechecked against remote `origin/main` (`a17e701`) and all ten remote heads.
-The runtime regression harness in `src/Main.cpp` retains WO-001–WO-038 checks
-and adds WO-039 UI/layout regressions; Python worker tests cover the MCP bridge
+Rechecked against remote `origin/main` (`f5a8af8`) and all sixteen remote heads.
+The runtime regression harness in `src/Main.cpp` retains WO-001–WO-039 checks;
+Python worker tests cover the MCP bridge
 and deterministic/offline workers. This is not a claim of interactive hardware,
 external paid-provider, or Android application QA.
 
@@ -209,7 +208,7 @@ external paid-provider, or Android application QA.
 | `dev/v1.6-sfx-forge` | `ab95012` | 14 / 0 | Fully merged |
 | `dev/v1.7-plugin-links` | `7b35b63` | 11 / 0 | Fully merged |
 | `dev/v1.8-hybrid-uvr5` | `38764cd` | 9 / 0 | Fully merged |
-| `dev/v2.3-fl-interface` | PR #19 head | 0 / spec + implementation commits | Only active unmerged feature work |
+| `dev/v2.3-fl-interface` | (branch deleted after merge) | — | Merged to main in PR #19 (`41694fe`, `v2.3.0`); remote branch deleted after merge |
 
 - Local-only `dev/v1.1-vas`, `dev/v1.9-guitar-suite`, `dev/v2.0-fx-remixer`,
   `dev/v2.1-mixcd-vo-academy`, and `dev/v2.2-daw-pro-suite` are ancestors of main.
@@ -221,8 +220,8 @@ external paid-provider, or Android application QA.
   standalone blueprint files; no original specifications were invented.
 - `Muse.txt`, `docs/TO_HERMES.md`, and `docs/blueprints/wo_022b.md` remain
   untracked and excluded from implementation commits.
-- All thirteen version tags `v1.0.0`–`v2.2.0` (including `v1.9.0`, `v2.0.0`,
-  `v2.1.0`) exist remotely and point into main history. GitHub has ten published
+- All fourteen version tags `v1.0.0`–`v2.3.0` (including `v1.9.0`, `v2.0.0`,
+  `v2.1.0`) exist remotely and point into main history. GitHub has eleven published
   Releases; **v1.9.0, v2.0.0 and v2.1.0 have tags but no Release entries**.
   Creating/backfilling releases or uploading assets is deliberately left for release approval.
 - JUCE is pinned at `d60b7a7` (9.0.5), Tracktion Engine at `c629312`.
@@ -254,7 +253,7 @@ and this verification record.
 | Waited Release `--smoke-test` | PASS; 5/5 consecutive instances, actual exit 0 and final PASS in every run, including WO-001–WO-039 regressions |
 | Isolated RelWithDebInfo ASAN | PASS; 1/1, exit 0, Windows defaults with `halt_on_error=1`; zero compiler/linker warnings and no sanitizer errors; owned `out/asan` removed after success |
 | Portable Windows ZIP | PASS; 12 expected files, all CRCs valid, x64 PE signatures checked, every packaged file hash matches its source |
-| Windows/macOS/Linux GitHub CI | All three passed on `378af41`; check PR #19 for the final ASAN-link/verification-note head rather than reusing spec-only `be3c376` checks |
+| Windows/macOS/Linux GitHub CI | All three passed on `378af41`; PR #19 merged at `41694fe` (`v2.3.0`) |
 
 Archive: `dist/ToxicCreationzStudio-win64.zip` (10,679,977 bytes).
 SHA-256: `a7ec93d8b03d955b21d7a451e89b9f0437633d72ff786a0a94bd9e66da078ef7`.
@@ -262,7 +261,7 @@ Local evidence is retained under `%LOCALAPPDATA%/Temp/opencode/tcs-wo039/`:
 `release-378af41-build.log`, `release-378af41-smoke/`, `python-tests-final.log`,
 `asan-final-build.log`, `asan-final-smoke/`, and `package-validation.log`.
 Interactive hardware/touch/multi-monitor QA and optional external providers are
-not certified by these automated gates. PR #19 remains open pending merge approval.
+not certified by these automated gates. PR #19 is merged (`41694fe`); tag `v2.3.0` is published as a GitHub Release.
 
 #### Windows ASAN diagnostic limitation
 

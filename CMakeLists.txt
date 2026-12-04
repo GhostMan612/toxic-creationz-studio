@@ -31,14 +31,17 @@ endif()
 # Compiler flags: MSVC-only switches stay inside if(MSVC); GCC/Clang get the
 # equivalent warnings + PIC in the non-MSVC branch. Flags are applied per target
 # so the vendored JUCE/Tracktion trees keep their own warning policy.
+# Warnings are errors on every compiler (audit D3): /WX for MSVC, -Werror for
+# GCC/Clang. No warning class is suppressed (audit D2): an unused-parameter
+# warning is a build failure, not something to silence.
 #-------------------------------------------------------------------------------
 if(MSVC)
-    set(TCS_PLATFORM_COMPILE_OPTIONS /MP /bigobj /W4 /utf-8)
+    set(TCS_PLATFORM_COMPILE_OPTIONS /MP /bigobj /W4 /utf-8 /WX)
     if(TCS_ENABLE_ASAN)
         list(APPEND TCS_PLATFORM_COMPILE_OPTIONS /fsanitize=address)
     endif()
 else()
-    set(TCS_PLATFORM_COMPILE_OPTIONS -Wall -Wextra -Wno-unused-parameter)
+    set(TCS_PLATFORM_COMPILE_OPTIONS -Wall -Wextra -Werror)
     if(UNIX)
         list(APPEND TCS_PLATFORM_COMPILE_OPTIONS -fPIC)
     endif()
@@ -81,6 +84,7 @@ add_library(tcs_core STATIC
     src/FxFingerprintAnalyzer.h
     src/MixCdBlender.h
     src/VocalPitchTunerPlugins.h
+    src/LoudnessMeter.h
 )
 target_include_directories(tcs_core PUBLIC src)
 target_compile_options(tcs_core PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
@@ -214,7 +218,11 @@ if(TCS_BUILD_DESKTOP_APP)
         src/AudioToMidiTranscriber.cpp
         src/PlatformConfig.h
         src/CoreIsolationCheck.h
-        src/CoreIsolationCheck.cpp
+        # Header-only utilities, listed so IDEs / CMake targets track them
+        # (audit D10): included by AIDAW sources but previously unlisted.
+        src/AdrCueGenerator.h
+        src/LoudnessMeter.h
+        src/VocalSpecAnalyzer.h
     )
 
     target_compile_options(AIDAW PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})

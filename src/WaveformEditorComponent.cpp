@@ -323,8 +323,6 @@ void WaveformEditorComponent::reloadWaveformSummary()
     }
 }
 
-void WaveformEditorComponent::rebuildSpectrogram (const juce::AudioBuffer<float>&) {}
-
 //==============================================================================
 // Bounce-to-take DSP
 //==============================================================================
