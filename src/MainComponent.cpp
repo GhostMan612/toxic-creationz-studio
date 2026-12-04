@@ -197,6 +197,8 @@ private:
     double lastWheelTime = 0.0;
     float wheelDelta = 0.0f;
     bool wheelLatched = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WorkspaceSwipeListener)
 };
 
 //==============================================================================
@@ -1686,6 +1688,43 @@ MainComponent::~MainComponent()
     saveLayoutState();
     suppressLayoutSaves = true;
     fullscreenButton.onClick = nullptr;
+    newButton.onClick = nullptr;
+    openButton.onClick = nullptr;
+    saveButton.onClick = nullptr;
+    saveAsButton.onClick = nullptr;
+    exportWavButton.onClick = nullptr;
+    addTrackButton.onClick = nullptr;
+    undoButton.onClick = nullptr;
+    redoButton.onClick = nullptr;
+    playButton.onClick = nullptr;
+    rtzButton.onClick = nullptr;
+    stopButton.onClick = nullptr;
+    recordButton.onClick = nullptr;
+    loopToggleButton.onClick = nullptr;
+    clickToggleButton.onClick = nullptr;
+    countInButton.onClick = nullptr;
+    autoToggleButton.onClick = nullptr;
+    scanPluginsButton.onClick = nullptr;
+    getMorePluginsButton.onClick = nullptr;
+    aiBrainButton.onClick = nullptr;
+    guitarTabToggleButton.onClick = nullptr;
+    mixerToggleButton.onClick = nullptr;
+    rackToggleButton.onClick = nullptr;
+    bgmToggleButton.onClick = nullptr;
+    keysToggleButton.onClick = nullptr;
+    waveEditorToggleButton.onClick = nullptr;
+    voBoothToggleButton.onClick = nullptr;
+    gameForgePlaceholder.onClick = nullptr;
+    rpgBoardPlaceholder.onClick = nullptr;
+    ghostToggleButton.onClick = nullptr;
+    mixCdToggleButton.onClick = nullptr;
+    stepsToggleButton.onClick = nullptr;
+    captureMidiButton.onClick = nullptr;
+    studioWorkspaceButton.onClick = nullptr;
+    rackWorkspaceButton.onClick = nullptr;
+    voWorkspaceButton.onClick = nullptr;
+    audioSettingsButton.onClick = nullptr;
+    bpmSlider.onValueChange = nullptr;
     onFullScreenChange = nullptr;
 
     arrangementView.onPopOut = nullptr;

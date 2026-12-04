@@ -32,6 +32,7 @@ MidiKeyboardDock::MidiKeyboardDock()
 
 MidiKeyboardDock::~MidiKeyboardDock()
 {
+    trackSelector.onChange = nullptr;
     keyboardState.removeListener (this);
     setEdit (nullptr);
 }
