@@ -28,10 +28,8 @@ public:
         const char* actionParamsJson;
     };
 
-    static const Section* sections() noexcept;
     static int sectionCount() noexcept;
 
     static Answer answer (const juce::String& question);
     static juce::StringArray topSectionIds (const juce::String& question, int maxCount = 2);
-    static juce::String allSectionsText();
 };

@@ -25,6 +25,8 @@ namespace te = tracktion::engine;
 // drain is triggered with MessageManager::callAsync; --smoke-test pumps
 // servicePendingRequestsOnMessageThread() directly.
 //==============================================================================
+class GhostBrain;
+
 class DawIpcServer : private juce::Thread
 {
 public:
@@ -53,6 +55,14 @@ public:
     // read only on the message thread inside dispatchMethod.
     std::function<juce::File()> getTakesDirectoryCallback;
 
+    // The GhostBrain owned by GhostTutorComponent. MainComponent wires it
+    // here so ghost.ask / ghost.get_state use and report the same brain as
+    // the in-app panel instead of a second Ollama client. Null until wired;
+    // the ghost handlers fall back to the knowledge bundle / bundle
+    // defaults while it is null. Set by the owner, read only on the message
+    // thread inside dispatchMethod.
+    void setGhostBrain (GhostBrain* brain) noexcept { ghostBrain = brain; }
+
 private:
     struct PendingRpcRequest
     {
@@ -72,9 +82,14 @@ private:
     static juce::String makeResultResponse (const juce::var& id, const juce::var& result);
     static juce::String makeErrorResponse (const juce::var& id, int code, const juce::String& msg);
 
+    // Live session snapshot for the Ghost LLM prompt, mirroring
+    // GhostTutorComponent::sessionSnapshot().
+    juce::String ghostSessionSnapshot() const;
+
     RiffLibrary& riffLibrary;
     RecordingManager& recordingManager;
     te::Edit* edit = nullptr;
+    GhostBrain* ghostBrain = nullptr;
 
     juce::StreamingSocket serverSocket;
 

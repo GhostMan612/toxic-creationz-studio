@@ -27,6 +27,10 @@ public:
     void setProactive (bool enabled);
     void persistState();
 
+    // The single Ollama brain for the panel; MainComponent hands it to the
+    // IPC server so ghost.ask / ghost.get_state share it (audit C-01/C-02).
+    GhostBrain& getBrain() noexcept { return brain; }
+
     std::function<void (const juce::String&, const juce::String&)> onAction;
 
 private:

@@ -263,6 +263,10 @@ MainComponent::MainComponent()
         statusLabel.setText (summary, juce::dontSendNotification);
     };
 
+    // Audit C-01/C-02: ghost.ask / ghost.get_state share the panel's brain
+    // instead of running a second Ollama client (or none at all).
+    ipcServer.setGhostBrain (&ghostTutorComponent.getBrain());
+
     // Views
     addAndMakeVisible (arrangementView);
     addAndMakeVisible (pianoRoll);

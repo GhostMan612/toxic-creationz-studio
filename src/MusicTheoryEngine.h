@@ -135,33 +135,6 @@ public:
         return std::find (intervals.begin(), intervals.end(), rel) != intervals.end();
     }
 
-    static std::vector<int> chordIntervals (const juce::String& raw)
-    {
-        const auto symbol = raw.trim().toLowerCase();
-        if (symbol == "5")       return { 0, 7, 12 };
-        if (symbol == "sus2")    return { 0, 2, 7 };
-        if (symbol == "sus4")    return { 0, 5, 7 };
-        if (symbol == "add9")    return { 0, 4, 7, 14 };
-        if (symbol == "maj7")    return { 0, 4, 7, 11 };
-        if (symbol == "m7")      return { 0, 3, 7, 10 };
-        if (symbol == "dim7")    return { 0, 3, 6, 9 };
-        if (symbol == "m7b5")    return { 0, 3, 6, 10 };
-        if (symbol == "9")       return { 0, 4, 7, 10, 14 };
-        if (symbol == "7")       return { 0, 4, 7, 10 };
-        if (symbol == "m" || symbol == "min") return { 0, 3, 7 };
-        if (symbol == "dim")     return { 0, 3, 6 };
-        if (symbol == "aug")     return { 0, 4, 8 };
-        return { 0, 4, 7 }; // major
-    }
-
-    static std::vector<int> chordTones (int rootPc, const juce::String& symbol, int octave = 4)
-    {
-        std::vector<int> notes;
-        for (int interval : chordIntervals (symbol))
-            notes.push_back ((octave * 12) + rootPc + interval);
-        return notes;
-    }
-
     // Bjorklund-style even distribution via the cumulative Euclidean method.
     static std::vector<int> generateEuclideanPattern (int steps, int pulses, int rotation)
     {
