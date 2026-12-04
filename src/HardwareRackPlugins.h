@@ -792,8 +792,13 @@ private:
     {
         explicit SampleEditSuspension (VintageSamplerPlugin& owner) : plugin (owner)
         {
-            const auto observed = plugin.renderBlockCounter.load (std::memory_order_acquire);
+            // Order matters: raise the flag FIRST, then capture the counter.
+            // A block that increments after the flag is set must have started
+            // after it, so it observes the flag and goes silent. Capturing
+            // before the store would let the wait exit on an increment from
+            // a block that started before the flag and is still rendering.
             plugin.sampleSuspended.store (true, std::memory_order_release);
+            const auto observed = plugin.renderBlockCounter.load (std::memory_order_acquire);
 
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (100);
             while (plugin.renderBlockCounter.load (std::memory_order_acquire) == observed
