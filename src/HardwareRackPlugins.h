@@ -12,9 +12,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <vector>
 
 namespace te = tracktion::engine;
@@ -26,10 +28,12 @@ namespace te = tracktion::engine;
 // state block is a fixed-size member, and the only buffers that ever grow
 // (the sampler's sample buffer, the tape's ring delays) are allocated on
 // the message thread or in initialise(), never on the audio thread. The
-// sampler's sample buffer is exchanged by atomic shared_ptr swap (audit
-// A-M1): the audio thread holds one copy per render block, the message
-// thread publishes a replacement, so setSize() never runs on a buffer a
-// render block is reading.
+// sampler's sample buffer is protected by a suspend protocol (audit A-M1):
+// the audio thread counts every render block first and goes silent while
+// the suspend flag is set, so the message thread can resize the live buffer
+// once a later block proves it saw the flag (bounded wait; a stopped
+// transport just times out and the swap proceeds, since no block is in
+// flight then).
 //
 // Rack pin convention: pin 0 is MIDI, audio pin N maps to channel N-1.
 // Where an input pin and an output pin share a channel, the input is read
@@ -448,7 +452,28 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-M1 (suspend protocol): count this block FIRST, then honour the
+        // suspend flag. The increment is what proves to the message thread
+        // that this block observed the flag, so a load/reset waiting on the
+        // counter knows no pre-suspend block is still reading sampleBuffer.
+        // No lock, no allocation, no smart-pointer exchange on this thread.
+        renderBlockCounter.fetch_add (1, std::memory_order_acq_rel);
+
         auto* buf = fc.destBuffer;
+
+        if (sampleSuspended.load (std::memory_order_acquire))
+        {
+            // Silent while the message thread swaps the sample buffer:
+            // never touch sampleBuffer (or the voices) in this state.
+            if (buf != nullptr && buf->getNumChannels() >= 2 && fc.bufferNumSamples > 0
+                && fc.bufferStartSample >= 0
+                && fc.bufferStartSample + fc.bufferNumSamples <= buf->getNumSamples())
+            {
+                buf->clear (0, fc.bufferStartSample, fc.bufferNumSamples);
+                buf->clear (1, fc.bufferStartSample, fc.bufferNumSamples);
+            }
+            return;
+        }
 
         if (buf == nullptr || buf->getNumChannels() < 2 || fc.bufferNumSamples <= 0
             || fc.bufferStartSample < 0
@@ -457,12 +482,7 @@ public:
 
         const int n = fc.bufferNumSamples;
         const int base = fc.bufferStartSample;
-
-        // A-M1: hold the sample buffer for the whole block. The message
-        // thread publishes a new buffer by atomic swap, so the buffer
-        // rendered here can neither be freed nor resized mid-block.
-        const auto sample = sampleBuffer.load (std::memory_order_acquire);
-        const int numFrames = sample != nullptr ? sample->getNumSamples() : 0;
+        const int numFrames = sampleBuffer.getNumSamples();
 
         if (numFrames <= 0)
         {
@@ -486,7 +506,7 @@ public:
                                                      * cutoffHz / static_cast<float> (lastSampleRate)))
                                 : 0.0f;
         const double rateScale = sourceSampleRate / lastSampleRate;
-        const bool stereo = sample->getNumChannels() > 1;
+        const bool stereo = sampleBuffer.getNumChannels() > 1;
 
         const int auditionNote = pendingAuditionNote.exchange (-1);
         auto spawnSamplerVoice = [&] (int note)
@@ -566,8 +586,8 @@ public:
                 }
 
                 const int frame = juce::jlimit (0, numFrames - 1, v.holdFrame);
-                const float l = sample->getSample (0, frame);
-                const float r = stereo ? sample->getSample (1, frame) : l;
+                const float l = sampleBuffer.getSample (0, frame);
+                const float r = stereo ? sampleBuffer.getSample (1, frame) : l;
                 mixedL += l;
                 mixedR += r;
             }
@@ -615,13 +635,10 @@ public:
 
     int getNumVoicesForSmokeTest() const noexcept { return static_cast<int> (voices.size()); }
 
-    /** Lock-free preview access (audit A-M1): returns a held copy of the
-        live sample buffer, so the editor's paint() can read it while the
-        message thread publishes a replacement. */
-    std::shared_ptr<const juce::AudioBuffer<float>> getSampleBufferForPreview() const noexcept
-    {
-        return sampleBuffer.load (std::memory_order_acquire);
-    }
+    /** Preview access (audit A-M1): paint() and the load paths both run on
+        the message thread, so they serialize naturally and no synchronisation
+        is needed here — the suspend protocol only guards the audio thread. */
+    const juce::AudioBuffer<float>& getSampleBufferForPreview() const noexcept { return sampleBuffer; }
 
     void restorePluginStateFromValueTree (const juce::ValueTree& v) override
     {
@@ -664,9 +681,9 @@ private:
     void buildStarterStab()
     {
         constexpr int frames = static_cast<int> (0.65 * 44100.0);
-        auto newBuffer = std::make_shared<juce::AudioBuffer<float>>();
-        newBuffer->setSize (2, frames);
-        newBuffer->clear();
+        juce::AudioBuffer<float> newBuffer;
+        newBuffer.setSize (2, frames);
+        newBuffer.clear();
 
         static constexpr float chordHz[3] = { 261.63f, 329.63f, 392.00f };
 
@@ -685,18 +702,22 @@ private:
             }
 
             const float v = juce::jlimit (-1.0f, 1.0f, s * env * 0.11f);
-            newBuffer->setSample (0, i, v * 0.97f);
-            newBuffer->setSample (1, i, v);
+            newBuffer.setSample (0, i, v * 0.97f);
+            newBuffer.setSample (1, i, v);
         }
 
-        sourceSampleRate = 44100.0;
+        // A-M1: swap the finished buffer into the live slot under suspension,
+        // so no render block can be reading sampleBuffer while it is resized.
+        // The audio thread never reads sourceSampleRate or the voices while
+        // suspended either, so those are updated inside the same window.
+        {
+            const SampleEditSuspension suspension (*this);
+            sampleBuffer = std::move (newBuffer);
+            sourceSampleRate = 44100.0;
 
-        // A-M1: publish the finished buffer atomically; the old buffer
-        // stays alive until the last render block holding it finishes.
-        sampleBuffer.store (std::move (newBuffer), std::memory_order_release);
-
-        for (auto& v : voices)
-            v = Voice {};
+            for (auto& v : voices)
+                v = Voice {};
+        }
     }
 
     bool loadIntoBuffer (const juce::File& file, bool updateState)
@@ -714,19 +735,26 @@ private:
         if (numCh < 1 || frames < 16)
             return false;
 
-        // A-M1: decode into a side buffer and publish only on success, so
-        // a failed load never disturbs the sample a render block is reading.
-        auto newBuffer = std::make_shared<juce::AudioBuffer<float>>();
-        newBuffer->setSize (numCh, frames, false, true, true);
+        // A-M1: decode into a side buffer and swap it in only on success, so
+        // a failed load never disturbs the live sample. The swap itself runs
+        // under suspension, so no render block can be reading sampleBuffer
+        // while it is resized.
+        juce::AudioBuffer<float> newBuffer;
+        newBuffer.setSize (numCh, frames, false, true, true);
 
-        if (! reader->read (newBuffer.get(), 0, frames, 0, true, numCh > 1))
+        if (! reader->read (&newBuffer, 0, frames, 0, true, numCh > 1))
             return false;
 
-        sourceSampleRate = reader->sampleRate;
-        sampleBuffer.store (std::move (newBuffer), std::memory_order_release);
+        const double newSourceRate = reader->sampleRate;
 
-        for (auto& v : voices)
-            v = Voice {};
+        {
+            const SampleEditSuspension suspension (*this);
+            sampleBuffer = std::move (newBuffer);
+            sourceSampleRate = newSourceRate;
+
+            for (auto& v : voices)
+                v = Voice {};
+        }
 
         if (updateState)
             state.setProperty ("samplePath", juce::var (file.getFullPathName()), getUndoManager());
@@ -736,16 +764,58 @@ private:
 
     juce::CachedValue<float> bitDepthValue, targetRateValue, cutoffValue, cvPitchDepthValue, gainValue;
     te::AutomatableParameter::Ptr bitDepthParam, targetRateParam, cutoffParam, cvPitchDepthParam, gainParam;
-    // A-M1: the live sample, exchanged by atomic shared_ptr swap. The audio
-    // thread loads one copy per render block and renders from it; the
-    // message thread builds a replacement off to the side and publishes it.
-    // The old buffer is freed only once the last block holding it ends.
-    std::atomic<std::shared_ptr<const juce::AudioBuffer<float>>> sampleBuffer;
+    // A-M1 (suspend protocol): the live sample is a plain member again. The
+    // audio thread never touches it while sampleSuspended is set, and the
+    // message thread only resizes it inside a SampleEditSuspension, after a
+    // later render block has proven it saw the flag. No mutex on the audio
+    // thread, and no atomic smart-pointer swap (not portable: GCC 11
+    // libstdc++ and libc++ both reject that construct).
+    juce::AudioBuffer<float> sampleBuffer;
+    std::atomic<bool> sampleSuspended { false };
+    std::atomic<std::uint64_t> renderBlockCounter { 0 };
     std::array<Voice, 8> voices {};
     double sourceSampleRate = 44100.0;
     double lastSampleRate = 44100.0;
     float reconstructionLpL = 0.0f;
     float reconstructionLpR = 0.0f;
+
+    /** RAII guard for the A-M1 suspend protocol (message thread only).
+        Raises the suspend flag, then waits until the audio thread proves it
+        saw the flag by starting a later render block — applyToBuffer()
+        increments renderBlockCounter before it checks the flag, and blocks
+        run strictly in order, so a counter advance also proves no
+        pre-suspend block is still reading sampleBuffer. Bounded at ~100 ms:
+        a stopped transport runs no blocks, so on timeout there is nothing
+        in flight and the swap proceeds. The destructor always clears the
+        flag, so a swap that throws cannot leave the plugin silent. */
+    struct SampleEditSuspension
+    {
+        explicit SampleEditSuspension (VintageSamplerPlugin& owner) : plugin (owner)
+        {
+            const auto observed = plugin.renderBlockCounter.load (std::memory_order_acquire);
+            plugin.sampleSuspended.store (true, std::memory_order_release);
+
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds (100);
+            while (plugin.renderBlockCounter.load (std::memory_order_acquire) == observed
+                   && std::chrono::steady_clock::now() < deadline)
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (1));
+            }
+        }
+
+        ~SampleEditSuspension()
+        {
+            plugin.sampleSuspended.store (false, std::memory_order_release);
+        }
+
+        SampleEditSuspension (const SampleEditSuspension&) = delete;
+        SampleEditSuspension& operator= (const SampleEditSuspension&) = delete;
+        SampleEditSuspension (SampleEditSuspension&&) = delete;
+        SampleEditSuspension& operator= (SampleEditSuspension&&) = delete;
+
+    private:
+        VintageSamplerPlugin& plugin;
+    };
 };
 
 //------------------------------------------------------------------------------
