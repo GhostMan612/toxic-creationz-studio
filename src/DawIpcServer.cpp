@@ -259,7 +259,13 @@ bool DawIpcServer::startListening (int listenPort)
     if (! serverSocket.createListener (listenPort, "127.0.0.1"))
         return false;
 
-    aliveFlag = std::make_shared<std::atomic<bool>> (true);
+    // A-m4: reset the flag's VALUE, never replace the shared_ptr — a lambda
+    // posted under a previous listen session holds this same object, so a
+    // swapped pointer would leave it checking a stale flag that stopListening()
+    // never clears. The flag object is created once (see DawIpcServer.h) and
+    // lives as long as the server.
+    if (aliveFlag != nullptr)
+        aliveFlag->store (true, std::memory_order_release);
     boundPort.store (listenPort, std::memory_order_release);
     listening.store (true, std::memory_order_release);
 
@@ -376,6 +382,14 @@ juce::String DawIpcServer::enqueueAndWaitForMessageThread (const juce::String& r
         pendingQueue.push_back ({ rawJson, promise });
     }
 
+    // A-m4: the alive flag is captured BY VALUE as a shared_ptr (never reached
+    // via `this`), and it is checked before any member is touched. This is
+    // sound only together with the two ordering guarantees it rests on:
+    // (1) startListening() never replaces the flag object, so no posted lambda
+    // can hold a stale flag; (2) the destructor calls stopListening() — which
+    // stores false into this same flag — before any member is destroyed, and
+    // both the lambda and the destruction run on the message thread, so a
+    // lambda that observed `true` cannot interleave with destruction.
     const auto flag = aliveFlag;
     juce::MessageManager::callAsync ([this, flag]
     {
