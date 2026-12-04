@@ -55,8 +55,16 @@ juce_add_modules(
 )
 
 #-------------------------------------------------------------------------------
-# 3. Platform-neutral core library. No desktop UI, no StudioPluginWindow, no
+# 3. Platform-neutral core library. No TCS UI code, no StudioPluginWindow, no
 #    VST3 host: this is the layer an Android/Oboe client links against.
+#    Audit D1: the "no desktop UI" half is a SOURCE-LEVEL boundary, not a
+#    link-level one. tcs_core links tracktion_engine PUBLIC, and Tracktion's
+#    own module dependencies transitively pull juce_gui_extra ->
+#    juce_gui_basics onto this target's link line, so a GUI #include in core
+#    code would still compile and link. The boundary is enforced by the
+#    include scan in mcp/test_mcp_server.py
+#    (test_core_isolation_no_gui_includes_or_gui_links), which runs in CI on
+#    every push/PR; keep it green.
 #-------------------------------------------------------------------------------
 add_library(tcs_core STATIC
     src/RiffLibrary.cpp
@@ -103,7 +111,11 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
 endif()
 
 #-------------------------------------------------------------------------------
-# 4. Compile-time core-boundary proof. Built with VST3 off and no desktop UI.
+# 4. Headless core-boundary build. VST3 off; no TCS UI code (source-level, see
+#    section 3 above). This target proves the core compiles headless and
+#    VST3-free — it does NOT prove GUI modules are absent from its link line:
+#    juce_gui_extra / juce_gui_basics still arrive transitively via
+#    tracktion_engine's module dependencies (audit D1).
 #-------------------------------------------------------------------------------
 if(TCS_BUILD_CORE_ISOLATION_CHECK)
     add_library(tcs_core_isolation STATIC src/CoreIsolationCheck.cpp)
