@@ -25,3 +25,13 @@ Fit here — all 10 packs, first and essentially alone. Pack 3 is the direct spe
 Corrections, verified in code against current main (c14e19b): DetachablePanelWindow does NOT use setContentNonOwned — the repo uses setContentOwned(new Host(...), false) with addAndMakeVisible(panel); setContentNonOwned appears only in StudioPluginWindow.h (VST3 editor wrapper). Do NOT "fix" the repo to match the book without verifying the Host ownership chain. The 4-step reload sequence (unbindFromEdit / freePlaybackContext / bindToEdit / te::getAllPlugins) is a template, not current code — zero hits in src/; TCS reloads via MainComponent createEmptyEdit / loadEditFromFile. renderToFile is not the repo's render call — MixdownExporter drives te::Renderer::RenderTask. UVR5 is a spec, not a feature (only a models-directory chooser exists). A-M1 is FIXED on current main (suspend protocol in HardwareRackPlugins.h, PRs #24/#26/#27) at the sampler level, NOT by the book's reload sequence — do not re-"fix" it. A-M2: Pack 6 §6.4 gives the detection method the audit lacked (drive applyToBuffer() with dummy buffers in a headless tcs_core_isolation test and count allocations); status on main unverified. Loudness split to trust: -14 LUFS / -1.0 dBTP streaming, -16 LUFS / -1.5 dBTP game SFX/VO — the vault's -16 LUFS target matches the SFX/VO row exactly. Tracktion develop c629312 verified; JUCE 9.0.5 not re-verified from source (submodule uninitialized in this clone). The book calls the FL-style interface "Phase 22"; the repo calls it WO-039 — same shipped work.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/tcs-tracktion-engine-ai-daw-master-handbook-notes.md` (1,235 lines) on Phoenix's side.
+
+# C++/JUCE Master Handbook, Expanded (Dec 2026)
+
+Reference set handed over by Glenn, 4 Dec 2026. Expanded 6-pack version of the 4-pack set absorbed the same day.
+
+- `cpp_juce_master_handbook_expanded_6_packs_16_34p6.pdf` — expanded master set, 6 packs
+
+Caveat: the handbook targets JUCE 8 while TCS is on JUCE 9 — verify signatures against the JUCE 9 headers.
+
+Working notes (delta vs the 4-pack set): `~/workspace/research_notes/cpp-juce-expanded-handbook-notes.md` on Phoenix's side.
