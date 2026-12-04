@@ -6012,7 +6012,7 @@ int MainComponent::runHeadlessSmokeTest()
             &app.voBoothToggleButton, &app.bgmToggleButton, &app.waveEditorToggleButton,
             &app.keysToggleButton, &app.rackToggleButton, &app.mixerToggleButton,
             &app.studioWorkspaceButton, &app.rackWorkspaceButton, &app.voWorkspaceButton,
-            &app.gameForgePlaceholder, &app.rpgBoardPlaceholder, &app.ghostToggleButton,
+            &app.gameForgeToggleButton, &app.rpgBoardToggleButton, &app.ghostToggleButton,
             &app.guitarTabToggleButton, &app.mixCdToggleButton, &app.stepsToggleButton,
             &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
             &app.loopToggleButton, &app.clickToggleButton, &app.countInButton,
