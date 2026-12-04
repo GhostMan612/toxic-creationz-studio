@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace te = tracktion::engine;
@@ -24,7 +25,11 @@ namespace te = tracktion::engine;
 // All three plugins are allocation-free inside applyToBuffer(): every DSP
 // state block is a fixed-size member, and the only buffers that ever grow
 // (the sampler's sample buffer, the tape's ring delays) are allocated on
-// construction or in initialise(), never on the audio thread.
+// the message thread or in initialise(), never on the audio thread. The
+// sampler's sample buffer is exchanged by atomic shared_ptr swap (audit
+// A-M1): the audio thread holds one copy per render block, the message
+// thread publishes a replacement, so setSize() never runs on a buffer a
+// render block is reading.
 //
 // Rack pin convention: pin 0 is MIDI, audio pin N maps to channel N-1.
 // Where an input pin and an output pin share a channel, the input is read
@@ -452,7 +457,12 @@ public:
 
         const int n = fc.bufferNumSamples;
         const int base = fc.bufferStartSample;
-        const int numFrames = sampleBuffer.getNumSamples();
+
+        // A-M1: hold the sample buffer for the whole block. The message
+        // thread publishes a new buffer by atomic swap, so the buffer
+        // rendered here can neither be freed nor resized mid-block.
+        const auto sample = sampleBuffer.load (std::memory_order_acquire);
+        const int numFrames = sample != nullptr ? sample->getNumSamples() : 0;
 
         if (numFrames <= 0)
         {
@@ -476,7 +486,7 @@ public:
                                                      * cutoffHz / static_cast<float> (lastSampleRate)))
                                 : 0.0f;
         const double rateScale = sourceSampleRate / lastSampleRate;
-        const bool stereo = sampleBuffer.getNumChannels() > 1;
+        const bool stereo = sample->getNumChannels() > 1;
 
         const int auditionNote = pendingAuditionNote.exchange (-1);
         auto spawnSamplerVoice = [&] (int note)
@@ -556,8 +566,8 @@ public:
                 }
 
                 const int frame = juce::jlimit (0, numFrames - 1, v.holdFrame);
-                const float l = sampleBuffer.getSample (0, frame);
-                const float r = stereo ? sampleBuffer.getSample (1, frame) : l;
+                const float l = sample->getSample (0, frame);
+                const float r = stereo ? sample->getSample (1, frame) : l;
                 mixedL += l;
                 mixedR += r;
             }
@@ -604,7 +614,14 @@ public:
     void setGain (float g) noexcept           { gainValue = juce::jlimit (0.0f, 1.5f, g); gainParam->updateFromAttachedValue(); }
 
     int getNumVoicesForSmokeTest() const noexcept { return static_cast<int> (voices.size()); }
-    const juce::AudioBuffer<float>& getSampleBufferForPreview() const noexcept { return sampleBuffer; }
+
+    /** Lock-free preview access (audit A-M1): returns a held copy of the
+        live sample buffer, so the editor's paint() can read it while the
+        message thread publishes a replacement. */
+    std::shared_ptr<const juce::AudioBuffer<float>> getSampleBufferForPreview() const noexcept
+    {
+        return sampleBuffer.load (std::memory_order_acquire);
+    }
 
     void restorePluginStateFromValueTree (const juce::ValueTree& v) override
     {
@@ -647,8 +664,9 @@ private:
     void buildStarterStab()
     {
         constexpr int frames = static_cast<int> (0.65 * 44100.0);
-        sampleBuffer.setSize (2, frames);
-        sampleBuffer.clear();
+        auto newBuffer = std::make_shared<juce::AudioBuffer<float>>();
+        newBuffer->setSize (2, frames);
+        newBuffer->clear();
 
         static constexpr float chordHz[3] = { 261.63f, 329.63f, 392.00f };
 
@@ -667,11 +685,16 @@ private:
             }
 
             const float v = juce::jlimit (-1.0f, 1.0f, s * env * 0.11f);
-            sampleBuffer.setSample (0, i, v * 0.97f);
-            sampleBuffer.setSample (1, i, v);
+            newBuffer->setSample (0, i, v * 0.97f);
+            newBuffer->setSample (1, i, v);
         }
 
         sourceSampleRate = 44100.0;
+
+        // A-M1: publish the finished buffer atomically; the old buffer
+        // stays alive until the last render block holding it finishes.
+        sampleBuffer.store (std::move (newBuffer), std::memory_order_release);
+
         for (auto& v : voices)
             v = Voice {};
     }
@@ -691,12 +714,16 @@ private:
         if (numCh < 1 || frames < 16)
             return false;
 
-        sampleBuffer.setSize (numCh, frames, false, true, true);
+        // A-M1: decode into a side buffer and publish only on success, so
+        // a failed load never disturbs the sample a render block is reading.
+        auto newBuffer = std::make_shared<juce::AudioBuffer<float>>();
+        newBuffer->setSize (numCh, frames, false, true, true);
 
-        if (! reader->read (&sampleBuffer, 0, frames, 0, true, numCh > 1))
+        if (! reader->read (newBuffer.get(), 0, frames, 0, true, numCh > 1))
             return false;
 
         sourceSampleRate = reader->sampleRate;
+        sampleBuffer.store (std::move (newBuffer), std::memory_order_release);
 
         for (auto& v : voices)
             v = Voice {};
@@ -709,7 +736,11 @@ private:
 
     juce::CachedValue<float> bitDepthValue, targetRateValue, cutoffValue, cvPitchDepthValue, gainValue;
     te::AutomatableParameter::Ptr bitDepthParam, targetRateParam, cutoffParam, cvPitchDepthParam, gainParam;
-    juce::AudioBuffer<float> sampleBuffer;
+    // A-M1: the live sample, exchanged by atomic shared_ptr swap. The audio
+    // thread loads one copy per render block and renders from it; the
+    // message thread builds a replacement off to the side and publishes it.
+    // The old buffer is freed only once the last block holding it ends.
+    std::atomic<std::shared_ptr<const juce::AudioBuffer<float>>> sampleBuffer;
     std::array<Voice, 8> voices {};
     double sourceSampleRate = 44100.0;
     double lastSampleRate = 44100.0;

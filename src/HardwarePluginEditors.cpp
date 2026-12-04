@@ -430,17 +430,20 @@ void VintageSamplerEditor::paint (juce::Graphics& g)
     const auto bounds = juce::Rectangle<float> (460.0f, 168.0f, 160.0f, 92.0f);
     g.setColour (juce::Colour (0xff0b0e13));
     g.fillRoundedRectangle (bounds, 3.0f);
-    const auto& buffer = sampler->getSampleBufferForPreview();
-    if (buffer.getNumSamples() <= 0)
+
+    // A-M1: hold a copy of the live buffer for the whole paint, so a Load
+    // WAV / Reset on this thread cannot free it mid-draw.
+    const auto buffer = sampler->getSampleBufferForPreview();
+    if (buffer == nullptr || buffer->getNumSamples() <= 0)
         return;
 
     g.setColour (emerald.withAlpha (0.85f));
     const float midY = bounds.getCentreY();
-    const int step = juce::jmax (1, buffer.getNumSamples() / 160);
+    const int step = juce::jmax (1, buffer->getNumSamples() / 160);
     for (int x = 0; x < 160; ++x)
     {
-        const int sampleIndex = juce::jmin (buffer.getNumSamples() - 1, x * step);
-        const float v = buffer.getSample (0, sampleIndex);
+        const int sampleIndex = juce::jmin (buffer->getNumSamples() - 1, x * step);
+        const float v = buffer->getSample (0, sampleIndex);
         const float y = midY - v * 36.0f;
         g.drawLine (bounds.getX() + static_cast<float> (x), midY,
                     bounds.getX() + static_cast<float> (x), y, 1.0f);

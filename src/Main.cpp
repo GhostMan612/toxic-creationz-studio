@@ -2929,6 +2929,27 @@ int MainComponent::runHeadlessSmokeTest()
                 return 1;
             }
 
+            // A-M1: atomic sample-buffer swap — Reset publishes a fresh
+            // starter stab, and a failed WAV load keeps the live buffer.
+            sampler->resetToStarterStab();
+            const auto previewBuffer = sampler->getSampleBufferForPreview();
+            if (previewBuffer == nullptr || previewBuffer->getNumChannels() != 2
+                || previewBuffer->getNumSamples() != static_cast<int> (0.65 * 44100.0))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-016 sampler preview buffer is not the starter stab"
+                          << std::endl;
+                return 1;
+            }
+
+            if (sampler->loadSampleFromFile (juce::File::getCurrentWorkingDirectory()
+                                                 .getChildFile ("no-such-sample.wav"))
+                || sampler->getSampleBufferForPreview()->getNumSamples() != static_cast<int> (0.65 * 44100.0))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-016 sampler failed load replaced the live buffer"
+                          << std::endl;
+                return 1;
+            }
+
             samplerPtr = nullptr;
         }
 
