@@ -197,7 +197,7 @@ int PianoRollComponent::getPitchAtY (int y) const
     const float gridHeight = static_cast<float> (std::max (1, getHeight() - topBarHeight - velocityLaneHeight));
     const float rowHeight = gridHeight / static_cast<float> (numRows);
 
-    const int rowFromTop = static_cast<int> ((y - topBarHeight) / rowHeight);
+    const int rowFromTop = static_cast<int> (static_cast<float> (y - topBarHeight) / rowHeight);
     return juce::jlimit (lowestVisiblePitch, highP, highP - rowFromTop);
 }
 
@@ -218,7 +218,7 @@ juce::Rectangle<int> PianoRollComponent::getNoteRect (const te::MidiNote& note) 
 
     const int x = pianoKeyWidth + static_cast<int> (std::round ((note.getStartBeat().inBeats() - horizontalScrollBeats) * pixelsPerBeat));
     const int w = std::max (8, static_cast<int> (std::round (note.getLengthBeats().inBeats() * pixelsPerBeat)));
-    const int y = topBarHeight + static_cast<int> (rowFromTop * rowHeight);
+    const int y = topBarHeight + static_cast<int> (static_cast<float> (rowFromTop) * rowHeight);
     const int h = std::max (4, static_cast<int> (std::ceil (rowHeight)) - 1);
 
     return { x, y, w, h };
@@ -269,7 +269,7 @@ void PianoRollComponent::paint (juce::Graphics& g)
     for (int pitch = highP; pitch >= lowestVisiblePitch; --pitch)
     {
         const int rowFromTop = highP - pitch;
-        const int y = topBarHeight + static_cast<int> (rowFromTop * rowHeight);
+        const int y = topBarHeight + static_cast<int> (static_cast<float> (rowFromTop) * rowHeight);
         const int h = std::max (2, static_cast<int> (std::ceil (rowHeight)));
         const bool black = isBlackKey (pitch);
 
@@ -346,7 +346,7 @@ void PianoRollComponent::paint (juce::Graphics& g)
                         const int gx = pianoKeyWidth + static_cast<int> (std::round ((relStart - horizontalScrollBeats) * pixelsPerBeat));
                         const int gw = std::max (6, static_cast<int> (std::round (gn->getLengthBeats().inBeats() * pixelsPerBeat)));
                         const int rowFromTop = highP - gn->getNoteNumber();
-                        const int gy = topBarHeight + static_cast<int> (rowFromTop * rowHeight);
+                        const int gy = topBarHeight + static_cast<int> (static_cast<float> (rowFromTop) * rowHeight);
                         const int gh = std::max (3, static_cast<int> (std::ceil (rowHeight)) - 1);
                         g.fillRoundedRectangle (static_cast<float> (gx), static_cast<float> (gy),
                                                 static_cast<float> (gw), static_cast<float> (gh), 2.0f);

@@ -38,7 +38,7 @@ PluginLinksComponent::PluginLinksComponent()
     {
         auto& button = getButtons[i];
         button.setButtonText ("Get it");
-        button.onClick = [this, i]
+        button.onClick = [i]
         {
             juce::URL (entries[i].url).launchInDefaultBrowser();
         };

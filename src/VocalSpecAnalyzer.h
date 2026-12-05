@@ -150,7 +150,7 @@ public:
                 if (frameDb[i] < gate)
                     continue;
                 lastActiveSample = std::max (lastActiveSample,
-                                             static_cast<juce::int64> ((i + 1) * frameSize));
+                                             static_cast<juce::int64> ((i + 1) * static_cast<size_t> (frameSize)));
                 break;
             }
         }

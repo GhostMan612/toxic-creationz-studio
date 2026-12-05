@@ -744,12 +744,13 @@ void MixerComponent::ChannelStrip::resized()
     // offers, the mixer's viewport scrolls vertically (see resized()).
     for (int i = 0; i < static_cast<int> (pluginSlots.size()); ++i)
     {
+        const size_t ui = static_cast<size_t> (i);
         auto slotRow = area.removeFromTop (19);
-        pluginSlots[i].removeButton->setVisible (true);
-        pluginSlots[i].openButton->setVisible (true);
-        pluginSlots[i].removeButton->setBounds (slotRow.removeFromRight (20));
+        pluginSlots[ui].removeButton->setVisible (true);
+        pluginSlots[ui].openButton->setVisible (true);
+        pluginSlots[ui].removeButton->setBounds (slotRow.removeFromRight (20));
         slotRow.removeFromRight (2);
-        pluginSlots[i].openButton->setBounds (slotRow);
+        pluginSlots[ui].openButton->setBounds (slotRow);
         area.removeFromTop (2);
     }
 
@@ -1265,5 +1266,5 @@ void MixerComponent::resized()
     stripsContainer.setBounds (0, 0, contentWidth, contentHeight);
 
     for (int i = 0; i < static_cast<int> (strips.size()); ++i)
-        strips[i]->setBounds (i * stripWidth, 0, stripWidth, contentHeight);
+        strips[static_cast<size_t> (i)]->setBounds (i * stripWidth, 0, stripWidth, contentHeight);
 }

@@ -526,9 +526,10 @@ public:
         for (int i = 0; i < numSteps; ++i)
         {
             const auto id = "step" + juce::String (i + 1);
-            stepValues[i].referTo (state, juce::Identifier (id), nullptr, (i % 2 == 0) ? 1.0f : -1.0f);
-            stepParams[i] = addParam (id, "Step " + juce::String (i + 1), { -1.0f, 1.0f });
-            stepParams[i]->attachToCurrentValue (stepValues[i]);
+            const size_t ui = static_cast<size_t> (i);
+            stepValues[ui].referTo (state, juce::Identifier (id), nullptr, (i % 2 == 0) ? 1.0f : -1.0f);
+            stepParams[ui] = addParam (id, "Step " + juce::String (i + 1), { -1.0f, 1.0f });
+            stepParams[ui]->attachToCurrentValue (stepValues[ui]);
         }
     }
 
@@ -597,7 +598,7 @@ public:
                 stepIndex = (stepIndex + 1) % numSteps;
             }
 
-            const float value = static_cast<float> (stepParams[stepIndex]->getCurrentValue()) * depth;
+            const float value = static_cast<float> (stepParams[static_cast<size_t> (stepIndex)]->getCurrentValue()) * depth;
             fc.destBuffer->setSample (0, fc.bufferStartSample + i, juce::jlimit (-1.0f, 1.0f, value));
         }
     }

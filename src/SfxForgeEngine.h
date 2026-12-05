@@ -199,7 +199,7 @@ public:
         for (int take = 0; take < takeCount; ++take)
         {
             auto params = SfxRenderParams {};
-            params.seed = baseSeed + static_cast<std::uint64_t> (take) * 7919ULL;
+            params.seed = baseSeed + static_cast<std::uint64_t> (take * 7919);
             params.durationSec = durationSec * (1.0 + 0.05 * std::sin (static_cast<double> (take)));
             params.peakDb = peakDb;
             params.surface = "concrete";

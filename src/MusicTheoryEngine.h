@@ -260,7 +260,7 @@ public:
             for (int step = 0; step < stepsPerBar; ++step)
             {
                 const double at = barStart + static_cast<double> (step) * stepBeats;
-                const int idx = static_cast<size_t> (step);
+                const size_t idx = static_cast<size_t> (step);
                 const int swingShift = step % 2 == 1 ? static_cast<int> (profile.swing * 100.0) : 0;
                 const double jitter = static_cast<double> (rnd (7)) / 100.0 + static_cast<double> (swingShift) / 1000.0;
                 const double t = at + jitter;
@@ -288,7 +288,7 @@ public:
 
                 if (isChorus || (step % 4 == 0))
                 {
-                    const int motifNote = motif[static_cast<size_t> ((bar + step / 4) % motif.size())]
+                    const int motifNote = motif[static_cast<size_t> (bar + step / 4) % motif.size()]
                                         + (rnd (5) == 0 ? 12 : 0);
                     const int leadMidi = juce::jlimit (48, 76, motifNote);
                     if (isInScale (leadMidi, rootPc, intervals))
@@ -298,7 +298,7 @@ public:
                 if (includeCounterMelody && (sectionIndex >= 2) && (step % 8 == 4))
                 {
                     const int counterMidi = juce::jlimit (48, 76,
-                        60 + rootPc + intervals[static_cast<size_t> ((degree + 1) % intervals.size())] + 12);
+                        60 + rootPc + intervals[static_cast<size_t> (degree + 1) % intervals.size()] + 12);
                     if (isInScale (counterMidi, rootPc, intervals))
                         plan.notes.push_back ({ 4, t, 1.5, counterMidi, 70 });
                 }

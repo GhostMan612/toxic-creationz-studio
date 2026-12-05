@@ -29,11 +29,16 @@ endif()
 
 #-------------------------------------------------------------------------------
 # Compiler flags: MSVC-only switches stay inside if(MSVC); GCC/Clang get the
-# equivalent warnings + PIC in the non-MSVC branch. Flags are applied per target
-# so the vendored JUCE/Tracktion trees keep their own warning policy.
-# Warnings are errors on every compiler (audit D3): /WX for MSVC, -Werror for
-# GCC/Clang. No warning class is suppressed (audit D2): an unused-parameter
-# warning is a build failure, not something to silence.
+# equivalent warnings + PIC in the non-MSVC branch. Warnings are errors on
+# every compiler (audit D3): /WX for MSVC, -Werror for GCC/Clang. No warning
+# class is suppressed in TCS code (audit D2): an unused-parameter warning is
+# a build failure, not something to silence.
+# NOTE: JUCE/Tracktion module sources compile INTO the consuming target, so
+# they inherit these flags too — they do not keep a separate warning policy.
+# The one exception is the GCC C-only -Wno-error=maybe-uninitialized below:
+# GCC -O2 reports maybe-uninitialized false positives in vendored JUCE C code
+# (opusfile.c). It is scoped to C sources only (TCS has no C sources of its
+# own), so every TCS C++ translation unit keeps full -Werror.
 #-------------------------------------------------------------------------------
 if(MSVC)
     set(TCS_PLATFORM_COMPILE_OPTIONS /MP /bigobj /W4 /utf-8 /WX)
@@ -42,6 +47,9 @@ if(MSVC)
     endif()
 else()
     set(TCS_PLATFORM_COMPILE_OPTIONS -Wall -Wextra -Werror)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        list(APPEND TCS_PLATFORM_COMPILE_OPTIONS $<$<COMPILE_LANGUAGE:C>:-Wno-error=maybe-uninitialized>)
+    endif()
     if(UNIX)
         list(APPEND TCS_PLATFORM_COMPILE_OPTIONS -fPIC)
     endif()
@@ -218,6 +226,13 @@ if(TCS_BUILD_DESKTOP_APP)
         src/AudioToMidiTranscriber.cpp
         src/PlatformConfig.h
         src/CoreIsolationCheck.h
+        # CoreIsolationCheck.cpp stays listed here (audit D10 correction):
+        # Main.cpp calls tcs::core::getCoreTypeIds(), whose definition lives
+        # in this file, and AIDAW does not link tcs_core_isolation. Removing
+        # it broke the Windows link (LNK2001). Compiling it into both
+        # tcs_core_isolation and AIDAW is intentional: they are separate
+        # link units, so there is no duplicate-symbol problem.
+        src/CoreIsolationCheck.cpp
         # Header-only utilities, listed so IDEs / CMake targets track them
         # (audit D10): included by AIDAW sources but previously unlisted.
         src/AdrCueGenerator.h

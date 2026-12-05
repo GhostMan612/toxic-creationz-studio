@@ -659,7 +659,7 @@ void WaveformEditorComponent::mouseWheelMove (const juce::MouseEvent& e, const j
     const double span = std::max (0.02, viewEndNorm - viewStartNorm);
     if (e.mods.isShiftDown() || std::abs (wheel.deltaX) > std::abs (wheel.deltaY))
     {
-        const double delta = (wheel.deltaX != 0.0f ? -wheel.deltaX : -wheel.deltaY) * span * 0.25;
+        const double delta = (std::abs (wheel.deltaX) > 1e-6f ? -wheel.deltaX : -wheel.deltaY) * span * 0.25;
         viewStartNorm = juce::jlimit (0.0, std::max (0.0, 1.0 - span), viewStartNorm + delta);
         viewEndNorm   = juce::jlimit (viewStartNorm + span, 1.0, viewStartNorm + span);
     }

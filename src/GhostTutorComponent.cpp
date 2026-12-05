@@ -14,7 +14,7 @@ GhostTutorComponent::GhostTutorComponent()
     appendMessage ("GHOST", "Boo. Ask me how to do something, or take a guided walkthrough.");
 
     sendButton.onClick = [this] { ask (input.getText().trim(), true); };
-    input.onTextChange = [this] { /* input is intentionally stateless */ };
+    input.onTextChange = [] { /* input is intentionally stateless */ };
 
     walkthroughButton.onClick = [this]
     {
