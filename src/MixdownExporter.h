@@ -4,8 +4,25 @@
 #include <juce_core/juce_core.h>
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <atomic>
+#include <functional>
+
 namespace te = tracktion::engine;
 
+//==============================================================================
+// Shared render-pool machinery (audit A-m3).
+//
+// Mixdown / stem / bounce renders used to run inline on the message thread
+// (`while (task.runJob() == jobNeedsRunningAgain)`), freezing the whole UI
+// for the render duration. Renders now run on a single shared
+// `juce::ThreadPool` (one thread, so renders on the same Edit serialise)
+// while the caller waits on the message thread with the message loop
+// pumping (`runDispatchLoopUntil`), so repaints, timers and the progress
+// window stay live. Bridges follow the handbook 3-thread map: progress and
+// cancel cross the threads as atomics, UI updates go through the message
+// thread only, and Tracktion `ValueTree` / `UndoManager` edits happen on the
+// message thread after the pool job finishes.
+//==============================================================================
 class MixdownExporter
 {
 public:
@@ -17,29 +34,120 @@ public:
         oggVorbis
     };
 
+    /** Outcome of a pooled render / bounce. */
+    enum class RenderOutcome
+    {
+        succeeded,  ///< Job finished and the output is valid.
+        failed,     ///< Job finished but the render itself failed.
+        cancelled,  ///< Cancel was requested (progress callback or Cancel button).
+        timedOut,   ///< The wait budget elapsed; the job was cancelled and awaited.
+        busy        ///< Another render or bounce is already running on this process.
+    };
+
+    /** Options for a pooled render / bounce. All fields are optional. */
+    struct RenderOptions
+    {
+        // NOTE: `timeoutMs` has NO default member initializer on purpose.
+        // A default member initializer on a nested class cannot be used by
+        // a default argument (`= {}`) of the enclosing class's member
+        // functions — both GCC and Clang reject it ("default member
+        // initializer ... required before the end of its enclosing class").
+        // The explicit default constructor below carries the default
+        // instead (0 = wait until the job finishes).
+        RenderOptions() : timeoutMs (0) {}
+
+        // Called on the message thread with render progress in [0, 1] while
+        // the job runs. Return false to cancel the render. Called once with
+        // 0.0 before the job has rendered a block, so a caller that cancels
+        // immediately cancels deterministically.
+        std::function<bool (float progress01)> onProgress;
+
+        // Maximum time to wait for the job, in milliseconds; 0 waits until
+        // it finishes. On timeout the job is cancelled and the wait continues
+        // (still pumping) until the job actually stops, so the stack-owned
+        // job object is never destroyed while the pool still runs it.
+        int timeoutMs;
+
+        // NOTE: no progress-window field lives here on purpose. This header
+        // is compiled into tcs_core, which must stay GUI-free (audit D1
+        // isolation test), so any progress UI is owned by the desktop
+        // caller and driven through `onProgress` (see RenderProgressWindow).
+    };
+
+    // A `juce::ThreadPoolJob` that runs a lambda and reports completion via
+    // an atomic flag. The flag is what lets a message-thread wait loop tell
+    // "finished" apart from "not started yet" (`ThreadPoolJob::isRunning()`
+    // can still read false in the window between `addJob()` and the pool
+    // thread picking the job up).
+    class LambdaJob : public juce::ThreadPoolJob
+    {
+    public:
+        LambdaJob (const juce::String& name, std::function<JobStatus()> jobFn);
+        JobStatus runJob() override;
+        bool hasFinished() const noexcept { return finished.load (std::memory_order_acquire); }
+
+    private:
+        std::function<JobStatus()> fn;
+        std::atomic<bool> finished { false };
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LambdaJob)
+    };
+
+    // The single shared render pool (one thread). All renders and clip
+    // bounces funnel through it, so work on one Edit never runs concurrently
+    // with other render work.
+    static juce::ThreadPool& getRenderThreadPool();
+
+    // Posts `job` to the shared pool and waits for it on the message thread
+    // while pumping the message loop. `progress` is polled on the message
+    // thread for the `onProgress` callback; `cancelRequested` is the shared
+    // cancel flag (set by the progress callback returning false, or a
+    // timeout) and is also what the job itself must poll. The job must stay
+    // alive until this returns. Must be called on the message thread.
+    static RenderOutcome waitForPoolJob (LambdaJob& job,
+                                         const RenderOptions& options,
+                                         const std::atomic<float>& progress,
+                                         std::atomic<bool>& cancelRequested);
+
     static tracktion::TimeRange getDefaultExportRange (te::Edit& edit);
 
     static bool exportEditToFile (te::Edit& edit,
                                   const juce::File& outputFile,
                                   tracktion::TimeRange range,
                                   ExportFormat format = ExportFormat::wav16,
-                                  double sampleRate = 44100.0);
+                                  double sampleRate = 44100.0,
+                                  const RenderOptions& options = {});
+
+    static RenderOutcome renderEditToFile (te::Edit& edit,
+                                           const juce::File& outputFile,
+                                           tracktion::TimeRange range,
+                                           ExportFormat format,
+                                           double sampleRate,
+                                           const RenderOptions& options);
 
     static bool exportEditToWav (te::Edit& edit,
                                  const juce::File& outputWavFile,
                                  tracktion::TimeRange range,
                                  double sampleRate = 44100.0,
-                                 int bitDepth = 16);
+                                 int bitDepth = 16,
+                                 const RenderOptions& options = {});
 
     static bool bounceTrackToStem (te::Edit& edit,
                                    int trackIndex,
                                    const juce::File& outputWavFile,
-                                   bool importOntoNewTrack = true);
+                                   bool importOntoNewTrack = true,
+                                   const RenderOptions& options = {});
+
+    static RenderOutcome renderTrackStem (te::Edit& edit,
+                                          int trackIndex,
+                                          const juce::File& outputWavFile,
+                                          bool importOntoNewTrack,
+                                          const RenderOptions& options);
 
     /** Render a beat range with an overhang tail folded back for a click-free loop. */
-    static bool exportSeamlessLoopWav (te::Edit& edit,
-                                       double startBeat, double endBeat,
+    static bool exportSeamlessLoopWav (te::Edit& edit, double startBeat, double endBeat,
                                        const juce::File& outputWavFile,
                                        double targetLufs = -14.0,
-                                       double tailSeconds = 2.0);
+                                       double tailSeconds = 2.0,
+                                       const RenderOptions& options = {});
 };

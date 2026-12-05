@@ -3,8 +3,165 @@
 #include "LoudnessMeter.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
+
+//==============================================================================
+// Render-pool machinery (audit A-m3).
+//
+// The old code drove `te::Renderer::RenderTask` inline on the message thread
+// (`while (task.runJob() == jobNeedsRunningAgain)`), freezing the UI for the
+// whole render. Renders now run on one shared single-thread `juce::ThreadPool`
+// while the message thread waits with the message loop pumping, so repaints
+// and timers stay live and the render can report progress and be cancelled.
+//
+// Cancel semantics, verified against pinned Tracktion `c629312`
+// (`tracktion_NodeRenderContext.cpp`): `renderNextBlock()` polls
+// `RenderTask::shouldCancel()` once per block; on cancel it closes the
+// writer, DELETES the destination file itself, sets
+// `errorMessage = "Render cancelled"` and reports the job finished. So a
+// cancelled render can never leave a partial file behind, and the
+// `UndoManager` import step (which only runs after a successful wait) never
+// runs for it. This file still deletes the output defensively on any
+// non-success outcome, for the case where cancel lands before the writer
+// was even created.
+//
+// This file is compiled into tcs_core, which must stay GUI-free (audit D1
+// isolation test), so there is no progress window here: desktop callers own
+// the window (`RenderProgressWindow`) and drive it through
+// `RenderOptions::onProgress`.
+//==============================================================================
+namespace
+{
+// One render or bounce at a time per process. The pool already serialises
+// job execution, but a `RenderTask` graph is built on the message thread
+// BEFORE the job is posted, so two overlapping renders could build graphs
+// from the same Edit concurrently. The guard makes the second caller fail
+// fast with `RenderOutcome::busy` instead.
+std::atomic<bool> renderBusy { false };
+
+struct RenderBusyGuard
+{
+    RenderBusyGuard() : claimed (! renderBusy.exchange (true, std::memory_order_acq_rel)) {}
+    ~RenderBusyGuard() { if (claimed) renderBusy.store (false, std::memory_order_release); }
+    bool claimed = false;
+};
+} // namespace
+
+//==============================================================================
+MixdownExporter::LambdaJob::LambdaJob (const juce::String& name, std::function<JobStatus()> jobFn)
+    : ThreadPoolJob (name), fn (std::move (jobFn))
+{
+}
+
+juce::ThreadPoolJob::JobStatus MixdownExporter::LambdaJob::runJob()
+{
+    // The pool drops a job whose runJob() throws (and asserts), which would
+    // leave `finished` unset and the message-thread wait spinning forever,
+    // so every exit path here sets it.
+    JobStatus status = jobHasFinished;
+
+    try
+    {
+        status = fn != nullptr ? fn() : jobHasFinished;
+    }
+    catch (...)
+    {
+        status = jobHasFinished;
+    }
+
+    if (status == jobHasFinished)
+        finished.store (true, std::memory_order_release);
+
+    return status;
+}
+
+juce::ThreadPool& MixdownExporter::getRenderThreadPool()
+{
+    static juce::ThreadPool pool (1);
+    return pool;
+}
+
+MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
+                                                                const RenderOptions& options,
+                                                                const std::atomic<float>& progress,
+                                                                std::atomic<bool>& cancelRequested)
+{
+    jassert (juce::MessageManager::getInstance()->isThisTheMessageThread());
+
+    auto& pool = getRenderThreadPool();
+    pool.addJob (&job, false);
+
+    const auto started = std::chrono::steady_clock::now();
+    bool timedOut = false;
+
+    // Polls progress (message thread only) and turns a progress-callback
+    // refusal into a cancel request. The `hasFinished()` guard matters:
+    // a job that already finished must never be reported cancelled just
+    // because the callback would refuse a stale poll.
+    auto pollProgress = [&]() -> bool
+    {
+        if (job.hasFinished())
+            return true;
+
+        if (options.onProgress != nullptr
+            && ! options.onProgress (progress.load (std::memory_order_relaxed)))
+        {
+            cancelRequested.store (true, std::memory_order_relaxed);
+            return false;
+        }
+
+        return true;
+    };
+
+    // Poll once before pumping: a render that would finish inside the first
+    // slice can still be cancelled deterministically, and a caller that
+    // cancels immediately never renders a block. (A RenderTask cannot have
+    // finished yet: its first block needs the message thread for the
+    // `callBlocking` graph setup, which only happens once we pump.)
+    pollProgress();
+
+    // NOTE on cancel: the job is NEVER told to exit via
+    // `signalJobShouldExit()`. The pool removes a signalled job after its
+    // current runJob() returns jobNeedsRunningAgain WITHOUT calling runJob()
+    // again (verified in pinned JUCE d60b7a7, juce_ThreadPool.cpp
+    // runNextJob/pickNextJobToRun), so signalling would drop the job while
+    // `finished` is still false and this wait would spin forever. The only
+    // cancel channel is `cancelRequested`, which the RenderTask reads via
+    // its `setCancellationCheck` predicate (once per render block) and the
+    // bounce worker polls directly — both then return jobHasFinished
+    // cleanly. The `contains()` half of the condition is belt-and-braces:
+    // the pool only removes a job after runJob() returned (or before it
+    // ever ran), so it can never fire while the job is still executing.
+    while (! job.hasFinished() && pool.contains (&job))
+    {
+        // Pump the message loop in short slices so repaints, timers and
+        // async callbacks (including the render's own `callBlocking` hops)
+        // keep running while the pool thread renders.
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+
+        pollProgress();
+
+        if (options.timeoutMs > 0 && ! timedOut
+            && std::chrono::duration_cast<std::chrono::milliseconds> (
+                   std::chrono::steady_clock::now() - started).count() > options.timeoutMs)
+        {
+            timedOut = true;
+            cancelRequested.store (true, std::memory_order_relaxed);
+        }
+    }
+
+    if (timedOut)
+        return RenderOutcome::timedOut;
+
+    if (cancelRequested.load (std::memory_order_relaxed))
+        return RenderOutcome::cancelled;
+
+    return RenderOutcome::succeeded;
+}
+
+//==============================================================================
 tracktion::TimeRange MixdownExporter::getDefaultExportRange (te::Edit& edit)
 {
     auto maxEnd = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (16.0)); // 4-bar minimum
@@ -17,25 +174,30 @@ tracktion::TimeRange MixdownExporter::getDefaultExportRange (te::Edit& edit)
     return { tracktion::TimePosition::fromSeconds (0.0), maxEnd };
 }
 
-bool MixdownExporter::exportEditToFile (te::Edit& edit,
-                                        const juce::File& outputFile,
-                                        tracktion::TimeRange range,
-                                        ExportFormat format,
-                                        double sampleRate)
+MixdownExporter::RenderOutcome MixdownExporter::renderEditToFile (te::Edit& edit,
+                                                                  const juce::File& outputFile,
+                                                                  tracktion::TimeRange range,
+                                                                  ExportFormat format,
+                                                                  double sampleRate,
+                                                                  const RenderOptions& options)
 {
     if (range.isEmpty() || range.getLength().inSeconds() <= 0.0)
-        return false;
+        return RenderOutcome::failed;
 
     if (outputFile == juce::File() || outputFile.isDirectory())
-        return false;
+        return RenderOutcome::failed;
 
     if (sampleRate <= 7000.0)
-        return false;
+        return RenderOutcome::failed;
+
+    RenderBusyGuard busyGuard;
+    if (! busyGuard.claimed)
+        return RenderOutcome::busy;
 
     outputFile.getParentDirectory().createDirectory();
 
     if (outputFile.existsAsFile() && ! outputFile.deleteFile())
-        return false;
+        return RenderOutcome::failed;
 
     juce::BigInteger tracksToDo;
     int firstAudioTrackBit = -1;
@@ -56,7 +218,7 @@ bool MixdownExporter::exportEditToFile (te::Edit& edit,
     if (tracksToDo.isZero())
     {
         if (firstAudioTrackBit < 0)
-            return false;
+            return RenderOutcome::failed;
 
         tracksToDo.setBit (firstAudioTrackBit);
     }
@@ -81,7 +243,7 @@ bool MixdownExporter::exportEditToFile (te::Edit& edit,
     }
 
     if (targetFormat == nullptr)
-        return false;
+        return RenderOutcome::failed;
 
     bool hasMissingWaveClip = false;
     juce::Array<te::Clip*> validClips;
@@ -142,62 +304,101 @@ bool MixdownExporter::exportEditToFile (te::Edit& edit,
     const te::Edit::ScopedRenderStatus scopedRenderStatus (edit, true);
     te::TransportControl::stopAllTransports (edit.engine, false, true);
 
-    juce::String renderError;
+    // The task is built on the message thread (its constructor builds the
+    // render graph via `callBlocking`, exactly as the old inline code did)
+    // and then driven by the pool. The progress atomic is the bridge the
+    // wait loop polls; the cancel atomic is what `shouldCancel()` reads
+    // (via the custom check below) once per render block.
+    std::atomic<float> progress { 0.0f };
+    std::atomic<bool> cancelRequested { false };
+
+    te::Renderer::RenderTask task ("Master Mixdown", params, &progress, nullptr);
+    task.setCancellationCheck ([&cancelRequested]
     {
-        te::Renderer::RenderTask task ("Master Mixdown", params, nullptr, nullptr);
+        return cancelRequested.load (std::memory_order_relaxed);
+    });
 
-        while (task.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
-        {
-        }
+    LambdaJob job ("Master Mixdown", [&task] { return task.runJob(); });
 
-        renderError = task.errorMessage;
-    }
+    const auto waitOutcome = waitForPoolJob (job, options, progress, cancelRequested);
 
-    if (renderError.isNotEmpty())
+    // The pool job has finished by now, so reading `task` here (message
+    // thread) is safe, and destroying it below tears the render context
+    // down on the message thread, as Tracktion requires.
+    if (waitOutcome != RenderOutcome::succeeded)
     {
         outputFile.deleteFile();
-        return false;
+        return waitOutcome;
     }
 
-    return outputFile.existsAsFile() && outputFile.getSize() > 32;
+    if (task.errorMessage.isNotEmpty())
+    {
+        outputFile.deleteFile();
+        return RenderOutcome::failed;
+    }
+
+    if (! (outputFile.existsAsFile() && outputFile.getSize() > 32))
+    {
+        outputFile.deleteFile();
+        return RenderOutcome::failed;
+    }
+
+    return RenderOutcome::succeeded;
+}
+
+bool MixdownExporter::exportEditToFile (te::Edit& edit,
+                                        const juce::File& outputFile,
+                                        tracktion::TimeRange range,
+                                        ExportFormat format,
+                                        double sampleRate,
+                                        const RenderOptions& options)
+{
+    return renderEditToFile (edit, outputFile, range, format, sampleRate, options)
+           == RenderOutcome::succeeded;
 }
 
 bool MixdownExporter::exportEditToWav (te::Edit& edit,
                                        const juce::File& outputWavFile,
                                        tracktion::TimeRange range,
                                        double sampleRate,
-                                       int bitDepth)
+                                       int bitDepth,
+                                       const RenderOptions& options)
 {
     const auto fmt = (bitDepth >= 24) ? ExportFormat::wav24 : ExportFormat::wav16;
-    return exportEditToFile (edit, outputWavFile, range, fmt, sampleRate);
+    return exportEditToFile (edit, outputWavFile, range, fmt, sampleRate, options);
 }
 
-bool MixdownExporter::bounceTrackToStem (te::Edit& edit,
-                                         int trackIndex,
-                                         const juce::File& outputWavFile,
-                                         bool importOntoNewTrack)
+MixdownExporter::RenderOutcome MixdownExporter::renderTrackStem (te::Edit& edit,
+                                                                 int trackIndex,
+                                                                 const juce::File& outputWavFile,
+                                                                 bool importOntoNewTrack,
+                                                                 const RenderOptions& options)
 {
     auto tracks = te::getAudioTracks (edit);
     if (! juce::isPositiveAndBelow (trackIndex, tracks.size()) || outputWavFile == juce::File())
-        return false;
+        return RenderOutcome::failed;
 
     auto* sourceTrack = tracks[trackIndex];
     const auto allTracks = te::getAllTracks (edit);
     const int allIdx = allTracks.indexOf (sourceTrack);
     if (allIdx < 0)
-        return false;
+        return RenderOutcome::failed;
 
     const auto range = getDefaultExportRange (edit);
     if (range.isEmpty() || range.getLength().inSeconds() <= 0.0)
-        return false;
+        return RenderOutcome::failed;
+
+    RenderBusyGuard busyGuard;
+    if (! busyGuard.claimed)
+        return RenderOutcome::busy;
 
     outputWavFile.getParentDirectory().createDirectory();
     if (outputWavFile.existsAsFile() && ! outputWavFile.deleteFile())
-        return false;
+        return RenderOutcome::failed;
 
     auto* wavFormat = edit.engine.getAudioFileFormatManager().getWavFormat();
     if (wavFormat == nullptr)
-        return false;
+        return RenderOutcome::failed;
 
     juce::BigInteger tracksToDo;
     tracksToDo.setBit (allIdx);
@@ -215,21 +416,49 @@ bool MixdownExporter::bounceTrackToStem (te::Edit& edit,
     params.useMasterPlugins   = false;
     params.realTimeRender     = false;
 
+    RenderOutcome waitOutcome = RenderOutcome::failed;
+    juce::String renderError;
+
     {
         const te::Edit::ScopedRenderStatus scopedRenderStatus (edit, true);
         te::TransportControl::stopAllTransports (edit.engine, false, true);
-        te::Renderer::RenderTask task ("Track Stem Bounce", params, nullptr, nullptr);
-        while (task.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain) {}
-        if (task.errorMessage.isNotEmpty())
+
+        std::atomic<float> progress { 0.0f };
+        std::atomic<bool> cancelRequested { false };
+
+        te::Renderer::RenderTask task ("Track Stem Bounce", params, &progress, nullptr);
+        task.setCancellationCheck ([&cancelRequested]
         {
-            outputWavFile.deleteFile();
-            return false;
-        }
+            return cancelRequested.load (std::memory_order_relaxed);
+        });
+
+        LambdaJob job ("Track Stem Bounce", [&task] { return task.runJob(); });
+
+        waitOutcome = waitForPoolJob (job, options, progress, cancelRequested);
+        renderError = task.errorMessage;
+    }
+
+    if (waitOutcome != RenderOutcome::succeeded)
+    {
+        outputWavFile.deleteFile();
+        return waitOutcome;
+    }
+
+    if (renderError.isNotEmpty())
+    {
+        outputWavFile.deleteFile();
+        return RenderOutcome::failed;
     }
 
     if (! outputWavFile.existsAsFile() || outputWavFile.getSize() <= 44)
-        return false;
+    {
+        outputWavFile.deleteFile();
+        return RenderOutcome::failed;
+    }
 
+    // Only a successful render reaches the UndoManager: a cancelled or
+    // failed bounce leaves the session untouched (no new track, no undo
+    // entry) and no partial file behind.
     if (importOntoNewTrack)
     {
         auto& um = edit.getUndoManager();
@@ -247,12 +476,23 @@ bool MixdownExporter::bounceTrackToStem (te::Edit& edit,
         }
     }
 
-    return true;
+    return RenderOutcome::succeeded;
+}
+
+bool MixdownExporter::bounceTrackToStem (te::Edit& edit,
+                                        int trackIndex,
+                                        const juce::File& outputWavFile,
+                                        bool importOntoNewTrack,
+                                        const RenderOptions& options)
+{
+    return renderTrackStem (edit, trackIndex, outputWavFile, importOntoNewTrack, options)
+           == RenderOutcome::succeeded;
 }
 
 bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, double endBeat,
                                              const juce::File& outputWavFile,
-                                             double targetLufs, double tailSeconds)
+                                             double targetLufs, double tailSeconds,
+                                             const RenderOptions& options)
 {
     if (! std::isfinite (startBeat) || ! std::isfinite (endBeat) || endBeat <= startBeat
         || outputWavFile == juce::File() || outputWavFile.isDirectory())
@@ -266,7 +506,7 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
 
     outputWavFile.getParentDirectory().createDirectory();
     const auto rawFile = outputWavFile.getSiblingFile (outputWavFile.getFileNameWithoutExtension() + ".loop_raw.wav");
-    if (! exportEditToWav (edit, rawFile, { start, overhangEnd }, sr, 16))
+    if (! exportEditToWav (edit, rawFile, { start, overhangEnd }, sr, 16, options))
         return false;
 
     juce::AudioFormatManager fm;
@@ -335,8 +575,8 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
     stream->setPosition (0);
     stream->truncate();
     std::unique_ptr<juce::OutputStream> os (stream.release());
-    const auto options = juce::AudioFormatWriterOptions{}
+    const auto options2 = juce::AudioFormatWriterOptions{}
                              .withSampleRate (sr).withNumChannels (numCh).withBitsPerSample (16);
-    auto writer = std::unique_ptr<juce::AudioFormatWriter> (wavFormat.createWriterFor (os, options));
+    auto writer = std::unique_ptr<juce::AudioFormatWriter> (wavFormat.createWriterFor (os, options2));
     return writer != nullptr && writer->writeFromAudioSampleBuffer (loop, 0, loopFrames);
 }

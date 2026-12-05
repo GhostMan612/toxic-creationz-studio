@@ -153,6 +153,13 @@ target_compile_definitions(tcs_core PRIVATE
     JUCE_PLUGINHOST_VST3=0
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
     TCS_ENABLE_DESKTOP_VST3=0
+    # Audit A-m3: the pooled render wait pumps the message loop with
+    # MessageManager::runDispatchLoopUntil(), which JUCE 9 only declares
+    # when JUCE_MODAL_LOOPS_PERMITTED is 1 (it defaults to 0). This flag
+    # must stay 1 in EVERY target that includes JUCE headers — the
+    # MessageManager class definition differs with it, so a mismatch
+    # would be an ODR violation.
+    JUCE_MODAL_LOOPS_PERMITTED=1
     ${TCS_ANDROID_OBOE_DEFINITIONS}
 )
 target_link_libraries(tcs_core PUBLIC
@@ -190,6 +197,9 @@ if(TCS_BUILD_CORE_ISOLATION_CHECK)
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_PLUGINHOST_VST3=0
+        # Must match tcs_core/AIDAW (see the note there): the
+        # MessageManager class definition differs with this flag.
+        JUCE_MODAL_LOOPS_PERMITTED=1
     )
     target_link_libraries(tcs_core_isolation PUBLIC tcs_core)
 endif()
@@ -235,6 +245,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/MixCdBlenderComponent.cpp
         src/MixdownExporter.h
         src/MixdownExporter.cpp
+        src/RenderProgressWindow.h
+        src/RenderProgressWindow.cpp
         src/SfxForgeEngine.h
         src/GameAssetExporter.h
         src/GameForgeComponent.h
@@ -307,6 +319,9 @@ if(TCS_BUILD_DESKTOP_APP)
         JUCE_VST3_CAN_REPLACE_VST2=0
         TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
         TCS_ENABLE_DESKTOP_VST3=$<BOOL:${TCS_ENABLE_DESKTOP_VST3}>
+        # Must match tcs_core (see the note there): the MessageManager
+        # class definition differs with this flag.
+        JUCE_MODAL_LOOPS_PERMITTED=1
     )
 
     #--- Platform audio backends -------------------------------------------------
