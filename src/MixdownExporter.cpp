@@ -50,8 +50,8 @@ struct RenderBusyGuard
 } // namespace
 
 //==============================================================================
-MixdownExporter::LambdaJob::LambdaJob (const juce::String& jobName, std::function<JobStatus()> jobFn)
-    : ThreadPoolJob (jobName), fn (std::move (jobFn))
+MixdownExporter::LambdaJob::LambdaJob (const juce::String& name, std::function<JobStatus()> jobFn)
+    : ThreadPoolJob (name), fn (std::move (jobFn))
 {
 }
 

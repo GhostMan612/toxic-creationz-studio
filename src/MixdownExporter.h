@@ -47,6 +47,15 @@ public:
     /** Options for a pooled render / bounce. All fields are optional. */
     struct RenderOptions
     {
+        // NOTE: `timeoutMs` has NO default member initializer on purpose.
+        // A default member initializer on a nested class cannot be used by
+        // a default argument (`= {}`) of the enclosing class's member
+        // functions — both GCC and Clang reject it ("default member
+        // initializer ... required before the end of its enclosing class").
+        // The explicit default constructor below carries the default
+        // instead (0 = wait until the job finishes).
+        RenderOptions() : timeoutMs (0) {}
+
         // Called on the message thread with render progress in [0, 1] while
         // the job runs. Return false to cancel the render. Called once with
         // 0.0 before the job has rendered a block, so a caller that cancels
@@ -57,7 +66,7 @@ public:
         // it finishes. On timeout the job is cancelled and the wait continues
         // (still pumping) until the job actually stops, so the stack-owned
         // job object is never destroyed while the pool still runs it.
-        int timeoutMs = 0;
+        int timeoutMs;
 
         // NOTE: no progress-window field lives here on purpose. This header
         // is compiled into tcs_core, which must stay GUI-free (audit D1
@@ -73,7 +82,7 @@ public:
     class LambdaJob : public juce::ThreadPoolJob
     {
     public:
-        LambdaJob (const juce::String& jobName, std::function<JobStatus()> jobFn);
+        LambdaJob (const juce::String& name, std::function<JobStatus()> jobFn);
         JobStatus runJob() override;
         bool hasFinished() const noexcept { return finished.load (std::memory_order_acquire); }
 
