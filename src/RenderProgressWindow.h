@@ -36,8 +36,12 @@ public:
 
     void userTriedToCloseWindow() override;
 
-private:
+    // Deliberate cancel entry point (audit A-m3): the content component's
+    // Cancel button calls this through its owner reference, so it must be
+    // public — RenderProgressContent is a separate class, not a member.
     void requestCancel();
+
+private:
     void resized() override;
 
     std::atomic<bool> cancelRequested { false };
