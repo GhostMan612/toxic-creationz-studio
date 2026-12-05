@@ -29,6 +29,15 @@ public:
                        bool allowLlm,
                        Callback callback);
 
+    // Synchronous ask on the calling thread: returns the Ollama reply when
+    // it answers, otherwise a bundle-grounded fallback (fromOllama == false).
+    // Blocks while Ollama answers, so only call it where the reply must be
+    // returned synchronously — the ghost.ask RPC handler. requestAsync stays
+    // the path for the in-app panel.
+    Reply askSync (const juce::String& question,
+                   const juce::String& prompt,
+                   bool allowLlm);
+
     void cancel();
 
     static void setHeadless (bool value) noexcept { headless.store (value, std::memory_order_release); }
@@ -40,6 +49,10 @@ public:
 
 private:
     void run (juce::String question, juce::String prompt, juce::String modelCopy, Callback callback);
+
+    // One Ollama attempt on the calling thread; shared by run() and askSync().
+    // Never returns an empty reply: on failure it falls back to the bundle.
+    Reply attemptLlm (juce::String question, juce::String prompt, juce::String modelCopy);
 
     std::thread worker;
     static std::atomic<bool> headless;

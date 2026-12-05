@@ -889,6 +889,19 @@ class McpWorkerTests(unittest.TestCase):
             timeout=15.0,
         )
 
+    def test_get_vo_script_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={
+            "title": "VO Script", "text": "Line one.", "wpm": 140, "markers": [],
+        })
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.get_vo_script())
+
+        self.assertEqual(res["title"], "VO Script")
+        self.assertEqual(res["markers"], [])
+        mock_rpc.assert_awaited_once_with("vo.get_script", {}, timeout=15.0)
+
     def test_generate_vo_practice_script_all_genres_and_five_p(self) -> None:
         genres = ("anime", "cartoon", "commercial", "villain", "game_barks", "audiobook")
         seen_titles: set[str] = set()

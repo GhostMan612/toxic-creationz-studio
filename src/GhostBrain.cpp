@@ -60,7 +60,25 @@ static juce::String jsonEscaped (const juce::String& raw)
     return out;
 }
 
-void GhostBrain::run (juce::String question, juce::String prompt, juce::String modelCopy, Callback callback)
+GhostBrain::Reply GhostBrain::askSync (const juce::String& question,
+                                      const juce::String& prompt,
+                                      bool allowLlm)
+{
+    if (! allowLlm || isHeadless())
+    {
+        const auto knowledge = GhostKnowledge::answer (question);
+        return Reply { knowledge.text, false, knowledge.sectionId };
+    }
+
+    // askSync runs on the caller's thread; requestAsync/cancel() only ever
+    // run on the message thread, so no in-flight worker can be mid-cancel
+    // here — but clear the flag anyway so a stale cancel can't make a fresh
+    // attempt bail out before its first socket connect.
+    cancelled.store (false, std::memory_order_release);
+    return attemptLlm (question, prompt, model);
+}
+
+GhostBrain::Reply GhostBrain::attemptLlm (juce::String question, juce::String prompt, juce::String modelCopy)
 {
     juce::String responseText;
     bool ok = false;
@@ -123,5 +141,11 @@ void GhostBrain::run (juce::String question, juce::String prompt, juce::String m
         reply.detail = knowledge.sectionId;
     }
 
+    return reply;
+}
+
+void GhostBrain::run (juce::String question, juce::String prompt, juce::String modelCopy, Callback callback)
+{
+    const auto reply = attemptLlm (question, prompt, modelCopy);
     juce::MessageManager::callAsync ([callback, reply] { callback (reply); });
 }

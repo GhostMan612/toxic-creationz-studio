@@ -765,6 +765,12 @@ async def load_vo_script(
 
 
 @mcp.tool()
+async def get_vo_script() -> dict[str, Any]:
+    """Read the VO booth script state plus timeline cue markers back from the DAW."""
+    return await send_daw_rpc("vo.get_script", {}, timeout=15.0)
+
+
+@mcp.tool()
 async def generate_vo_practice_script(
     genre: str = "anime",
     emotion: str = "determined",

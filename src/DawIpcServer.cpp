@@ -10,6 +10,7 @@
 #include "SidechainCompressorPlugin.h"
 #include "GameAssetExporter.h"
 #include "MusicTheoryEngine.h"
+#include "GhostBrain.h"
 #include "GhostKnowledge.h"
 #include "RpgSoundboardPlugin.h"
 #include "UiSoundService.h"
@@ -489,6 +490,24 @@ juce::String DawIpcServer::executeJsonRpcOnMessageThread (const juce::String& ra
 int DawIpcServer::getInsertIndexBeforeTerminalPlugins (te::AudioTrack& track)
 {
     return AutomationManager::getInsertIndexBeforeTerminalPlugins (track);
+}
+
+// Live session snapshot for the Ghost LLM prompt, mirroring
+// GhostTutorComponent::sessionSnapshot().
+juce::String DawIpcServer::ghostSessionSnapshot() const
+{
+    if (edit == nullptr)
+        return "No session loaded.";
+    juce::String names;
+    for (auto* track : te::getAudioTracks (*edit))
+    {
+        if (names.isNotEmpty())
+            names << ", ";
+        names << track->getName();
+    }
+    const double bpm = edit->tempoSequence.getTempo (0)->getBpm();
+    return "tracks=" + juce::String (te::getAudioTracks (*edit).size()) + " [" + names
+         + "] bpm=" + juce::String (bpm, 1);
 }
 
 juce::String DawIpcServer::dispatchMethod (const juce::var& id,
@@ -3240,8 +3259,12 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             auto* res = new juce::DynamicObject();
             res->setProperty ("panel_open", static_cast<bool> (ghostState.getProperty ("panel_open", false)));
             res->setProperty ("proactive_enabled", static_cast<bool> (ghostState.getProperty ("proactive", false)));
-            res->setProperty ("ollama_reachable", false);
-            res->setProperty ("model", "qwen2.5:3b");
+            // Audit C-02: report the live brain state, not constants. Until
+            // MainComponent wires the panel's brain (or Ollama was never
+            // reached), this reports the same bundle defaults as before.
+            res->setProperty ("ollama_reachable", ghostBrain != nullptr && ghostBrain->wasReachable());
+            const auto model = ghostBrain != nullptr ? ghostBrain->getModel() : juce::String();
+            res->setProperty ("model", model.isEmpty() ? "qwen2.5:3b" : model);
             const int walkthroughId = static_cast<int> (ghostState.getProperty ("walkthrough_id", -1));
             if (walkthroughId >= 0)
             {
@@ -3256,11 +3279,36 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const auto question = params.getProperty ("question", "").toString().trim();
         if (question.isEmpty())
             return makeErrorResponse (id, -32602, "Missing question");
+        // Audit C-01: honour use_llm. When true, ask the same GhostBrain the
+        // in-app panel uses (same prompt shape); the brain falls back to the
+        // bundle itself when Ollama is unreachable, so source stays honest.
+        const bool useLlm = static_cast<bool> (params.getProperty ("use_llm", true));
         const auto knowledge = GhostKnowledge::answer (question);
 
+        juce::String answerText = knowledge.text;
+        juce::String source = "bundle";
+        if (useLlm && ghostBrain != nullptr)
+        {
+            const auto top = GhostKnowledge::topSectionIds (question, 2);
+            const auto prompt = "You are Ghost, a dry but helpful tutor inside Toxic Creationz Studio. "
+                                "Answer only from the built-in guide and the live session snapshot. "
+                                "Never invent a button, menu or shortcut. Say 'Boo.' sparingly. "
+                                "Relevant sections: " + top.joinIntoString (", ")
+                                + ". Live session: " + ghostSessionSnapshot();
+            // Synchronous by necessity: JSON-RPC replies are built on the
+            // message thread, and GhostBrain's async callback is marshalled
+            // back to that same thread, so waiting on requestAsync would
+            // deadlock. askSync shares the attempt code; Ollama answers in
+            // seconds on localhost, and a down Ollama fails fast on connect.
+            const auto reply = ghostBrain->askSync (question, prompt, true);
+            answerText = reply.text;
+            if (reply.fromOllama)
+                source = "llm";
+        }
+
         auto* res = new juce::DynamicObject();
-        res->setProperty ("answer", knowledge.text);
-        res->setProperty ("source", "bundle");
+        res->setProperty ("answer", answerText);
+        res->setProperty ("source", source);
         res->setProperty ("section", knowledge.sectionId);
 
         if (knowledge.actionMethod.isNotEmpty())

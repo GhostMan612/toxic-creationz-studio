@@ -60,7 +60,6 @@ const GhostKnowledge::Section knowledgeSections[] = {
 };
 }
 
-const GhostKnowledge::Section* GhostKnowledge::sections() noexcept { return knowledgeSections; }
 int GhostKnowledge::sectionCount() noexcept { return static_cast<int> (sizeof (knowledgeSections) / sizeof (knowledgeSections[0])); }
 
 static int scoreSection (const GhostKnowledge::Section& section, const juce::String& question)
@@ -128,17 +127,6 @@ juce::StringArray GhostKnowledge::topSectionIds (const juce::String& question, i
             break;
         if (item.first > 0)
             out.add (item.second);
-    }
-    return out;
-}
-
-juce::String GhostKnowledge::allSectionsText()
-{
-    juce::String out;
-    for (int i = 0; i < sectionCount(); ++i)
-    {
-        const auto& section = knowledgeSections[static_cast<size_t> (i)];
-        out << section.id << ": " << section.title << " — " << section.answer << "\n";
     }
     return out;
 }
