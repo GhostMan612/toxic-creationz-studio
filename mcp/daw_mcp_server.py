@@ -8,6 +8,7 @@ DAW's native DawIpcServer on 127.0.0.1:9450. Start the DAW first, then run:
 """
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -1086,7 +1087,14 @@ async def generate_vo_line(
     """Generate a line with a local clone model and import the WAV into the DAW."""
     from voice_clone_worker import generate_voice_line
 
-    output = f"vo_{voice_id}_{abs(hash(text)) % 100000}.wav"
+    # Audit C-08: deterministic filename. Python's built-in string hash is
+    # salted per process, so the same voice + text produced a different
+    # filename on every MCP server restart (and % 100000 could silently
+    # overwrite on collision). SHA-256 of the text keeps the
+    # vo_{voice_id}_*.wav shape while making the name reproducible across
+    # restarts.
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    output = f"vo_{voice_id}_{digest}.wav"
     result = await asyncio.to_thread(
         generate_voice_line, voice_id, text, output, emotion)
     if result.get("status") != "ok":

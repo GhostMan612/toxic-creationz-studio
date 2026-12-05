@@ -949,11 +949,11 @@ MainComponent::MainComponent()
         tab->setClickingTogglesState (true);
         addAndMakeVisible (tab);
     }
-    gameForgePlaceholder.setClickingTogglesState (true);
-    gameForgePlaceholder.setToggleState (false, juce::dontSendNotification);
-    gameForgePlaceholder.onClick = [this]
+    gameForgeToggleButton.setClickingTogglesState (true);
+    gameForgeToggleButton.setToggleState (false, juce::dontSendNotification);
+    gameForgeToggleButton.onClick = [this]
     {
-        gameForgeComponent.setVisible (gameForgePlaceholder.getToggleState());
+        gameForgeComponent.setVisible (gameForgeToggleButton.getToggleState());
         resized();
         saveLayoutState();
     };
@@ -1005,11 +1005,11 @@ MainComponent::MainComponent()
             && bgmGeneratorComponent.onBgmGenerated)
             bgmGeneratorComponent.onBgmGenerated (static_cast<int> (parsed["result"]["total_notes"]));
     };
-    rpgBoardPlaceholder.setClickingTogglesState (true);
-    rpgBoardPlaceholder.setToggleState (false, juce::dontSendNotification);
-    rpgBoardPlaceholder.onClick = [this]
+    rpgBoardToggleButton.setClickingTogglesState (true);
+    rpgBoardToggleButton.setToggleState (false, juce::dontSendNotification);
+    rpgBoardToggleButton.onClick = [this]
     {
-        rpgSoundboardComponent.setVisible (rpgBoardPlaceholder.getToggleState());
+        rpgSoundboardComponent.setVisible (rpgBoardToggleButton.getToggleState());
         rpgSoundboardComponent.setEdit (edit.get());
         ghostTutorComponent.setEdit (edit.get());
         resized();
@@ -1035,8 +1035,8 @@ MainComponent::MainComponent()
         if (uiSoundService.loadCustomSlot (slot, wavFile))
             uiSoundService.playCustomSlot (slot);
     };
-    addAndMakeVisible (gameForgePlaceholder);
-    addAndMakeVisible (rpgBoardPlaceholder);
+    addAndMakeVisible (gameForgeToggleButton);
+    addAndMakeVisible (rpgBoardToggleButton);
 
     ghostToggleButton.setClickingTogglesState (true);
     ghostToggleButton.setToggleState (false, juce::dontSendNotification);
@@ -1126,7 +1126,7 @@ MainComponent::MainComponent()
     workspaceSwipeListener = std::make_unique<WorkspaceSwipeListener> (*this);
     workspaceSwipeBar.addMouseListener (workspaceSwipeListener.get(), false);
     for (auto* wsBtn : { &studioWorkspaceButton, &rackWorkspaceButton, &voWorkspaceButton,
-                         &gameForgePlaceholder, &rpgBoardPlaceholder, &ghostToggleButton,
+                         &gameForgeToggleButton, &rpgBoardToggleButton, &ghostToggleButton,
                          &guitarTabToggleButton, &mixCdToggleButton, &stepsToggleButton })
     {
         wsBtn->addMouseListener (workspaceSwipeListener.get(), false);
@@ -1437,8 +1437,8 @@ tcs::ui::LayoutState MainComponent::captureLayoutState() const
     st.panelVisible["keys"]       = keysToggleButton.getToggleState();
     st.panelVisible["waveEditor"] = waveEditorToggleButton.getToggleState();
     st.panelVisible["voBooth"]    = voBoothToggleButton.getToggleState();
-    st.panelVisible["gameForge"]  = gameForgePlaceholder.getToggleState();
-    st.panelVisible["rpgBoard"]   = rpgBoardPlaceholder.getToggleState();
+    st.panelVisible["gameForge"]  = gameForgeToggleButton.getToggleState();
+    st.panelVisible["rpgBoard"]   = rpgBoardToggleButton.getToggleState();
     st.panelVisible["ghost"]      = ghostToggleButton.getToggleState();
     st.panelVisible["guitarTab"]  = guitarTabToggleButton.getToggleState();
     st.panelVisible["mixCd"]      = mixCdToggleButton.getToggleState();
@@ -1498,8 +1498,8 @@ void MainComponent::applyLayoutState (const tcs::ui::LayoutState& state)
     if (auto it = state.panelVisible.find ("waveEditor"); it != state.panelVisible.end())
         waveEditorToggleButton.setToggleState (it->second, juce::dontSendNotification);
     applyVis ("voBooth", voBoothToggleButton, scriptPrompter);
-    applyVis ("gameForge", gameForgePlaceholder, gameForgeComponent);
-    applyVis ("rpgBoard", rpgBoardPlaceholder, rpgSoundboardComponent);
+    applyVis ("gameForge", gameForgeToggleButton, gameForgeComponent);
+    applyVis ("rpgBoard", rpgBoardToggleButton, rpgSoundboardComponent);
     applyVis ("ghost", ghostToggleButton, ghostTutorComponent);
     applyVis ("guitarTab", guitarTabToggleButton, guitarTabRoll);
     applyVis ("mixCd", mixCdToggleButton, mixCdBlenderComponent);
@@ -1741,7 +1741,7 @@ MainComponent::~MainComponent()
     {
         workspaceSwipeBar.removeMouseListener (workspaceSwipeListener.get());
         for (auto* wsBtn : { &studioWorkspaceButton, &rackWorkspaceButton, &voWorkspaceButton,
-                             &gameForgePlaceholder, &rpgBoardPlaceholder, &ghostToggleButton,
+                             &gameForgeToggleButton, &rpgBoardToggleButton, &ghostToggleButton,
                              &guitarTabToggleButton, &mixCdToggleButton, &stepsToggleButton })
         {
             wsBtn->removeMouseListener (workspaceSwipeListener.get());
@@ -2701,8 +2701,8 @@ void MainComponent::resized()
         addRowItem (workspaceRow, studioWorkspaceButton, 70);
         addRowItem (workspaceRow, rackWorkspaceButton, 104);
         addRowItem (workspaceRow, voWorkspaceButton, 112);
-        addRowItem (workspaceRow, gameForgePlaceholder, 118);
-        addRowItem (workspaceRow, rpgBoardPlaceholder, 104);
+        addRowItem (workspaceRow, gameForgeToggleButton, 118);
+        addRowItem (workspaceRow, rpgBoardToggleButton, 104);
         addRowItem (workspaceRow, ghostToggleButton, 52);
         addRowItem (workspaceRow, guitarTabToggleButton, 86);
         addRowItem (workspaceRow, mixCdToggleButton, 62);
@@ -2799,7 +2799,7 @@ void MainComponent::resized()
 
         const auto wsBounds = layoutFlowGroup ({
             { &studioWorkspaceButton, 70 }, { &rackWorkspaceButton, 104 }, { &voWorkspaceButton, 112 },
-            { &gameForgePlaceholder, 118 }, { &rpgBoardPlaceholder, 104 }, { &ghostToggleButton, 52 },
+            { &gameForgeToggleButton, 118 }, { &rpgBoardToggleButton, 104 }, { &ghostToggleButton, 52 },
             { &guitarTabToggleButton, 86 }, { &mixCdToggleButton, 62 }, { &stepsToggleButton, 58 }
         });
         workspaceSwipeBar.setBounds (wsBounds);

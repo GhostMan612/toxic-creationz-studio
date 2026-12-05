@@ -288,8 +288,8 @@ private:
     juce::TextButton studioWorkspaceButton { "Studio" };
     juce::TextButton rackWorkspaceButton   { "Modular Rack" };
     juce::TextButton voWorkspaceButton     { "VO Booth Suite" };
-    juce::TextButton gameForgePlaceholder  { "Game Forge" };
-    juce::TextButton rpgBoardPlaceholder   { "RPG Board" };
+    juce::TextButton gameForgeToggleButton  { "Game Forge" };
+    juce::TextButton rpgBoardToggleButton   { "RPG Board" };
     juce::TextButton ghostToggleButton     { "GHOST" };
     juce::TextButton mixCdToggleButton     { "MixCD" };
     juce::TextButton stepsToggleButton     { "Steps" };

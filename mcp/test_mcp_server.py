@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
 import json
 import os
@@ -1754,6 +1755,285 @@ class McpWorkerTests(unittest.TestCase):
         )[1].split(")", 1)[0]
         for module in _GUI_MODULES:
             self.assertNotIn(module, core_link_block)
+
+    # Audit D7: wrapper tests for the 12 MCP tools that previously had zero
+    # coverage as wrappers. Each follows the existing pattern: mock
+    # send_daw_rpc (or the local worker for non-RPC tools), assert the exact
+    # RPC method name, payload, and timeout.
+
+    def test_get_session_state_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"bpm": 120.0, "is_playing": False, "tracks": []})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.get_session_state())
+
+        self.assertEqual(res["bpm"], 120.0)
+        mock_rpc.assert_awaited_once_with("daw.get_state")
+
+    def test_write_piano_roll_notes_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 1, "notes_written": 2})
+        notes = [
+            srv.MidiNote(pitch=60, start_beat=0.0, length_beats=1.0, velocity=100),
+            srv.MidiNote(pitch=64, start_beat=1.0, length_beats=0.5, velocity=90),
+        ]
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.write_piano_roll_notes(1, notes, clip_name="Lead"))
+
+        self.assertEqual(res["notes_written"], 2)
+        mock_rpc.assert_awaited_once_with(
+            "midi.add_notes",
+            {
+                "track_index": 1,
+                "clip_name": "Lead",
+                "notes": [
+                    {"pitch": 60, "start_beat": 0.0, "length_beats": 1.0, "velocity": 100},
+                    {"pitch": 64, "start_beat": 1.0, "length_beats": 0.5, "velocity": 90},
+                ],
+            },
+        )
+
+    def test_get_piano_roll_notes_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 0, "notes": []})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.get_piano_roll_notes(0, start_beat=2.0, end_beat=8.0))
+
+        self.assertEqual(res["notes"], [])
+        mock_rpc.assert_awaited_once_with(
+            "midi.get_notes",
+            {"track_index": 0, "start_beat": 2.0, "end_beat": 8.0},
+        )
+
+    def test_process_audio_clip_tool_clamps_range(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 2, "clip_index": 1, "operation": "normalize"})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(
+                srv.process_audio_clip(2, operation="normalize", clip_index=1, start_norm=-0.5, end_norm=1.5)
+            )
+
+        self.assertEqual(res["operation"], "normalize")
+        mock_rpc.assert_awaited_once_with(
+            "audio.process_clip",
+            {
+                "track_index": 2,
+                "clip_index": 1,
+                "operation": "normalize",
+                "start_norm": 0.0,
+                "end_norm": 1.0,
+            },
+        )
+
+    def test_get_modular_racks_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"racks": []})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.get_modular_racks())
+
+        self.assertEqual(res["racks"], [])
+        mock_rpc.assert_awaited_once_with("rack.get_state")
+
+    def test_patch_modular_rack_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"patched": True})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.patch_modular_rack("connect", 1, 0, 2, 1, rack_index=1))
+
+        self.assertTrue(res["patched"])
+        mock_rpc.assert_awaited_once_with(
+            "rack.patch",
+            {
+                "rack_index": 1,
+                "action": "connect",
+                "source_id": 1,
+                "source_pin": 0,
+                "dest_id": 2,
+                "dest_pin": 1,
+            },
+        )
+
+    def test_import_audio_stem_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 1, "clip_name": "Vox"})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(
+                srv.import_audio_stem(
+                    1, "/tmp/stem.wav", start_beat=-1.0, length_beats=8.0,
+                    clip_name="Vox", auto_tempo=True, pitch_shift=2.0,
+                )
+            )
+
+        self.assertEqual(res["clip_name"], "Vox")
+        mock_rpc.assert_awaited_once_with(
+            "audio.import_file",
+            {
+                "track_index": 1,
+                "file_path": "/tmp/stem.wav",
+                "start_beat": 0.0,
+                "auto_tempo": True,
+                "pitch_shift": 2.0,
+                "length_beats": 8.0,
+                "clip_name": "Vox",
+            },
+        )
+
+    def test_import_audio_stem_tool_omits_empty_optionals(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 0, "clip_name": ""})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            asyncio.run(srv.import_audio_stem(0, "a.wav"))
+
+        mock_rpc.assert_awaited_once_with(
+            "audio.import_file",
+            {
+                "track_index": 0,
+                "file_path": "a.wav",
+                "start_beat": 0.0,
+                "auto_tempo": False,
+                "pitch_shift": 0.0,
+            },
+        )
+
+    def test_export_master_wav_tool_uses_60s_timeout(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"output_file": "/tmp/master.wav"})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.export_master_wav("/tmp/master.wav", start_beat=-2.0, end_beat=64.0))
+
+        self.assertEqual(res["output_file"], "/tmp/master.wav")
+        mock_rpc.assert_awaited_once_with(
+            "audio.export_wav",
+            {"output_path": "/tmp/master.wav", "start_beat": 0.0, "end_beat": 64.0},
+            timeout=60.0,
+        )
+
+    def test_identify_audio_clip_tool_direct_file(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock()
+        fake_ident = {"instrument": "piano", "key": "C major", "bpm": 120.0}
+
+        with (
+            patch.object(srv, "send_daw_rpc", mock_rpc),
+            patch("audio_identify_worker.identify_clip", return_value=fake_ident) as mock_ident,
+        ):
+            res = asyncio.run(srv.identify_audio_clip(file_path=" /tmp/clip.wav "))
+
+        self.assertEqual(res["instrument"], "piano")
+        mock_rpc.assert_not_awaited()
+        mock_ident.assert_called_once_with("/tmp/clip.wav")
+
+    def test_identify_audio_clip_tool_resolves_via_daw(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"file_path": "/tmp/from_daw.wav"})
+        fake_ident = {"instrument": "guitar", "key": "A minor", "bpm": 100.0}
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc), patch(
+            "audio_identify_worker.identify_clip", return_value=fake_ident
+        ) as mock_ident:
+            res = asyncio.run(
+                srv.identify_audio_clip(track_index=-2, clip_index=-1, clip_name=" Take ")
+            )
+
+        self.assertEqual(res["instrument"], "guitar")
+        mock_rpc.assert_awaited_once_with(
+            "audio.get_clip_info",
+            {"track_index": 0, "clip_index": 0, "clip_name": "Take"},
+        )
+        mock_ident.assert_called_once_with("/tmp/from_daw.wav")
+
+    def test_identify_audio_clip_tool_requires_file_or_track(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        with self.assertRaises(ValueError):
+            asyncio.run(srv.identify_audio_clip())
+
+    def test_generate_vo_line_tool_deterministic_filename(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 2, "clip_name": "VO"})
+        expected = (
+            "vo_narrator_"
+            + hashlib.sha256("Hello there.".encode("utf-8")).hexdigest()[:12]
+            + ".wav"
+        )
+
+        with (
+            patch.object(srv, "send_daw_rpc", mock_rpc),
+            patch(
+                "voice_clone_worker.generate_voice_line",
+                return_value={"status": "ok", "output_file": expected},
+            ) as mock_gen,
+        ):
+            res = asyncio.run(
+                srv.generate_vo_line("narrator", "Hello there.", track_index=2, emotion="happy")
+            )
+            # Audit C-08: the same voice + text must yield the same filename
+            # on every call (and across restarts), unlike the old salted hash().
+            res2 = asyncio.run(
+                srv.generate_vo_line("narrator", "Hello there.", emotion="happy")
+            )
+
+        self.assertEqual(res["output_file"], expected)
+        self.assertEqual(res2["output_file"], expected)
+        self.assertEqual(mock_gen.call_count, 2)
+        for call in mock_gen.call_args_list:
+            self.assertEqual(
+                call.args, ("narrator", "Hello there.", expected, "happy")
+            )
+        mock_rpc.assert_awaited_once_with(
+            "audio.import_file", {"file_path": expected, "track_index": 2}
+        )
+
+    def test_generate_vo_line_tool_failure_skips_import(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock()
+
+        with (
+            patch.object(srv, "send_daw_rpc", mock_rpc),
+            patch(
+                "voice_clone_worker.generate_voice_line",
+                return_value={"status": "error", "error": "no voice print"},
+            ),
+        ):
+            res = asyncio.run(srv.generate_vo_line("narrator", "Hello there.", track_index=2))
+
+        self.assertEqual(res["status"], "error")
+        mock_rpc.assert_not_awaited()
+
+    def test_ask_hybrid_brain_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        with patch(
+            "llm_router.route_chat",
+            return_value={"answer": "Use a compressor.", "tier": "fast"},
+        ) as mock_route:
+            res = asyncio.run(
+                srv.ask_hybrid_brain("Explain sidechaining", task_tier="fast", config_path="/tmp/cfg.json")
+            )
+
+        self.assertEqual(res["answer"], "Use a compressor.")
+        mock_route.assert_called_once_with("Explain sidechaining", "fast", None, "/tmp/cfg.json")
+
+    def test_grade_vo_academy_quiz_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        fake_grade = {"id": "acx_peak", "correct": True, "explanation": "ACX peaks at -3 dB."}
+
+        with patch(
+            "vo_academy_worker.grade_vo_quiz", return_value=fake_grade
+        ) as mock_grade:
+            res = asyncio.run(srv.grade_vo_academy_quiz("acx_peak", 2))
+
+        self.assertTrue(res["correct"])
+        mock_grade.assert_called_once_with("acx_peak", 2)
 
 
 if __name__ == "__main__":
