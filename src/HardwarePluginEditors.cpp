@@ -430,6 +430,10 @@ void VintageSamplerEditor::paint (juce::Graphics& g)
     const auto bounds = juce::Rectangle<float> (460.0f, 168.0f, 160.0f, 92.0f);
     g.setColour (juce::Colour (0xff0b0e13));
     g.fillRoundedRectangle (bounds, 3.0f);
+
+    // A-M1: paint() runs on the message thread, as do the Load WAV / Reset
+    // paths, so they serialize naturally — the plain buffer reference is
+    // safe here; only the audio thread needs the suspend protocol.
     const auto& buffer = sampler->getSampleBufferForPreview();
     if (buffer.getNumSamples() <= 0)
         return;
