@@ -68,7 +68,6 @@ private:
     ScriptState state;
     bool warmupActive = false;
     double warmupStartedSec = 0.0;
-    double lineStartSec = 0.0;
     int scrollLine = 0;
     std::atomic<bool> monitorAdrEnabled { false };
     std::atomic<double> monitorLineStartSec { 0.0 };

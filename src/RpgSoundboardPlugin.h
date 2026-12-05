@@ -139,9 +139,9 @@ public:
 
     void initialise (const te::PluginInitialisationInfo& info) override
     {
-        sampleRate = std::max (8000.0, info.sampleRate);
+        clampedSampleRate = std::max (8000.0, info.sampleRate);
         phase = 0.0;
-        rng = 0x9e3779b9u ^ static_cast<std::uint32_t> (static_cast<std::int64_t> (sampleRate));
+        rng = 0x9e3779b9u ^ static_cast<std::uint32_t> (static_cast<std::int64_t> (clampedSampleRate));
         fadePos = 1.0;
         activeBiome = parseBiome (biomeValue.get());
         biomeIndex.store (activeBiome, std::memory_order_relaxed);
@@ -233,8 +233,8 @@ public:
         const float sfxGain = juce::jlimit (0.0f, 1.0f, sfxParam->getCurrentValue());
         const float mood = getMoodIntensity();
         const float crossfadeSec = juce::jlimit (0.5f, 5.0f, crossfadeParam->getCurrentValue());
-        const double fadeStep = 1.0 / (static_cast<double> (crossfadeSec) * sampleRate);
-        const double dt = 1.0 / sampleRate;
+        const double fadeStep = 1.0 / (static_cast<double> (crossfadeSec) * clampedSampleRate);
+        const double dt = 1.0 / clampedSampleRate;
         const float moodDrive = 0.35f + 0.85f * mood;
         const float ceiling = juce::Decibels::decibelsToGain (
             juce::jlimit (-24.0f, 0.0f, ceilingParam->getCurrentValue()));
@@ -287,7 +287,7 @@ public:
                 voice.age += dt;
             }
 
-            phase += juce::MathConstants<double>::twoPi * 110.0 / sampleRate;
+            phase += juce::MathConstants<double>::twoPi * 110.0 / clampedSampleRate;
             sample += static_cast<float> (std::sin (phase)) * 0.015f * mood;
             const float limited = juce::jlimit (-ceiling, ceiling,
                 ceiling * std::tanh (sample / std::max (0.05f, ceiling)));
@@ -384,7 +384,7 @@ private:
     std::atomic<std::uint32_t> triggerMask { 0 };
     std::atomic<int> biomeIndex { 0 };
     Voice voices[numVoices];
-    double sampleRate = 44100.0;
+    double clampedSampleRate = 44100.0;
     double phase = 0.0;
     double fadePos = 1.0;
     std::uint32_t rng = 0x9e3779b9u;

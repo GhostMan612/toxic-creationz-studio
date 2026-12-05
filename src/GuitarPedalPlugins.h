@@ -60,7 +60,7 @@ public:
 
     void initialise (const te::PluginInitialisationInfo& info) override
     {
-        sampleRate = std::max (8000.0, info.sampleRate);
+        clampedSampleRate = std::max (8000.0, info.sampleRate);
         lpfL = lpfR = 0.0f;
         isReady = true;
     }
@@ -90,7 +90,7 @@ public:
         const float drv = driveParam->getCurrentValue();
         const float hz  = juce::jlimit (400.0f, 12000.0f, toneParam->getCurrentValue());
         const float lvl = levelParam->getCurrentValue();
-        const float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * static_cast<double> (hz) / sampleRate));
+        const float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * static_cast<double> (hz) / clampedSampleRate));
 
         float* chL = fc.destBuffer->getWritePointer (0, fc.bufferStartSample);
         float* chR = (fc.destBuffer->getNumChannels() >= 2) ? fc.destBuffer->getWritePointer (1, fc.bufferStartSample) : nullptr;
@@ -114,7 +114,7 @@ public:
     juce::CachedValue<float> driveValue, toneValue, levelValue;
 
 private:
-    double sampleRate = 44100.0;
+    double clampedSampleRate = 44100.0;
     float lpfL = 0.0f, lpfR = 0.0f;
     bool isReady = false;
 
@@ -173,8 +173,8 @@ public:
 
     void initialise (const te::PluginInitialisationInfo& info) override
     {
-        sampleRate = std::max (8000.0, info.sampleRate);
-        ringSize = static_cast<size_t> (std::max (128, static_cast<int> (sampleRate * 0.05) + 16));
+        clampedSampleRate = std::max (8000.0, info.sampleRate);
+        ringSize = static_cast<size_t> (std::max (128, static_cast<int> (clampedSampleRate * 0.05) + 16));
         ringL.assign (ringSize, 0.0f);
         ringR.assign (ringSize, 0.0f);
         writePos = 0;
@@ -219,11 +219,11 @@ public:
             ringL[writePos] = inL;
             ringR[writePos] = inR;
 
-            lfoPhase += rateHz / sampleRate;
+            lfoPhase += rateHz / clampedSampleRate;
             if (lfoPhase >= 1.0) lfoPhase -= 1.0;
 
-            const double delL = sampleRate * (0.012 + depthMs * std::sin (lfoPhase * juce::MathConstants<double>::twoPi));
-            const double delR = sampleRate * (0.012 + depthMs * std::cos (lfoPhase * juce::MathConstants<double>::twoPi));
+            const double delL = clampedSampleRate * (0.012 + depthMs * std::sin (lfoPhase * juce::MathConstants<double>::twoPi));
+            const double delR = clampedSampleRate * (0.012 + depthMs * std::cos (lfoPhase * juce::MathConstants<double>::twoPi));
 
             auto readTap = [this] (const std::vector<float>& buf, double delaySamp) -> float
             {
@@ -248,7 +248,7 @@ public:
     juce::CachedValue<float> rateValue, depthValue, mixValue;
 
 private:
-    double sampleRate = 44100.0;
+    double clampedSampleRate = 44100.0;
     std::vector<float> ringL, ringR;
     size_t ringSize = 0, writePos = 0;
     double lfoPhase = 0.0;
@@ -308,8 +308,8 @@ public:
 
     void initialise (const te::PluginInitialisationInfo& info) override
     {
-        sampleRate = std::max (8000.0, info.sampleRate);
-        ringSize = static_cast<size_t> (std::max (256, static_cast<int> (sampleRate * 1.1) + 16));
+        clampedSampleRate = std::max (8000.0, info.sampleRate);
+        ringSize = static_cast<size_t> (std::max (256, static_cast<int> (clampedSampleRate * 1.1) + 16));
         ringL.assign (ringSize, 0.0f);
         ringR.assign (ringSize, 0.0f);
         writePos = 0;
@@ -340,7 +340,7 @@ public:
 
         const size_t delaySamp = static_cast<size_t> (juce::jlimit (
             1, static_cast<int> (ringSize - 2),
-            static_cast<int> (static_cast<double> (timeMsParam->getCurrentValue()) * 0.001 * sampleRate)));
+            static_cast<int> (static_cast<double> (timeMsParam->getCurrentValue()) * 0.001 * clampedSampleRate)));
         const float fb  = juce::jlimit (0.0f, 0.88f, feedbackParam->getCurrentValue());
         const float wet = juce::jlimit (0.0f, 1.0f, mixParam->getCurrentValue());
         const float dry = 1.0f - wet;
@@ -371,7 +371,7 @@ public:
     juce::CachedValue<float> timeMsValue, feedbackValue, mixValue;
 
 private:
-    double sampleRate = 44100.0;
+    double clampedSampleRate = 44100.0;
     std::vector<float> ringL, ringR;
     size_t ringSize = 0, writePos = 0;
 
@@ -534,7 +534,7 @@ public:
 
     void initialise (const te::PluginInitialisationInfo& info) override
     {
-        sampleRate = std::max (8000.0, info.sampleRate);
+        clampedSampleRate = std::max (8000.0, info.sampleRate);
         hpL = hpR = lpL = lpR = 0.0f;
         isReady = true;
     }
@@ -561,8 +561,8 @@ public:
             || fc.bufferStartSample < 0 || fc.bufferStartSample + fc.bufferNumSamples > fc.destBuffer->getNumSamples())
             return;
 
-        const float hpAlpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * static_cast<double> (lowCutParam->getCurrentValue()) / sampleRate));
-        const float lpAlpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * static_cast<double> (highCutParam->getCurrentValue()) / sampleRate));
+        const float hpAlpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * static_cast<double> (lowCutParam->getCurrentValue()) / clampedSampleRate));
+        const float lpAlpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * static_cast<double> (highCutParam->getCurrentValue()) / clampedSampleRate));
         const float pres = 1.0f + 0.35f * presenceParam->getCurrentValue();
 
         float* chL = fc.destBuffer->getWritePointer (0, fc.bufferStartSample);
@@ -589,7 +589,7 @@ public:
     juce::CachedValue<float> lowCutValue, highCutValue, presenceValue;
 
 private:
-    double sampleRate = 44100.0;
+    double clampedSampleRate = 44100.0;
     float hpL = 0.0f, hpR = 0.0f, lpL = 0.0f, lpR = 0.0f;
     bool isReady = false;
 

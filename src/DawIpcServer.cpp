@@ -3396,7 +3396,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
 
         for (int i = 0; i < stems->size() && i < tracks.size(); ++i)
         {
-            const auto& item = stems->getReference (static_cast<size_t> (i));
+            const auto& item = stems->getReference (i);
             if (! item.isObject())
                 continue;
             const auto name = item.getProperty ("name", "Stem " + juce::String (i + 1)).toString();
@@ -3408,7 +3408,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             double duration = 4.0;
             std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
             if (reader != nullptr && reader->sampleRate > 0.0)
-                duration = reader->lengthInSamples / reader->sampleRate;
+                duration = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
 
             const double startBeat = juce::jmax (0.0, static_cast<double> (item.getProperty ("start_beat", 0.0)));
             const auto start = edit->tempoSequence.toTime (tracktion::BeatPosition::fromBeats (startBeat));

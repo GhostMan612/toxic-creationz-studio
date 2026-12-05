@@ -42,7 +42,7 @@ namespace
         {
             const float t = static_cast<float> (i) / 16.0f;
             const float u = 1.0f - t;
-            out.samples[i] = a * (u * u * u) + c1 * (3.0f * u * u * t)
+            out.samples[static_cast<size_t> (i)] = a * (u * u * u) + c1 * (3.0f * u * u * t)
                            + c2 * (3.0f * u * t * t) + b * (t * t * t);
         }
         return out;
@@ -1233,7 +1233,7 @@ void ModularRackComponent::NodeView::paint (juce::Graphics& g)
     // Rack-ear screw heads on left/right edges.
     for (int sx = 0; sx < 2; ++sx)
     {
-        const auto screw = juce::Rectangle<float> (4.0f + sx * (getWidth() - 12.0f), 4.0f, 5.0f, 5.0f);
+        const auto screw = juce::Rectangle<float> (4.0f + static_cast<float> (sx) * (static_cast<float> (getWidth()) - 12.0f), 4.0f, 5.0f, 5.0f);
         g.setColour (juce::Colour (0xff64748b));
         g.fillEllipse (screw);
         g.setColour (juce::Colour (0xff1a1e24));

@@ -708,11 +708,11 @@ void ArrangementView::paint (juce::Graphics& g)
                     {
                         const double relStart = note->getStartBeat().inBeats() / clipLenBeats;
                         const double relLen   = note->getLengthBeats().inBeats() / clipLenBeats;
-                        const float normPitch = juce::jlimit (0.0f, 1.0f, (note->getNoteNumber() - 36) / 48.0f);
+                        const float normPitch = juce::jlimit (0.0f, 1.0f, static_cast<float> (note->getNoteNumber() - 36) / 48.0f);
 
                         const int nx = clipRect.getX() + 4 + static_cast<int> (relStart * (clipRect.getWidth() - 8));
                         const int nw = std::max (2, static_cast<int> (relLen * (clipRect.getWidth() - 8)));
-                        const int ny = clipRect.getBottom() - 6 - static_cast<int> (normPitch * (clipRect.getHeight() - 24));
+                        const int ny = clipRect.getBottom() - 6 - static_cast<int> (normPitch * static_cast<float> (clipRect.getHeight() - 24));
                         g.fillRect (nx, ny, nw, 2);
                     }
                 }

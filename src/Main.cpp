@@ -26,6 +26,7 @@
 #include "VocalSpecAnalyzer.h"
 
 #include <algorithm>
+#include <bit>
 #include <bitset>
 #include <chrono>
 #include <cmath>
@@ -140,7 +141,7 @@ int MainComponent::runHeadlessSmokeTest()
     }
 
     if (static_cast<int> (te::getAudioTracks (*app.edit).size()) != tracksBefore
-        || app.edit->tempoSequence.getTempo (0)->getBpm() != bpmBefore)
+        || std::abs (app.edit->tempoSequence.getTempo (0)->getBpm() - bpmBefore) > 1e-9)
     {
         std::cerr << "[SMOKE_TEST] FAIL: failed open disturbed the active Edit" << std::endl;
         return 1;
@@ -249,7 +250,7 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
 
-        if (app.edit->tempoSequence.getTempo (0)->getBpm() != 124.0)
+        if (std::abs (app.edit->tempoSequence.getTempo (0)->getBpm() - 124.0) > 1e-9)
         {
             std::cerr << "[SMOKE_TEST] FAIL: BPM was not restored by undo, got "
                       << app.edit->tempoSequence.getTempo (0)->getBpm() << std::endl;
@@ -2918,7 +2919,10 @@ int MainComponent::runHeadlessSmokeTest()
             int repeats = 0;
 
             for (int i = 1; i < 300; ++i)
-                if (sampleOut.getSample (0, i) == sampleOut.getSample (0, i - 1))
+                // Bit-exact equality is the semantic here (counting held
+                // samples); std::bit_cast compares without tripping -Wfloat-equal.
+                if (std::bit_cast<std::uint32_t> (sampleOut.getSample (0, i))
+                    == std::bit_cast<std::uint32_t> (sampleOut.getSample (0, i - 1)))
                     ++repeats;
 
             if (sampleOut.getRMSLevel (0, 0, blockN) <= 1e-3f || repeats < 20
@@ -5078,7 +5082,7 @@ int MainComponent::runHeadlessSmokeTest()
             drumFace->syncFromPlayheadBeats (beat, true);
             tapeFace->syncFromPlayheadBeats (beat, true);
             if (drumFace->getActiveStep() >= 0)
-                seenSteps.set (drumFace->getActiveStep());
+                seenSteps.set (static_cast<size_t> (drumFace->getActiveStep()));
         }
         const float angleWhilePlaying = tapeFace->getReelAngle();
         tapeFace->syncFromPlayheadBeats (9.0, false);
@@ -5121,7 +5125,10 @@ int MainComponent::runHeadlessSmokeTest()
                           && first.getNumSamples() > 0
                           && static_cast<double> (first.getNumSamples()) / 44100.0 < 0.15;
         for (int i = 0; deterministic && i < first.getNumSamples(); ++i)
-            if (first.getSample (0, i) != second.getSample (0, i))
+            // Bit-exact determinism check; std::bit_cast compares without
+            // tripping -Wfloat-equal.
+            if (std::bit_cast<std::uint32_t> (first.getSample (0, i))
+                != std::bit_cast<std::uint32_t> (second.getSample (0, i)))
                 deterministic = false;
         if (! deterministic || first.getRMSLevel (0, 0, first.getNumSamples()) <= 1.0e-5f)
         {
@@ -5228,9 +5235,12 @@ int MainComponent::runHeadlessSmokeTest()
         {
             PluginLinksComponent panel;
             panel.setSize (640, 460);
-            if (panel.getWidth() != 640 || panel.getHeight() != 460 || ! panel.areAllButtonsVisible())
+            // setSize() drives resized(), which lays out the eight row buttons;
+            // a plain Component size check would be tautological, so assert the
+            // layout result instead: every row button must have non-zero bounds.
+            if (! panel.areAllButtonsVisible())
             {
-                std::cerr << "[SMOKE_TEST] FAIL: WO-031 panel size or hidden row button" << std::endl;
+                std::cerr << "[SMOKE_TEST] FAIL: WO-031 hidden row button" << std::endl;
                 return 1;
             }
         }
@@ -5245,9 +5255,19 @@ int MainComponent::runHeadlessSmokeTest()
         {
             AiBrainSettingsComponent panel;
             panel.setSize (520, 300);
-            if (panel.getWidth() != 520 || panel.getHeight() != 300)
+            // setSize() drives resized(), which lays out every field row; a plain
+            // Component size check would be tautological, so assert the layout
+            // result instead: every child control must have non-zero bounds.
+            bool allChildrenLaidOut = panel.getNumChildComponents() > 0;
+            for (int i = 0; i < panel.getNumChildComponents(); ++i)
             {
-                std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain panel size mismatch" << std::endl;
+                const auto* child = panel.getChildComponent (i);
+                if (child == nullptr || child->getBounds().isEmpty() || ! child->isVisible())
+                    allChildrenLaidOut = false;
+            }
+            if (! allChildrenLaidOut)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain panel child not laid out" << std::endl;
                 return 1;
             }
         }

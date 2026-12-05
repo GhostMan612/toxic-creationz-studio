@@ -229,7 +229,9 @@ private:
                 {
                     const float beep = tcs::vo::AdrCueGenerator::getMonitorSample (
                         startCursorSec + static_cast<double> (i) * dt, snap.lineStartSec, snap.config);
-                    if (beep != 0.0f)
+                    // Exact-zero test would trip -Wfloat-equal; a 1e-6f epsilon
+                    // is inaudible here and keeps the "cue is silent" meaning.
+                    if (std::abs (beep) > 1e-6f)
                         for (int ch = 0; ch < numOutputs; ++ch)
                             if (outputs[ch] != nullptr)
                                 outputs[ch][i] += beep;

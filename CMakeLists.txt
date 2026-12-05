@@ -29,19 +29,81 @@ endif()
 
 #-------------------------------------------------------------------------------
 # Compiler flags: MSVC-only switches stay inside if(MSVC); GCC/Clang get the
-# equivalent warnings + PIC in the non-MSVC branch. Flags are applied per target
-# so the vendored JUCE/Tracktion trees keep their own warning policy.
+# equivalent warnings + PIC in the non-MSVC branch. Warnings are errors in
+# TCS code on every compiler (audit D3): /WX for MSVC, -Werror for GCC/Clang
+# (see TCS_OWN_CXX_SOURCES below). No warning class is suppressed in TCS
+# code (audit D2): an unused-parameter warning is a build failure, not
+# something to silence.
+#
+# SCOPE (audit D3, round-2 repair): -Werror is deliberately NOT target-wide
+# on GCC/Clang. JUCE/Tracktion module sources compile INTO the consuming
+# target, so they inherit the target's flags — and Linux GCC trips -Werror
+# on vendored code TCS does not own and must not patch:
+#   -Werror=ignored-qualifiers (tracktion_WaveNode.cpp),
+#   -Werror=maybe-uninitialized (tracktion_LaunchHandle.cpp),
+#   -Werror=unknown-pragmas (SoundTouch `#pragma omp parallel`, OpenMP off).
+# So -Wall -Wextra stay target-wide (vendored warnings stay visible) while
+# -Werror applies per-file to TCS's own translation units only, via
+# TCS_OWN_CXX_SOURCES. The old C-only -Wno-error=maybe-uninitialized
+# carve-out for vendored opusfile.c is gone with the target-wide -Werror —
+# it has nothing to carve out from anymore. MSVC keeps /WX target-wide:
+# Windows passed with it, and the vendored code is /W4-clean there.
+# MAINTENANCE: a new TCS .cpp file must be added to TCS_OWN_CXX_SOURCES,
+# or it silently escapes the warnings-as-errors gate.
 #-------------------------------------------------------------------------------
 if(MSVC)
-    set(TCS_PLATFORM_COMPILE_OPTIONS /MP /bigobj /W4 /utf-8)
+    set(TCS_PLATFORM_COMPILE_OPTIONS /MP /bigobj /W4 /utf-8 /WX)
     if(TCS_ENABLE_ASAN)
         list(APPEND TCS_PLATFORM_COMPILE_OPTIONS /fsanitize=address)
     endif()
 else()
-    set(TCS_PLATFORM_COMPILE_OPTIONS -Wall -Wextra -Wno-unused-parameter)
+    set(TCS_PLATFORM_COMPILE_OPTIONS -Wall -Wextra)
     if(UNIX)
         list(APPEND TCS_PLATFORM_COMPILE_OPTIONS -fPIC)
     endif()
+endif()
+
+# TCS's own translation units — the complete union of the .cpp files listed
+# in tcs_core, tcs_core_isolation and AIDAW below. -Werror applies to these
+# files only (see the scope note above); keep this list in sync with the
+# target source lists.
+set(TCS_OWN_CXX_SOURCES
+    src/ArrangementView.cpp
+    src/AudioToMidiTranscriber.cpp
+    src/AutomationManager.cpp
+    src/BgmGeneratorComponent.cpp
+    src/CoreIsolationCheck.cpp
+    src/DawIpcServer.cpp
+    src/DetachablePanelWindow.cpp
+    src/GameAssetExporter.cpp
+    src/GameForgeComponent.cpp
+    src/GhostBrain.cpp
+    src/GhostKnowledge.cpp
+    src/GhostTutorComponent.cpp
+    src/HardwarePluginEditors.cpp
+    src/Main.cpp
+    src/MainComponent.cpp
+    src/MidiKeyboardDock.cpp
+    src/MixCdBlenderComponent.cpp
+    src/MixdownExporter.cpp
+    src/MixerComponent.cpp
+    src/ModularRackComponent.cpp
+    src/MusicTheoryEngine.cpp
+    src/PianoRollComponent.cpp
+    src/PluginLinksComponent.cpp
+    src/PluginPresetManager.cpp
+    src/RecordingManager.cpp
+    src/RiffLibrary.cpp
+    src/RpgSoundboardComponent.cpp
+    src/RpgSoundboardPlugin.cpp
+    src/ScriptPrompterComponent.cpp
+    src/SfxForgeEngine.cpp
+    src/StepSequencerComponent.cpp
+    src/UiSoundService.cpp
+    src/WaveformEditorComponent.cpp
+)
+if(NOT MSVC)
+    set_source_files_properties(${TCS_OWN_CXX_SOURCES} PROPERTIES COMPILE_OPTIONS -Werror)
 endif()
 
 # 1. Add JUCE
@@ -81,6 +143,7 @@ add_library(tcs_core STATIC
     src/FxFingerprintAnalyzer.h
     src/MixCdBlender.h
     src/VocalPitchTunerPlugins.h
+    src/LoudnessMeter.h
 )
 target_include_directories(tcs_core PUBLIC src)
 target_compile_options(tcs_core PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
@@ -214,7 +277,18 @@ if(TCS_BUILD_DESKTOP_APP)
         src/AudioToMidiTranscriber.cpp
         src/PlatformConfig.h
         src/CoreIsolationCheck.h
+        # CoreIsolationCheck.cpp stays listed here (audit D10 correction):
+        # Main.cpp calls tcs::core::getCoreTypeIds(), whose definition lives
+        # in this file, and AIDAW does not link tcs_core_isolation. Removing
+        # it broke the Windows link (LNK2001). Compiling it into both
+        # tcs_core_isolation and AIDAW is intentional: they are separate
+        # link units, so there is no duplicate-symbol problem.
         src/CoreIsolationCheck.cpp
+        # Header-only utilities, listed so IDEs / CMake targets track them
+        # (audit D10): included by AIDAW sources but previously unlisted.
+        src/AdrCueGenerator.h
+        src/LoudnessMeter.h
+        src/VocalSpecAnalyzer.h
     )
 
     target_compile_options(AIDAW PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})

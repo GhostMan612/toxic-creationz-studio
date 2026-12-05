@@ -40,24 +40,74 @@ Copy-Item "mcp\audio_identify_worker.py" (Join-Path $StageDir "mcp\audio_identif
 Copy-Item "mcp\voice_clone_worker.py"    (Join-Path $StageDir "mcp\voice_clone_worker.py")
 Copy-Item "mcp\riff_remixer.py"          (Join-Path $StageDir "mcp\riff_remixer.py")
 Copy-Item "mcp\vo_academy_worker.py"     (Join-Path $StageDir "mcp\vo_academy_worker.py")
-if (Test-Path "README.md") {
-    Copy-Item "README.md" (Join-Path $StageDir "README.md")
+# The three docs are required package contents, exactly like the mcp/ files
+# above: a missing doc fails the package loudly (audit D9) instead of being
+# silently omitted.
+foreach ($doc in @("README.md", "docs\GHOST_KNOWLEDGE.md", "docs\PLUGIN_LINKS.md")) {
+    if (-not (Test-Path $doc)) {
+        throw "Required doc missing, refusing to package: $doc"
+    }
 }
-if (Test-Path "docs\GHOST_KNOWLEDGE.md") {
-    Copy-Item "docs\GHOST_KNOWLEDGE.md" (Join-Path $StageDir "GHOST_KNOWLEDGE.md")
-}
-if (Test-Path "docs\PLUGIN_LINKS.md") {
-    Copy-Item "docs\PLUGIN_LINKS.md" (Join-Path $StageDir "PLUGIN_LINKS.md")
-}
+Copy-Item "README.md" (Join-Path $StageDir "README.md")
+Copy-Item "docs\GHOST_KNOWLEDGE.md" (Join-Path $StageDir "GHOST_KNOWLEDGE.md")
+Copy-Item "docs\PLUGIN_LINKS.md" (Join-Path $StageDir "PLUGIN_LINKS.md")
 
 Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -Force
+
+# Validate the zip against the same gate the brief records for the manual
+# check (audit D9): exactly the 12 expected files, no more and no fewer, and
+# every packaged file's SHA-256 must match its source. Entry names in the zip
+# use forward slashes; directory entries (empty Name) are not files.
+$ExpectedFiles = [ordered]@{
+    "Toxic Creationz Studio.exe"   = $ExePath
+    "mcp/daw_mcp_server.py"        = "mcp\daw_mcp_server.py"
+    "mcp/ai_audio_worker.py"       = "mcp\ai_audio_worker.py"
+    "mcp/llm_router.py"            = "mcp\llm_router.py"
+    "mcp/requirements.txt"         = "mcp\requirements.txt"
+    "mcp/audio_identify_worker.py" = "mcp\audio_identify_worker.py"
+    "mcp/voice_clone_worker.py"    = "mcp\voice_clone_worker.py"
+    "mcp/riff_remixer.py"          = "mcp\riff_remixer.py"
+    "mcp/vo_academy_worker.py"     = "mcp\vo_academy_worker.py"
+    "README.md"                    = "README.md"
+    "GHOST_KNOWLEDGE.md"           = "docs\GHOST_KNOWLEDGE.md"
+    "PLUGIN_LINKS.md"              = "docs\PLUGIN_LINKS.md"
+}
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $Archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $ZipPath).Path)
 try {
-    if ($Archive.Entries.Count -lt 1) { throw "Release zip has no entries: $ZipPath" }
+    $FileEntries = @($Archive.Entries | Where-Object { $_.Name -ne "" })
+    if ($FileEntries.Count -ne $ExpectedFiles.Count) {
+        throw "Release zip has $($FileEntries.Count) files, expected $($ExpectedFiles.Count): $ZipPath"
+    }
+    $Sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($zipName in $ExpectedFiles.Keys) {
+            $entry = $Archive.GetEntry($zipName)
+            if ($null -eq $entry) { throw "Release zip is missing expected file: $zipName" }
+            $entryStream = $entry.Open()
+            try {
+                $zipHash = ([System.BitConverter]::ToString($Sha256.ComputeHash($entryStream))).Replace("-", "").ToLowerInvariant()
+            } finally {
+                $entryStream.Dispose()
+            }
+            $sourceHash = (Get-FileHash -Algorithm SHA256 -Path $ExpectedFiles[$zipName]).Hash.ToLowerInvariant()
+            if ($zipHash -ne $sourceHash) {
+                throw "Release zip file hash mismatch for ${zipName}: packaged $zipHash != source $sourceHash"
+            }
+        }
+        foreach ($entry in $FileEntries) {
+            if (-not $ExpectedFiles.Contains($entry.FullName)) {
+                throw "Release zip contains unexpected file: $($entry.FullName)"
+            }
+        }
+    } finally {
+        $Sha256.Dispose()
+    }
 } finally {
     $Archive.Dispose()
 }
+
+Write-Host "[PACKAGE] Validated $ZipPath (12 files, all SHA-256 hashes match sources)" -ForegroundColor Green
 
 Write-Host "[PACKAGE] Created $ZipPath ($((Get-Item $ZipPath).Length) bytes)" -ForegroundColor Green
