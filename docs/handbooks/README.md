@@ -11,3 +11,17 @@ Corrections, verified in code: Pack 9's workflow pins windows-latest + Visual St
 Decisions for Glenn: D1 signing route (Azure Trusted Signing ~$10/mo vs SignPath free for OSS vs staying unsigned); D2 /MT vs /MD + redist; D3 Inno AppId GUID generation + release.yml adoption (SHA-pinned, windows-2022); D4/D5 are hub-side (see Pathfinder).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/windows-desktop-packaging-master-handbook-notes.md` (922 lines) on Phoenix's side.
+
+# TCS Tracktion Engine AI DAW Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 4 Dec 2026. Keep in repo so any agent working the DAW can read the same source.
+
+- `tcs_tracktion_engine_ai_daw_complete_masterbook_10_44y2.pdf` — TCS Tracktion Engine AI DAW Complete 10-Pack Masterbook, all 10 packs, 21 pp (Engine/Edit/ValueTree; Tracks/Clips/Transport; MIDI/Piano Roll/Theory; Plugins/VST3/Modular Racks; Mixer/Automation/Warping; Real-Time Audio & Lock-Free DSP; Offline Rendering & Stems; FL-Style UI & JUCE 9.0.5; AI Bridge/Reload/ASAN/CI; Master Index & Visual Gallery)
+
+This is a TCS-specific 10-pack — its own set, not a rewrite of the C++/JUCE 4-pack or the JUCE Expanded 6-pack (both live on sibling branches).
+
+Fit here — all 10 packs, first and essentially alone. Pack 3 is the direct spec for the editable 808 step-sequencer candidate (MidiClip/MidiList + te::StepClip + 16-step grid; the sound source already exists — Tr808DrumPlugin + 808 presets — the sequencer UI does not). Pack 9 is the pattern for the thin LAN Web Companion (schema gate + callAsync + localhost-only). The Android/Oboe APK shell candidate has NO coverage in this book or any set.
+
+Corrections, verified in code against current main (c14e19b): DetachablePanelWindow does NOT use setContentNonOwned — the repo uses setContentOwned(new Host(...), false) with addAndMakeVisible(panel); setContentNonOwned appears only in StudioPluginWindow.h (VST3 editor wrapper). Do NOT "fix" the repo to match the book without verifying the Host ownership chain. The 4-step reload sequence (unbindFromEdit / freePlaybackContext / bindToEdit / te::getAllPlugins) is a template, not current code — zero hits in src/; TCS reloads via MainComponent createEmptyEdit / loadEditFromFile. renderToFile is not the repo's render call — MixdownExporter drives te::Renderer::RenderTask. UVR5 is a spec, not a feature (only a models-directory chooser exists). A-M1 is FIXED on current main (suspend protocol in HardwareRackPlugins.h, PRs #24/#26/#27) at the sampler level, NOT by the book's reload sequence — do not re-"fix" it. A-M2: Pack 6 §6.4 gives the detection method the audit lacked (drive applyToBuffer() with dummy buffers in a headless tcs_core_isolation test and count allocations); status on main unverified. Loudness split to trust: -14 LUFS / -1.0 dBTP streaming, -16 LUFS / -1.5 dBTP game SFX/VO — the vault's -16 LUFS target matches the SFX/VO row exactly. Tracktion develop c629312 verified; JUCE 9.0.5 not re-verified from source (submodule uninitialized in this clone). The book calls the FL-style interface "Phase 22"; the repo calls it WO-039 — same shipped work.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/tcs-tracktion-engine-ai-daw-master-handbook-notes.md` (1,235 lines) on Phoenix's side.
