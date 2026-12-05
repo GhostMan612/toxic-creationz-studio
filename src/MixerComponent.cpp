@@ -168,6 +168,23 @@ MixerComponent::ChannelStrip::ChannelStrip (MixerComponent& ownerMixer,
 MixerComponent::ChannelStrip::~ChannelStrip()
 {
     detachMeterClient();
+
+    muteButton.onClick = nullptr;
+    soloButton.onClick = nullptr;
+    armButton.onClick = nullptr;
+    addPluginButton.onClick = nullptr;
+    inputSelector.onChange = nullptr;
+    eqLowSlider.onValueChange = nullptr;
+    eqMidSlider.onValueChange = nullptr;
+    eqHighSlider.onValueChange = nullptr;
+    panSlider.onValueChange = nullptr;
+    volumeSlider.onValueChange = nullptr;
+
+    for (auto& row : pluginSlots)
+    {
+        if (row.openButton != nullptr) row.openButton->onClick = nullptr;
+        if (row.removeButton != nullptr) row.removeButton->onClick = nullptr;
+    }
 }
 
 te::AudioTrack* MixerComponent::ChannelStrip::resolveTrack() const
@@ -827,6 +844,16 @@ MixerComponent::MasterStrip::MasterStrip (MixerComponent& ownerMixer)
 MixerComponent::MasterStrip::~MasterStrip()
 {
     detachMeterClient();
+
+    masterPresetCombo.onChange = nullptr;
+    panSlider.onValueChange = nullptr;
+    volumeSlider.onValueChange = nullptr;
+
+    for (auto& row : pluginSlots)
+    {
+        if (row.openButton != nullptr) row.openButton->onClick = nullptr;
+        if (row.removeButton != nullptr) row.removeButton->onClick = nullptr;
+    }
 }
 
 void MixerComponent::MasterStrip::attachMeterClient (te::Edit* targetEdit)

@@ -867,4 +867,6 @@ public:
 
         UIBehaviour::recreatePluginWindowContentAsync (p);
     }
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StudioUIBehaviour)
 };
