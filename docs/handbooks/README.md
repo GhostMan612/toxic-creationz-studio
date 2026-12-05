@@ -11,3 +11,17 @@ Corrections, verified in code: Pack 9's workflow pins windows-latest + Visual St
 Decisions for Glenn: D1 signing route (Azure Trusted Signing ~$10/mo vs SignPath free for OSS vs staying unsigned); D2 /MT vs /MD + redist; D3 Inno AppId GUID generation + release.yml adoption (SHA-pinned, windows-2022); D4/D5 are hub-side (see Pathfinder).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/windows-desktop-packaging-master-handbook-notes.md` (922 lines) on Phoenix's side.
+
+# Android Audio / Oboe / Whisper Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 4 Dec 2026. Keep in repo so any agent working the DAW can read the same source.
+
+- `android_audio_oboe_whisper_complete_masterbook_12_1mxg.pdf` — Android Audio / Oboe / Whisper Complete 10-Pack Masterbook, all 10 packs, 21 pp (Android Audio Stack & APIs; Oboe C++ Shell & Prefab; Disconnects/Buffers/XRuns; Lock-Free JNI Audio Bridges; Mic/AudioFocus/Foreground; Voice DSP/Resampling/VAD; On-Device whisper.cpp; Playback/Media3/Metronomes; Audio Testing/Latency/CI; Master Index & Visual Gallery)
+
+Fit here: Packs 2 + 4 + Prompt 1 are the WORK ORDER for the Android/Oboe APK shell (WO-040+ candidate, awaiting Glenn's pick — this book is the first handbook coverage for it; the book does not authorize it). The Oboe core boundary already exists — docs/ANDROID_OBOE_PORT.md (WO-020), CMakeLists.txt:25 (TCS_ANDROID_OBOE_DEFINITIONS, JUCE_USE_ANDROID_OBOE=1), PlatformConfig.h resolves the backend to "Oboe" — but the doc states "no first-party Android application sources exist yet": JNI bridge, manifest/Gradle, Oboe callback wiring, touch UI are next-phase work. The doc's 6-item touch-UI/Oboe checklist is the build order. Also Pack 1 (audio stack), Pack 3 (shell recovery + burst tuning), Pack 9 (tcs_core_isolation already exists; audio DSP tests go in it). The book's examples name MemoirForge, not TCS — guidance transfers, package names don't.
+
+Corrections: Oboe pin 1.9.3 is stale — current is 1.11.2 (Nov 23, 2026; 1.11 requires C++17 to build from source). Pack 4's SPSC snippet is partial (push only, no pop, no drain loop) — do not copy verbatim. n_threads = 4 is wrong for the Dimensity 6300 (2x A76 + 6x A55).
+
+Decision for Glenn (D5): Oboe pin 1.11.2 recommended. The shell itself remains his pick.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/android-audio-oboe-whisper-master-handbook-notes.md` (1,377 lines) on Phoenix's side.
