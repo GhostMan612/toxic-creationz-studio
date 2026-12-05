@@ -1756,6 +1756,39 @@ class McpWorkerTests(unittest.TestCase):
         for module in _GUI_MODULES:
             self.assertNotIn(module, core_link_block)
 
+    def test_werror_list_matches_target_sources(self) -> None:
+        """Audit D-DELTA-1 (JUCE Audio lens): TCS_OWN_CXX_SOURCES must stay the
+        exact union of the .cpp files in the tcs_core, tcs_core_isolation and
+        AIDAW target blocks.
+
+        Round-2 scoping made -Werror per-file on GCC/Clang; a .cpp added to a
+        target but not to the list silently escapes the warnings-as-errors
+        gate. That is exactly what happened to RenderProgressWindow.cpp
+        (added by Batch 6 / PR #29, missing from the list on 3159448). This
+        test recomputes the union from CMakeLists.txt itself, so the next
+        added file fails the suite until the list is updated.
+        """
+        repo_root = _MCP_DIR.parent
+        cmake_txt = (repo_root / "CMakeLists.txt").read_text(encoding="utf-8")
+        # Strip CMake comments (# to end of line) so a commented-out path
+        # can't trip the check.
+        uncommented = "\n".join(
+            line.split("#", 1)[0] for line in cmake_txt.splitlines()
+        )
+        listed_block = uncommented.split(
+            "set(TCS_OWN_CXX_SOURCES", 1
+        )[1].split(")", 1)[0]
+        listed = re.findall(r"src/\S+\.cpp", listed_block)
+        self.assertEqual(listed, sorted(listed))
+        # The expected union is every src/*.cpp in the file OUTSIDE the list
+        # block itself, so a stale entry (in the list, in no target) also
+        # fails instead of hiding behind its own listing.
+        without_list = uncommented.replace(
+            "set(TCS_OWN_CXX_SOURCES" + listed_block + ")", ""
+        )
+        expected = sorted(set(re.findall(r"src/\S+\.cpp", without_list)))
+        self.assertEqual(sorted(listed), expected)
+
     # Audit D7: wrapper tests for the 12 MCP tools that previously had zero
     # coverage as wrappers. Each follows the existing pattern: mock
     # send_daw_rpc (or the local worker for non-RPC tools), assert the exact
