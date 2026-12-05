@@ -11,3 +11,15 @@ Corrections, verified in code: Pack 9's workflow pins windows-latest + Visual St
 Decisions for Glenn: D1 signing route (Azure Trusted Signing ~$10/mo vs SignPath free for OSS vs staying unsigned); D2 /MT vs /MD + redist; D3 Inno AppId GUID generation + release.yml adoption (SHA-pinned, windows-2022); D4/D5 are hub-side (see Pathfinder).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/windows-desktop-packaging-master-handbook-notes.md` (922 lines) on Phoenix's side.
+
+## OSS Licensing, Commercial Compliance & SBOM Governance Complete 10-Pack Masterbook
+
+- `oss_licensing_compliance_sbom_complete_masterbook_0_zd9d.pdf` — OSS Licensing, Commercial Compliance & SBOM Governance Complete 10-Pack Masterbook, all 10 packs, 12 pp A4 (Pack 10 first in file order, then Packs 1–9). Packs: 1 License Taxonomy; 2 Copyleft & Linking; 3 AI Model & Weight Terms; 4 Media, Fonts & Maps; 5 Android Attribution; 6 Polyglot Auditing; 7 SBOM Standards (2026); 8 Dual-License & NOTICE; 9 CI License & SBOM Gates; 10 Gallery, Decoder & Index (4 blueprints, 22-row decoder, 4 agent prompts, 10 Golden Rules). Real Title/Subject metadata; Author Gemini; no date/version. Engineering reference, not legal advice — the book says so itself (Pack 1).
+
+Fit here: the JUCE/Tracktion dual-license question is the strongest TCS surface in the program. TCS has NO root LICENSE file (no NOTICE, no THIRD_PARTY_LICENSES; zero SPDX headers in `src/`) — Pack 1's rule ("no license = All Rights Reserved") applies to Glenn's own code here. JUCE 9.0.5 + Tracktion Engine are GPLv3/commercial dual — no commercial-license record visible in the repo.
+
+Corrections, verified in code: C1 — Pack 6 mislabels JUCE/Tracktion as AGPLv3; both are GPLv3/commercial dual (AGPL would trigger source-disclosure obligations on network use; GPLv3 does not — the book overstates the risk for any hosted/online use). C2 — Pack 9's CI workflow as printed violates Glenn's SHA-pin decision (`anchore/sbom-action@v0`, `aquasecurity/trivy-action@master`) and is a fragment (starts at `jobs:` — no `on:`, no `name:`, no checkout step) — do not copy verbatim; re-pin to full 40-char SHAs. C3 — Pack 9's `scanners: "license"` + `severity: "HIGH,CRITICAL"` combination is suspect (license findings carry no severity). C13 — zero license/SBOM CI gates in ANY repo; Pack 9 is greenfield everywhere. C18 — "CISA 2026 elements" is unsourced framing (CISA's SBOM minimum-elements guidance is 2021).
+
+Decisions for Glenn: D2 root LICENSE for TCS (MIT? GPL? LicenseRef-Proprietary?) — Pack 8's root layout is the shape; D7 JUCE/Tracktion commercial license — record it or confirm GPL compliance (revenue thresholds, license keys). No record visible in the repo; do NOT assume Glenn lacks one — it is unverified; D3 Pack 9 gate adoption order + SHA re-pinning (workflow-file changes are token-blocked for this VM: draft-from-here, Glenn applies it).
+
+Working notes (tuned to this repo): `~/workspace/research_notes/oss-licensing-compliance-sbom-master-handbook-notes.md` on Phoenix's side.
