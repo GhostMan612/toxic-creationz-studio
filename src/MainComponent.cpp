@@ -1718,8 +1718,8 @@ MainComponent::~MainComponent()
     keysToggleButton.onClick = nullptr;
     waveEditorToggleButton.onClick = nullptr;
     voBoothToggleButton.onClick = nullptr;
-    gameForgePlaceholder.onClick = nullptr;
-    rpgBoardPlaceholder.onClick = nullptr;
+    gameForgeToggleButton.onClick = nullptr;
+    rpgBoardToggleButton.onClick = nullptr;
     ghostToggleButton.onClick = nullptr;
     mixCdToggleButton.onClick = nullptr;
     stepsToggleButton.onClick = nullptr;
