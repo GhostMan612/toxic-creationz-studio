@@ -93,6 +93,7 @@ set(TCS_OWN_CXX_SOURCES
     src/PluginLinksComponent.cpp
     src/PluginPresetManager.cpp
     src/RecordingManager.cpp
+    src/RenderProgressWindow.cpp
     src/RiffLibrary.cpp
     src/RpgSoundboardComponent.cpp
     src/RpgSoundboardPlugin.cpp
