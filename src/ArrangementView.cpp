@@ -1,5 +1,6 @@
 #include "ArrangementView.h"
 #include "MixdownExporter.h"
+#include "RenderProgressWindow.h"
 #include "WaveformEditorComponent.h"
 
 #include <algorithm>
@@ -1052,6 +1053,7 @@ void ArrangementView::mouseDown (const juce::MouseEvent& e)
                     auto tlist = te::getAudioTracks (*safeThis->edit);
                     if (! juce::isPositiveAndBelow (trackIdx, tlist.size())) return;
                     auto* tr = tlist[trackIdx];
+                    bool mutated = true;
                     if (choice == 1)
                     {
                         safeThis->edit->getUndoManager().beginNewTransaction ("Rename Track");
@@ -1062,14 +1064,29 @@ void ArrangementView::mouseDown (const juce::MouseEvent& e)
                     {
                         const auto outStem = juce::File::getSpecialLocation (juce::File::tempDirectory)
                                                  .getNonexistentChildFile (tr->getName() + "_stem", ".wav", false);
-                        MixdownExporter::bounceTrackToStem (*safeThis->edit, trackIdx, outStem, true);
+
+                        // Audit A-m3: the stem renders on the shared pool
+                        // with a modal progress window, so the UI stays live
+                        // and the user can cancel; a cancelled bounce adds
+                        // no track and no undo entry.
+                        RenderProgressWindow progressWindow ("Bouncing Track to Stem...");
+                        progressWindow.showModal();
+
+                        MixdownExporter::RenderOptions options;
+                        options.onProgress = progressWindow.makeProgressCallback();
+
+                        const auto outcome = MixdownExporter::renderTrackStem (*safeThis->edit, trackIdx,
+                                                                               outStem, true, options);
+                        progressWindow.dismiss();
+
+                        mutated = (outcome == MixdownExporter::RenderOutcome::succeeded);
                     }
                     else if (choice == 3 && tlist.size() > 1)
                     {
                         safeThis->edit->getUndoManager().beginNewTransaction ("Delete Track");
                         safeThis->edit->deleteTrack (tr);
                     }
-                    if (safeThis->onTimelineMutated)
+                    if (mutated && safeThis->onTimelineMutated)
                         safeThis->onTimelineMutated ("Track updated");
                     safeThis->repaint();
                 });
@@ -1167,6 +1184,7 @@ void ArrangementView::mouseDown (const juce::MouseEvent& e)
                         else if (chosen == 3) safeThis->deleteSelectedClip();
                         else if (chosen >= 10 && chosen <= 13)
                         {
+                            bool mutated = true;
                             for (auto* tr : te::getAudioTracks (*safeThis->edit))
                                 for (auto* c : tr->getClips())
                                     if (c->itemID == cid)
@@ -1176,11 +1194,26 @@ void ArrangementView::mouseDown (const juce::MouseEvent& e)
                                             else if (chosen == 11) ac->setGainDB (0.0f);
                                             else if (chosen == 12) ac->setGainDB (3.0f);
                                             else if (chosen == 13)
-                                                WaveformEditorComponent::applyBounceToTakeDsp (
+                                            {
+                                                // Audit A-m3: the normalize
+                                                // bounce runs on the shared
+                                                // pool with a modal progress
+                                                // window; a cancelled bounce
+                                                // changes nothing.
+                                                RenderProgressWindow progressWindow ("Normalizing Clip...");
+                                                progressWindow.showModal();
+
+                                                MixdownExporter::RenderOptions options;
+                                                options.onProgress = progressWindow.makeProgressCallback();
+
+                                                mutated = WaveformEditorComponent::applyBounceToTakeDsp (
                                                     *safeThis->edit, cid, WaveformEditorComponent::DspOperation::normalize,
-                                                    0.0, 1.0, WaveformEditorComponent::getDefaultTakesDirectory ({}));
+                                                    0.0, 1.0, WaveformEditorComponent::getDefaultTakesDirectory ({}),
+                                                    nullptr, options);
+                                                progressWindow.dismiss();
+                                            }
                                         }
-                            if (safeThis->onTimelineMutated)
+                            if (mutated && safeThis->onTimelineMutated)
                                 safeThis->onTimelineMutated ("Updated audio clip");
                             safeThis->repaint();
                         }

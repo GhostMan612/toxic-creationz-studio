@@ -421,6 +421,12 @@ juce::String DawIpcServer::enqueueAndWaitForMessageThread (const juce::String& r
                 timeoutMs = 15000;
             else if (reqMethod == "recording.punch_and_roll" || reqMethod == "recording.export_abc_audition")
                 timeoutMs = 15000;
+            // Audit A-m3: stem bounces and clip bounces render on the pool
+            // with a 30 s handler-side wait, so they get the same synchronous
+            // reply budget as exports (previously 2.5 s: the client timed
+            // out while the render still ran).
+            else if (reqMethod == "track.bounce_to_stem" || reqMethod == "audio.process_clip")
+                timeoutMs = 30000;
             else if (reqMethod == "game.forge_sfx_batch" || reqMethod == "audio.export_seamless_loop"
                      || reqMethod == "game.export_adaptive_stems" || reqMethod == "game.process_vox_barks"
                      || reqMethod == "game.export_godot_pack" || reqMethod == "midi.generate_song_arrangement")
@@ -1004,10 +1010,16 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                                       ? getTakesDirectoryCallback()
                                       : WaveformEditorComponent::getDefaultTakesDirectory (juce::File());
 
+        // Audit A-m3: the bounce runs on the shared render pool with a 30 s
+        // wait while the message loop pumps (UI stays live). On timeout or
+        // job failure the same -32603 error shape is returned as before.
+        MixdownExporter::RenderOptions ipcBounceOptions;
+        ipcBounceOptions.timeoutMs = 30000;
+
         if (! WaveformEditorComponent::applyBounceToTakeDsp (
                 *edit, target->itemID, op, n0, n1,
                 takesDir,
-                &bouncedFile))
+                &bouncedFile, ipcBounceOptions))
         {
             return makeErrorResponse (id, -32603, "Bounce-to-take DSP failed");
         }
@@ -1241,7 +1253,13 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         else if (fmtStr == "flac")  expFmt = MixdownExporter::ExportFormat::flac24;
         else if (fmtStr == "ogg")   expFmt = MixdownExporter::ExportFormat::oggVorbis;
 
-        if (! MixdownExporter::exportEditToFile (*edit, outFile, range, expFmt))
+        // Audit A-m3: the mixdown renders on the shared pool with a 30 s
+        // wait while the message loop pumps (UI stays live). On timeout or
+        // job failure the same -32603 error shape is returned as before.
+        MixdownExporter::RenderOptions ipcRenderOptions;
+        ipcRenderOptions.timeoutMs = 30000;
+
+        if (! MixdownExporter::exportEditToFile (*edit, outFile, range, expFmt, 44100.0, ipcRenderOptions))
             return makeErrorResponse (id, -32603, "Failed to render master mixdown (" + fmtStr + ")");
 
         auto* res = new juce::DynamicObject();
@@ -1265,7 +1283,12 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                                        : juce::File::getSpecialLocation (juce::File::tempDirectory)
                                              .getNonexistentChildFile ("stem_track_" + juce::String (trackIdx + 1), ".wav", false);
         const bool importStem = static_cast<bool> (params.getProperty ("import_track", true));
-        if (! MixdownExporter::bounceTrackToStem (*edit, trackIdx, outFile, importStem))
+
+        // Audit A-m3: see audio.export_wav above.
+        MixdownExporter::RenderOptions ipcStemOptions;
+        ipcStemOptions.timeoutMs = 30000;
+
+        if (! MixdownExporter::bounceTrackToStem (*edit, trackIdx, outFile, importStem, ipcStemOptions))
             return makeErrorResponse (id, -32603, "Failed to bounce track stem");
 
         if (onEditMutatedByRpc)
@@ -2791,7 +2814,11 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const double targetLufs = juce::jlimit (-40.0, -3.0,
             static_cast<double> (params.getProperty ("target_lufs", -14.0)));
 
-        if (! MixdownExporter::exportSeamlessLoopWav (*edit, startBeat, endBeat, outWav, targetLufs, tailSeconds))
+        // Audit A-m3: see audio.export_wav above (30 s pooled wait).
+        MixdownExporter::RenderOptions ipcLoopOptions;
+        ipcLoopOptions.timeoutMs = 30000;
+
+        if (! MixdownExporter::exportSeamlessLoopWav (*edit, startBeat, endBeat, outWav, targetLufs, tailSeconds, ipcLoopOptions))
             return makeErrorResponse (id, -32603, "Seamless loop render failed");
 
         auto* res = new juce::DynamicObject();

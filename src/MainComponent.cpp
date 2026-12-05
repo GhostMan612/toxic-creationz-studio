@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "RenderProgressWindow.h"
 
 #include "HardwareRackPlugins.h"
 #include "SidechainCompressorPlugin.h"
@@ -2493,12 +2494,33 @@ void MainComponent::exportMixdownDialog()
             }
 
             const auto range = MixdownExporter::getDefaultExportRange (*safeThis->edit);
-            const bool ok = MixdownExporter::exportEditToFile (*safeThis->edit, target, range, format);
 
-            safeThis->statusLabel.setText (
-                ok ? ("Exported: " + target.getFileName())
-                   : ("Export failed: " + target.getFileName()),
-                juce::dontSendNotification);
+            // Audit A-m3: the mixdown renders on the shared pool with a
+            // modal progress window, so the UI stays live and the user can
+            // cancel; a cancelled export leaves no partial file behind.
+            RenderProgressWindow progressWindow ("Exporting Master Mixdown...");
+            progressWindow.showModal();
+
+            MixdownExporter::RenderOptions options;
+            options.onProgress = progressWindow.makeProgressCallback();
+
+            const auto outcome = MixdownExporter::renderEditToFile (*safeThis->edit, target, range,
+                                                                    format, 44100.0, options);
+            progressWindow.dismiss();
+
+            juce::String status;
+            if (outcome == MixdownExporter::RenderOutcome::succeeded)
+                status = "Exported: " + target.getFileName();
+            else if (outcome == MixdownExporter::RenderOutcome::cancelled)
+                status = "Export cancelled: " + target.getFileName();
+            else if (outcome == MixdownExporter::RenderOutcome::timedOut)
+                status = "Export timed out: " + target.getFileName();
+            else if (outcome == MixdownExporter::RenderOutcome::busy)
+                status = "Export failed: another render is already running";
+            else
+                status = "Export failed: " + target.getFileName();
+
+            safeThis->statusLabel.setText (status, juce::dontSendNotification);
         });
 }
 

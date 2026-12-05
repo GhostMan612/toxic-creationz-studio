@@ -5605,6 +5605,36 @@ int MainComponent::runHeadlessSmokeTest()
             std::cerr << "[SMOKE_TEST] FAIL: WO-036 bounceTrackToStem failed" << std::endl;
             return 1;
         }
+
+        // A-m3: a cancelled stem bounce (importOntoNewTrack=true, so a
+        // success would add a track and an undo entry) leaves no partial
+        // file, no new track and no undo entry. The progress callback
+        // cancels on its first poll, which the pool wait performs before
+        // the job has rendered a block, so the cancellation is
+        // deterministic: a render that ran to completion would return
+        // `succeeded` and create the stem file and track.
+        {
+            const auto cancelStemOut = wo36Dir.getChildFile ("stem_cancel.wav");
+            const int tracksBefore = te::getAudioTracks (*app.edit).size();
+            const auto undoNameBefore = app.edit->getUndoManager().getCurrentTransactionName();
+
+            MixdownExporter::RenderOptions cancelOptions;
+            cancelOptions.onProgress = [] (float) { return false; };
+
+            const auto cancelOutcome = MixdownExporter::renderTrackStem (
+                *app.edit, 0, cancelStemOut, true, cancelOptions);
+
+            if (cancelOutcome != MixdownExporter::RenderOutcome::cancelled
+                || cancelStemOut.existsAsFile()
+                || te::getAudioTracks (*app.edit).size() != tracksBefore
+                || app.edit->getUndoManager().getCurrentTransactionName() != undoNameBefore)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-m3 cancelled stem bounce left a partial file, track or undo entry"
+                          << std::endl;
+                return 1;
+            }
+        }
+
         std::cout << "[SMOKE_TEST] WO-036 Multi-format export (FLAC-24/OGG) & stem bounce PASS" << std::endl;
 
         // WO-037: Step sequencer RPC & retrospective MIDI capture

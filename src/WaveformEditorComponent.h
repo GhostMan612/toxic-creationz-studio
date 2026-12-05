@@ -5,6 +5,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <tracktion_engine/tracktion_engine.h>
 
+#include "MixdownExporter.h"
+
 #include <functional>
 #include <vector>
 
@@ -41,14 +43,19 @@ public:
     tracktion::EditItemID getTargetClipID() const noexcept { return targetClipID; }
 
     // Non-destructive bounce-to-take processor, shared by the UI buttons,
-    // DawIpcServer and --smoke-test.
+    // DawIpcServer and --smoke-test. The DSP runs on the shared render pool
+    // (audit A-m3); `options` carries the progress / cancel / timeout
+    // contract, and the clip source swap + UndoManager transaction happen on
+    // the message thread only after the pool job succeeds, so a cancelled
+    // bounce leaves no partial take and no undo entry.
     static bool applyBounceToTakeDsp (te::Edit& edit,
                                       tracktion::EditItemID clipID,
                                       DspOperation op,
                                       double normStart,
                                       double normEnd,
                                       const juce::File& takesDirectory,
-                                      juce::File* outBouncedFile = nullptr);
+                                      juce::File* outBouncedFile = nullptr,
+                                      const MixdownExporter::RenderOptions& options = {});
 
     static juce::File getDefaultTakesDirectory (const juce::File& currentEditFile);
 
@@ -90,6 +97,11 @@ private:
     std::vector<float> peakMinL, peakMaxL;
     std::vector<float> peakMinR, peakMaxR;
     juce::Image spectrogramImage;
+
+    // Generation counter for async waveform summaries (audit A-m3): each
+    // `reloadWaveformSummary()` bumps it, and a pool job's result is only
+    // swapped in if its generation is still current.
+    int summaryGeneration = 0;
 
     double viewStartNorm = 0.0;
     double viewEndNorm   = 1.0;

@@ -235,6 +235,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/MixCdBlenderComponent.cpp
         src/MixdownExporter.h
         src/MixdownExporter.cpp
+        src/RenderProgressWindow.h
+        src/RenderProgressWindow.cpp
         src/SfxForgeEngine.h
         src/GameAssetExporter.h
         src/GameForgeComponent.h

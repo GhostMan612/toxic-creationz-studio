@@ -1,5 +1,6 @@
 #include "WaveformEditorComponent.h"
 #include "AudioToMidiTranscriber.h"
+#include "RenderProgressWindow.h"
 
 #include <algorithm>
 #include <array>
@@ -73,6 +74,19 @@ juce::Colour spectrogramHeatColour (float norm)
         return juce::Colour (0xff0284c7).interpolatedWith (juce::Colour (0xff10b981), (v - 0.35f) / 0.37f);
     return juce::Colour (0xff10b981).interpolatedWith (juce::Colour (0xfffbbf24), (v - 0.72f) / 0.28f);
 }
+
+// Result of an async waveform summary build (audit A-m3). Built on the
+// render pool from the file alone, then swapped into the component on the
+// message thread. Never holds the component or the Edit.
+struct WaveformSummary
+{
+    std::vector<float> peakMinL, peakMaxL;
+    std::vector<float> peakMinR, peakMaxR;
+    juce::Image spectrogramImage;
+    double sampleRate = 44100.0;
+    juce::int64 totalSamples = 0;
+    int channels = 0;
+};
 }
 
 WaveformEditorComponent::WaveformEditorComponent()
@@ -213,29 +227,12 @@ te::WaveAudioClip* WaveformEditorComponent::resolveWaveClip() const
     return nullptr;
 }
 
-void WaveformEditorComponent::reloadWaveformSummary()
+// Worker-thread half of reloadWaveformSummary (audit A-m3): reads the whole
+// file into peak buckets plus the spectrogram strip. Touches no component
+// or Edit state — only the file and the result struct — so it is safe to run
+// on the render pool.
+static void buildWaveformSummary (const juce::File& sourceFile, WaveformSummary& summary)
 {
-    peakMinL.clear();
-    peakMaxL.clear();
-    peakMinR.clear();
-    peakMaxR.clear();
-    spectrogramImage = {};
-
-    cachedTotalSamples = 0;
-    cachedChannels = 0;
-
-    auto* clip = resolveWaveClip();
-
-    if (clip == nullptr)
-        return;
-
-    const juce::File sourceFile = clip->getSourceFileReference().getFile();
-
-    if (! sourceFile.existsAsFile())
-        return;
-
-    cachedFile = sourceFile;
-
     juce::AudioFormatManager formatManager;
     formatManager.registerBasicFormats();
 
@@ -244,16 +241,16 @@ void WaveformEditorComponent::reloadWaveformSummary()
     if (reader == nullptr || reader->lengthInSamples <= 0)
         return;
 
-    cachedSampleRate   = reader->sampleRate;
-    cachedTotalSamples = reader->lengthInSamples;
-    cachedChannels     = static_cast<int> (reader->numChannels);
+    summary.sampleRate   = reader->sampleRate;
+    summary.totalSamples = reader->lengthInSamples;
+    summary.channels     = static_cast<int> (reader->numChannels);
 
     constexpr int numBuckets = 512;
 
-    peakMinL.assign (numBuckets, 0.0f);
-    peakMaxL.assign (numBuckets, 0.0f);
-    peakMinR.assign (numBuckets, 0.0f);
-    peakMaxR.assign (numBuckets, 0.0f);
+    summary.peakMinL.assign (numBuckets, 0.0f);
+    summary.peakMaxL.assign (numBuckets, 0.0f);
+    summary.peakMinR.assign (numBuckets, 0.0f);
+    summary.peakMaxR.assign (numBuckets, 0.0f);
 
     // Stride across the WHOLE file in bounded chunks. The old code read only
     // the first 60 s (44100 * 60 samples), so for longer clips the displayed
@@ -261,7 +258,7 @@ void WaveformEditorComponent::reloadWaveformSummary()
     // selection mapped onto the full file — the region shown was not the
     // region processed. Bucket b covers [b * total / 512, (b + 1) * total / 512).
     constexpr int chunkSize = 65536;
-    juce::AudioBuffer<float> chunk (std::max (1, cachedChannels), chunkSize);
+    juce::AudioBuffer<float> chunk (std::max (1, summary.channels), chunkSize);
 
     juce::int64 samplesRead = 0;
 
@@ -280,10 +277,10 @@ void WaveformEditorComponent::reloadWaveformSummary()
             const int b = static_cast<int> (((samplesRead + i) * numBuckets) / reader->lengthInSamples);
             const auto bucket = static_cast<size_t> (juce::jlimit (0, numBuckets - 1, b));
 
-            peakMinL[bucket] = std::min (peakMinL[bucket], left[i]);
-            peakMaxL[bucket] = std::max (peakMaxL[bucket], left[i]);
-            peakMinR[bucket] = std::min (peakMinR[bucket], right[i]);
-            peakMaxR[bucket] = std::max (peakMaxR[bucket], right[i]);
+            summary.peakMinL[bucket] = std::min (summary.peakMinL[bucket], left[i]);
+            summary.peakMaxL[bucket] = std::max (summary.peakMaxL[bucket], left[i]);
+            summary.peakMinR[bucket] = std::min (summary.peakMinR[bucket], right[i]);
+            summary.peakMaxR[bucket] = std::max (summary.peakMaxR[bucket], right[i]);
         }
 
         samplesRead += toRead;
@@ -294,7 +291,7 @@ void WaveformEditorComponent::reloadWaveformSummary()
     {
         constexpr int specCols = 160;
         constexpr int specRows = 128;
-        spectrogramImage = juce::Image (juce::Image::RGB, specCols, specRows, true);
+        summary.spectrogramImage = juce::Image (juce::Image::RGB, specCols, specRows, true);
         juce::AudioBuffer<float> monoWin (1, kFftSize);
         std::array<float, kFftSize> re {}, im {};
         for (int col = 0; col < specCols; ++col)
@@ -317,47 +314,93 @@ void WaveformEditorComponent::reloadWaveformSummary()
                 const float mag = std::hypot (re[static_cast<size_t> (bin)], im[static_cast<size_t> (bin)]);
                 const float db = juce::Decibels::gainToDecibels (mag / static_cast<float> (kFftSize) + 1.0e-6f);
                 const float norm = juce::jlimit (0.0f, 1.0f, (db + 72.0f) / 60.0f);
-                spectrogramImage.setPixelAt (col, specRows - 1 - row, spectrogramHeatColour (norm));
+                summary.spectrogramImage.setPixelAt (col, specRows - 1 - row, spectrogramHeatColour (norm));
             }
         }
     }
 }
 
+void WaveformEditorComponent::reloadWaveformSummary()
+{
+    const int generation = ++summaryGeneration;
+
+    auto* clip = resolveWaveClip();
+
+    // No clip / no file: clear synchronously, as before.
+    if (clip == nullptr || ! clip->getSourceFileReference().getFile().existsAsFile())
+    {
+        peakMinL.clear();
+        peakMaxL.clear();
+        peakMinR.clear();
+        peakMaxR.clear();
+        spectrogramImage = {};
+        cachedTotalSamples = 0;
+        cachedChannels = 0;
+        cachedFile = juce::File();
+        return;
+    }
+
+    const juce::File sourceFile = clip->getSourceFileReference().getFile();
+
+    // The old peaks stay visible until the fresh summary swaps in, so the
+    // waveform never flashes empty while the file is re-read. The pool job
+    // holds only the file path and a shared result struct — never this
+    // component or the Edit — and the swap-in is SafePointer-guarded and
+    // generation-checked, so a stale job (selection changed again) is
+    // dropped and a destroyed component is never touched.
+    auto summary = std::make_shared<WaveformSummary>();
+    juce::Component::SafePointer<WaveformEditorComponent> safeThis (this);
+
+    auto* job = new MixdownExporter::LambdaJob ("Waveform summary",
+        [sourceFile, summary, safeThis, generation]
+        {
+            buildWaveformSummary (sourceFile, *summary);
+
+            juce::MessageManager::callAsync ([safeThis, generation, summary, sourceFile]
+            {
+                if (safeThis == nullptr || safeThis->summaryGeneration != generation)
+                    return;
+
+                safeThis->peakMinL = summary->peakMinL;
+                safeThis->peakMaxL = summary->peakMaxL;
+                safeThis->peakMinR = summary->peakMinR;
+                safeThis->peakMaxR = summary->peakMaxR;
+                safeThis->spectrogramImage = summary->spectrogramImage;
+                safeThis->cachedFile = sourceFile;
+                safeThis->cachedSampleRate = summary->sampleRate;
+                safeThis->cachedTotalSamples = summary->totalSamples;
+                safeThis->cachedChannels = summary->channels;
+                safeThis->repaint();
+            });
+
+            return juce::ThreadPoolJob::jobHasFinished;
+        });
+
+    MixdownExporter::getRenderThreadPool().addJob (job, true);
+}
+
 //==============================================================================
 // Bounce-to-take DSP
 //==============================================================================
-bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
-                                                    tracktion::EditItemID clipID,
-                                                    DspOperation op,
-                                                    double normStart,
-                                                    double normEnd,
-                                                    const juce::File& takesDirectory,
-                                                    juce::File* outBouncedFile)
+// Worker-thread half of applyBounceToTakeDsp (audit A-m3): decode the source
+// file, apply the DSP, and write the brand-new take file. Touches no Edit
+// state — only files and the local buffer — so it is safe to run on the
+// render pool. Progress runs read 0 -> 0.3, DSP 0.3 -> 0.9, write 0.9 -> 1.
+// Returns the take file, or an empty File on failure / cancel; a take file
+// is only ever written as the last step, so a cancelled job never publishes
+// a partial take.
+static juce::File renderBounceTakeFile (const juce::File& srcFile,
+                                        WaveformEditorComponent::DspOperation op,
+                                        double normStart,
+                                        double normEnd,
+                                        const juce::File& takesDirectory,
+                                        std::atomic<float>& progress,
+                                        const std::atomic<bool>& cancelRequested)
 {
-    te::WaveAudioClip* targetClip = nullptr;
-
-    for (auto* track : te::getAudioTracks (edit))
+    auto cancelled = [&cancelRequested]
     {
-        for (auto* clip : track->getClips())
-        {
-            if (clip->itemID == clipID)
-            {
-                targetClip = dynamic_cast<te::WaveAudioClip*> (clip);
-                break;
-            }
-        }
-
-        if (targetClip != nullptr)
-            break;
-    }
-
-    if (targetClip == nullptr)
-        return false;
-
-    const juce::File srcFile = targetClip->getSourceFileReference().getFile();
-
-    if (! srcFile.existsAsFile())
-        return false;
+        return cancelRequested.load (std::memory_order_relaxed);
+    };
 
     juce::AudioFormatManager formatManager;
     formatManager.registerBasicFormats();
@@ -365,7 +408,7 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
     std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (srcFile));
 
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
-        return false;
+        return juce::File();
 
     const int totalSamples = static_cast<int> (reader->lengthInSamples);
     const int numChannels  = static_cast<int> (reader->numChannels);
@@ -373,8 +416,27 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
 
     juce::AudioBuffer<float> buffer (numChannels, totalSamples);
 
-    if (! reader->read (&buffer, 0, totalSamples, 0, true, true))
-        return false;
+    // Chunked read (the old code read the whole file in one call) so cancel
+    // stays responsive on long clips.
+    {
+        constexpr int readChunk = 262144;
+        int offset = 0;
+
+        while (offset < totalSamples)
+        {
+            if (cancelled())
+                return juce::File();
+
+            const int toRead = std::min (readChunk, totalSamples - offset);
+
+            if (! reader->read (&buffer, offset, toRead, offset, true, true))
+                return juce::File();
+
+            offset += toRead;
+            progress.store (0.3f * static_cast<float> (offset) / static_cast<float> (totalSamples),
+                            std::memory_order_relaxed);
+        }
+    }
 
     reader.reset(); // Close the input stream before writing the take.
 
@@ -395,12 +457,15 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
 
     const int regionLen = s1 - s0;
 
-    if (op == DspOperation::normalize)
+    if (op == WaveformEditorComponent::DspOperation::normalize)
     {
         float maxPeak = 0.0f;
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
+            if (cancelled())
+                return juce::File();
+
             const float* d = buffer.getReadPointer (ch);
 
             for (int i = s0; i < s1; ++i)
@@ -413,33 +478,56 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
             const float scale = targetLinear / maxPeak;
 
             for (int ch = 0; ch < numChannels; ++ch)
+            {
+                if (cancelled())
+                    return juce::File();
+
                 buffer.applyGain (ch, s0, regionLen, scale);
+            }
         }
     }
-    else if (op == DspOperation::reverse)
+    else if (op == WaveformEditorComponent::DspOperation::reverse)
     {
         for (int ch = 0; ch < numChannels; ++ch)
         {
+            if (cancelled())
+                return juce::File();
+
             float* d = buffer.getWritePointer (ch);
             std::reverse (d + s0, d + s1);
         }
     }
-    else if (op == DspOperation::fadeIn)
+    else if (op == WaveformEditorComponent::DspOperation::fadeIn)
     {
         for (int ch = 0; ch < numChannels; ++ch)
+        {
+            if (cancelled())
+                return juce::File();
+
             buffer.applyGainRamp (ch, s0, regionLen, 0.0f, 1.0f);
+        }
     }
-    else if (op == DspOperation::fadeOut)
+    else if (op == WaveformEditorComponent::DspOperation::fadeOut)
     {
         for (int ch = 0; ch < numChannels; ++ch)
+        {
+            if (cancelled())
+                return juce::File();
+
             buffer.applyGainRamp (ch, s0, regionLen, 1.0f, 0.0f);
+        }
     }
-    else if (op == DspOperation::silence)
+    else if (op == WaveformEditorComponent::DspOperation::silence)
     {
         for (int ch = 0; ch < numChannels; ++ch)
+        {
+            if (cancelled())
+                return juce::File();
+
             buffer.clear (ch, s0, regionLen);
+        }
     }
-    else if (op == DspOperation::denoise)
+    else if (op == WaveformEditorComponent::DspOperation::denoise)
     {
         constexpr int hop = kFftSize / 4;
         if (regionLen >= kFftSize)
@@ -457,6 +545,9 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
             const float* ch0 = buffer.getReadPointer (0);
             for (int i = 0; i < static_cast<int> (frameStarts.size()); ++i)
             {
+                if (cancelled())
+                    return juce::File();
+
                 const int fs = frameStarts[static_cast<size_t> (i)];
                 float e = 0.0f;
                 for (int n = 0; n < kFftSize; ++n)
@@ -493,6 +584,9 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
                 const float* src = buffer.getReadPointer (ch);
                 for (const int fs : frameStarts)
                 {
+                    if (cancelled())
+                        return juce::File();
+
                     for (int n = 0; n < kFftSize; ++n)
                     {
                         re[static_cast<size_t> (n)] = src[fs + n] * hann[static_cast<size_t> (n)];
@@ -536,6 +630,8 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
         }
     }
 
+    progress.store (0.9f, std::memory_order_relaxed);
+
     // Write the processed buffer to a brand-new, non-destructive take file.
     takesDirectory.createDirectory();
 
@@ -548,7 +644,7 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
         auto fileStream = std::make_unique<juce::FileOutputStream> (bouncedFile);
 
         if (fileStream == nullptr || ! fileStream->openedOk())
-            return false;
+            return juce::File();
 
         fileStream->setPosition (0);
         fileStream->truncate();
@@ -565,12 +661,93 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
         std::unique_ptr<juce::AudioFormatWriter> writer (wavFormat.createWriterFor (outStream, options));
 
         if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (buffer, 0, totalSamples))
-            return false;
+        {
+            bouncedFile.deleteFile();
+            return juce::File();
+        }
     }
+
+    if (cancelled())
+    {
+        bouncedFile.deleteFile();
+        return juce::File();
+    }
+
+    progress.store (1.0f, std::memory_order_relaxed);
+    return bouncedFile;
+}
+
+bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
+                                                    tracktion::EditItemID clipID,
+                                                    DspOperation op,
+                                                    double normStart,
+                                                    double normEnd,
+                                                    const juce::File& takesDirectory,
+                                                    juce::File* outBouncedFile,
+                                                    const MixdownExporter::RenderOptions& options)
+{
+    te::WaveAudioClip* targetClip = nullptr;
+
+    for (auto* track : te::getAudioTracks (edit))
+    {
+        for (auto* clip : track->getClips())
+        {
+            if (clip->itemID == clipID)
+            {
+                targetClip = dynamic_cast<te::WaveAudioClip*> (clip);
+                break;
+            }
+        }
+
+        if (targetClip != nullptr)
+            break;
+    }
+
+    if (targetClip == nullptr)
+        return false;
+
+    const juce::File srcFile = targetClip->getSourceFileReference().getFile();
+
+    if (! srcFile.existsAsFile())
+        return false;
+
+    // The DSP runs on the shared render pool (one thread), which serialises
+    // it against mixdown renders, while the message thread waits with the
+    // message loop pumping. The commit below is message-thread-only and runs
+    // after the pool job succeeds. A mixdown graph is a snapshot built from
+    // the Edit, so a commit landing after the graph was built renders the
+    // pre-bounce audio from the (never deleted) source file; no render-slot
+    // claim is needed here because the worker touches no Edit state.
+    std::atomic<float> progress { 0.0f };
+    std::atomic<bool> cancelRequested { false };
+
+    juce::File bouncedFile;
+    MixdownExporter::LambdaJob job ("Bounce clip take",
+        [&]
+        {
+            bouncedFile = renderBounceTakeFile (srcFile, op, normStart, normEnd,
+                                                takesDirectory, progress, cancelRequested);
+            return juce::ThreadPoolJob::jobHasFinished;
+        });
+
+    const auto outcome = MixdownExporter::waitForPoolJob (job, options, progress, cancelRequested);
+
+    if (outcome != MixdownExporter::RenderOutcome::succeeded || bouncedFile == juce::File())
+    {
+        if (bouncedFile != juce::File())
+            bouncedFile.deleteFile();
+
+        return false;
+    }
+
+    if (! bouncedFile.existsAsFile())
+        return false;
 
     // Swap the clip's source inside a transaction. SourceFileReference::source
     // is a CachedValue bound to edit.getUndoManager(), so the assignment below
     // is recorded and Undo/Redo switch between the original and the take.
+    // Only a successful bounce reaches this point: a cancelled or failed
+    // bounce leaves no partial take and no undo entry.
     auto& um = edit.getUndoManager();
 
     um.beginNewTransaction ("Bounce Audio Take");
@@ -595,7 +772,20 @@ void WaveformEditorComponent::triggerOperation (DspOperation op)
 
     juce::File bouncedFile;
 
-    if (applyBounceToTakeDsp (*edit, targetClipID, op, selStartNorm, selEndNorm, takesDir, &bouncedFile))
+    // Audit A-m3: the bounce runs on the render pool with a modal progress
+    // window, so the UI stays live and the user can cancel; a cancelled
+    // bounce changes nothing (no take, no undo entry).
+    RenderProgressWindow progressWindow ("Bouncing Clip...");
+    progressWindow.showModal();
+
+    MixdownExporter::RenderOptions options;
+    options.onProgress = progressWindow.makeProgressCallback();
+
+    const bool bounced = applyBounceToTakeDsp (*edit, targetClipID, op, selStartNorm, selEndNorm,
+                                               takesDir, &bouncedFile, options);
+    progressWindow.dismiss();
+
+    if (bounced)
     {
         reloadWaveformSummary();
         repaint();
