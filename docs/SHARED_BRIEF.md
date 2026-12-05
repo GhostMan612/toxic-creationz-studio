@@ -1,11 +1,11 @@
 ## Pipeline State
 
-- Current base: `origin/main` / tag `v2.3.0` at `c14e19b` (merges of PR #20 A-M1, PR #21 A-M2, PR #22 D1 and PRs #24–#27 audit MINOR batches 1–4, on top of the PR #19 / WO-039 merge `41694fe`); WO-001–WO-039 are merged.
+- Current base: `origin/main` / tag `v2.3.0` at `3ceeff4` (merges of PR #20 A-M1, PR #21 A-M2, PR #22 D1, PRs #24–#27 audit MINOR batches 1–4, and PR #34 main-break fix, on top of the PR #19 / WO-039 merge `41694fe`); WO-001–WO-039 are merged.
 - WO-039 / Phase 22 is merged to `main` in [PR #19](https://github.com/GhostMan612/toxic-creationz-studio/pull/19) (`41694fe`, tag `v2.3.0`).
   The user explicitly overrode the blueprint's old no-PR rule. Release 5/5, Python 95/95,
   default Windows ASAN and portable-package gates passed; see the verification record
   and sanitizer limitation below.
-- Remote inventory: fifteen branch heads (main + eight dev branches + four docs/handbooks branches + two audit-fix branches). No branches, tags,
+- Remote inventory: sixteen branch heads (main + eight dev branches + five docs/handbooks branches + two audit-fix branches). No branches, tags,
   or existing releases are deleted or rewritten by this reconciliation.
 - See [Repository reconciliation](#repository-reconciliation-wo-001wo-039) for
   content-equivalence findings, specification gaps, release metadata and verification scope.
@@ -192,7 +192,7 @@ verified and merged to `main` via PR #12 (the WO-012–WO-020 continuous-build b
 
 ## Repository reconciliation (WO-001–WO-039)
 
-Rechecked against remote `origin/main` (`c14e19b`) and all fifteen remote heads.
+Rechecked against remote `origin/main` (`3ceeff4`) and all sixteen remote heads.
 The runtime regression harness in `src/Main.cpp` retains WO-001–WO-039 checks;
 Python worker tests cover the MCP bridge
 and deterministic/offline workers. This is not a claim of interactive hardware,
