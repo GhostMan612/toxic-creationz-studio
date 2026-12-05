@@ -5615,7 +5615,7 @@ int MainComponent::runHeadlessSmokeTest()
         // `succeeded` and create the stem file and track.
         {
             const auto cancelStemOut = wo36Dir.getChildFile ("stem_cancel.wav");
-            const int tracksBefore = te::getAudioTracks (*app.edit).size();
+            const int tracksBeforeCancel = te::getAudioTracks (*app.edit).size();
             const auto undoNameBefore = app.edit->getUndoManager().getCurrentTransactionName();
 
             MixdownExporter::RenderOptions cancelOptions;
@@ -5626,7 +5626,7 @@ int MainComponent::runHeadlessSmokeTest()
 
             if (cancelOutcome != MixdownExporter::RenderOutcome::cancelled
                 || cancelStemOut.existsAsFile()
-                || te::getAudioTracks (*app.edit).size() != tracksBefore
+                || te::getAudioTracks (*app.edit).size() != tracksBeforeCancel
                 || app.edit->getUndoManager().getCurrentTransactionName() != undoNameBefore)
             {
                 std::cerr << "[SMOKE_TEST] FAIL: A-m3 cancelled stem bounce left a partial file, track or undo entry"
