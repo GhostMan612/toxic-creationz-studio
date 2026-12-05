@@ -29,16 +29,27 @@ endif()
 
 #-------------------------------------------------------------------------------
 # Compiler flags: MSVC-only switches stay inside if(MSVC); GCC/Clang get the
-# equivalent warnings + PIC in the non-MSVC branch. Warnings are errors on
-# every compiler (audit D3): /WX for MSVC, -Werror for GCC/Clang. No warning
-# class is suppressed in TCS code (audit D2): an unused-parameter warning is
-# a build failure, not something to silence.
-# NOTE: JUCE/Tracktion module sources compile INTO the consuming target, so
-# they inherit these flags too — they do not keep a separate warning policy.
-# The one exception is the GCC C-only -Wno-error=maybe-uninitialized below:
-# GCC -O2 reports maybe-uninitialized false positives in vendored JUCE C code
-# (opusfile.c). It is scoped to C sources only (TCS has no C sources of its
-# own), so every TCS C++ translation unit keeps full -Werror.
+# equivalent warnings + PIC in the non-MSVC branch. Warnings are errors in
+# TCS code on every compiler (audit D3): /WX for MSVC, -Werror for GCC/Clang
+# (see TCS_OWN_CXX_SOURCES below). No warning class is suppressed in TCS
+# code (audit D2): an unused-parameter warning is a build failure, not
+# something to silence.
+#
+# SCOPE (audit D3, round-2 repair): -Werror is deliberately NOT target-wide
+# on GCC/Clang. JUCE/Tracktion module sources compile INTO the consuming
+# target, so they inherit the target's flags — and Linux GCC trips -Werror
+# on vendored code TCS does not own and must not patch:
+#   -Werror=ignored-qualifiers (tracktion_WaveNode.cpp),
+#   -Werror=maybe-uninitialized (tracktion_LaunchHandle.cpp),
+#   -Werror=unknown-pragmas (SoundTouch `#pragma omp parallel`, OpenMP off).
+# So -Wall -Wextra stay target-wide (vendored warnings stay visible) while
+# -Werror applies per-file to TCS's own translation units only, via
+# TCS_OWN_CXX_SOURCES. The old C-only -Wno-error=maybe-uninitialized
+# carve-out for vendored opusfile.c is gone with the target-wide -Werror —
+# it has nothing to carve out from anymore. MSVC keeps /WX target-wide:
+# Windows passed with it, and the vendored code is /W4-clean there.
+# MAINTENANCE: a new TCS .cpp file must be added to TCS_OWN_CXX_SOURCES,
+# or it silently escapes the warnings-as-errors gate.
 #-------------------------------------------------------------------------------
 if(MSVC)
     set(TCS_PLATFORM_COMPILE_OPTIONS /MP /bigobj /W4 /utf-8 /WX)
@@ -46,13 +57,53 @@ if(MSVC)
         list(APPEND TCS_PLATFORM_COMPILE_OPTIONS /fsanitize=address)
     endif()
 else()
-    set(TCS_PLATFORM_COMPILE_OPTIONS -Wall -Wextra -Werror)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        list(APPEND TCS_PLATFORM_COMPILE_OPTIONS $<$<COMPILE_LANGUAGE:C>:-Wno-error=maybe-uninitialized>)
-    endif()
+    set(TCS_PLATFORM_COMPILE_OPTIONS -Wall -Wextra)
     if(UNIX)
         list(APPEND TCS_PLATFORM_COMPILE_OPTIONS -fPIC)
     endif()
+endif()
+
+# TCS's own translation units — the complete union of the .cpp files listed
+# in tcs_core, tcs_core_isolation and AIDAW below. -Werror applies to these
+# files only (see the scope note above); keep this list in sync with the
+# target source lists.
+set(TCS_OWN_CXX_SOURCES
+    src/ArrangementView.cpp
+    src/AudioToMidiTranscriber.cpp
+    src/AutomationManager.cpp
+    src/BgmGeneratorComponent.cpp
+    src/CoreIsolationCheck.cpp
+    src/DawIpcServer.cpp
+    src/DetachablePanelWindow.cpp
+    src/GameAssetExporter.cpp
+    src/GameForgeComponent.cpp
+    src/GhostBrain.cpp
+    src/GhostKnowledge.cpp
+    src/GhostTutorComponent.cpp
+    src/HardwarePluginEditors.cpp
+    src/Main.cpp
+    src/MainComponent.cpp
+    src/MidiKeyboardDock.cpp
+    src/MixCdBlenderComponent.cpp
+    src/MixdownExporter.cpp
+    src/MixerComponent.cpp
+    src/ModularRackComponent.cpp
+    src/MusicTheoryEngine.cpp
+    src/PianoRollComponent.cpp
+    src/PluginLinksComponent.cpp
+    src/PluginPresetManager.cpp
+    src/RecordingManager.cpp
+    src/RiffLibrary.cpp
+    src/RpgSoundboardComponent.cpp
+    src/RpgSoundboardPlugin.cpp
+    src/ScriptPrompterComponent.cpp
+    src/SfxForgeEngine.cpp
+    src/StepSequencerComponent.cpp
+    src/UiSoundService.cpp
+    src/WaveformEditorComponent.cpp
+)
+if(NOT MSVC)
+    set_source_files_properties(${TCS_OWN_CXX_SOURCES} PROPERTIES COMPILE_OPTIONS -Werror)
 endif()
 
 # 1. Add JUCE
