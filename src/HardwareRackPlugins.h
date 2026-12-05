@@ -139,6 +139,9 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         auto* buf = fc.destBuffer;
 
         if (buf == nullptr || buf->getNumChannels() < 2 || fc.bufferNumSamples <= 0
@@ -452,13 +455,16 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
+
         // A-M1 (suspend protocol): count this block FIRST, then honour the
         // suspend flag. The increment is what proves to the message thread
         // that this block observed the flag, so a load/reset waiting on the
         // counter knows no pre-suspend block is still reading sampleBuffer.
         // No lock, no allocation, no smart-pointer exchange on this thread.
         renderBlockCounter.fetch_add (1, std::memory_order_acq_rel);
-
         auto* buf = fc.destBuffer;
 
         if (sampleSuspended.load (std::memory_order_acquire))
@@ -926,6 +932,9 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         auto* buf = fc.destBuffer;
 
         if (buf == nullptr || buf->getNumChannels() < 2 || fc.bufferNumSamples <= 0

@@ -67,6 +67,9 @@ public:
     void deinitialise() override {}
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 1
             || fc.destBuffer->getNumSamples() <= 0
@@ -173,6 +176,9 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 2
             || fc.destBuffer->getNumSamples() <= 0
@@ -301,6 +307,9 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 1
             || fc.destBuffer->getNumSamples() <= 0
@@ -448,6 +457,9 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 1
             || fc.destBuffer->getNumSamples() <= 0
@@ -559,6 +571,9 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 1
             || fc.destBuffer->getNumSamples() <= 0

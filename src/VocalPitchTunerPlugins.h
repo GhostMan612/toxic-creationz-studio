@@ -110,6 +110,9 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         auto* buf = fc.destBuffer;
         if (buf == nullptr || ! isPrepared)
             return;
@@ -123,11 +126,15 @@ public:
         if (end <= start)
             return;
 
-        const int rootPc = juce::jlimit (0, 11, static_cast<int> (std::lround (keyValue.get())));
-        const int scaleIdx = juce::jlimit (0, 2, static_cast<int> (std::lround (scaleValue.get())));
-        const float speed = juce::jlimit (0.0f, 1.0f, retuneSpeedValue.get());
-        const float humanize = juce::jlimit (0.0f, 1.0f, humanizeValue.get());
-        const float mix = juce::jlimit (0.0f, 1.0f, mixValue.get());
+        // A-m1: read the parameters via the atomic getCurrentValue() path —
+        // CachedValue::get() is an unsynchronised plain-member read on the
+        // audio thread (JUCE 9 juce_CachedValue.h), while the params below
+        // are attached to the same values and read atomically.
+        const int rootPc = juce::jlimit (0, 11, static_cast<int> (std::lround (keyParam->getCurrentValue())));
+        const int scaleIdx = juce::jlimit (0, 2, static_cast<int> (std::lround (scaleParam->getCurrentValue())));
+        const float speed = juce::jlimit (0.0f, 1.0f, retuneSpeedParam->getCurrentValue());
+        const float humanize = juce::jlimit (0.0f, 1.0f, humanizeParam->getCurrentValue());
+        const float mix = juce::jlimit (0.0f, 1.0f, mixParam->getCurrentValue());
 
         // Smoothing coefficient per sample from retuneSpeed (0 = ~250ms, 1 = ~3ms).
         const float smoothMs = 3.0f + (1.0f - speed) * 240.0f;

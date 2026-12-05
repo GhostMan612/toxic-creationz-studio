@@ -99,6 +99,9 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         if (! initialised
             || fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 2

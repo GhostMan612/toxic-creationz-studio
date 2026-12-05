@@ -187,10 +187,15 @@ public:
     int getBiomeIndex() const noexcept { return biomeIndex.load (std::memory_order_relaxed); }
 
     juce::String getActiveBiome() const { return biomeNames()[activeBiome]; }
-    float getMoodIntensity() const { return juce::jlimit (0.0f, 1.0f, static_cast<float> (moodValue.get())); }
+    // A-m1: atomic param read (see applyToBuffer) — CachedValue::get() is an
+    // unsynchronised plain-member read, so the audio thread must not use it.
+    float getMoodIntensity() const { return juce::jlimit (0.0f, 1.0f, moodParam->getCurrentValue()); }
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
+        // A-m2: denormal guard for calls outside Tracktion's device callback
+        // (smoke tests, offline renderer), which disables denormals itself.
+        juce::ScopedNoDenormals noDenormals;
         if (! initialised || fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 2 || fc.bufferNumSamples <= 0)
             return;
@@ -220,15 +225,19 @@ public:
             fadePos = 0.0;
         }
 
-        const float ambientGain = juce::jlimit (0.0f, 1.0f, static_cast<float> (ambientValue.get()));
-        const float sfxGain = juce::jlimit (0.0f, 1.0f, static_cast<float> (sfxValue.get()));
+        // A-m1: read the float parameters via the atomic getCurrentValue()
+        // path — CachedValue::get() is an unsynchronised plain-member read
+        // on the audio thread (JUCE 9 juce_CachedValue.h). The biome line
+        // above is untouched: PR #21 (A-M2) owns it via atomic biomeIndex.
+        const float ambientGain = juce::jlimit (0.0f, 1.0f, ambientParam->getCurrentValue());
+        const float sfxGain = juce::jlimit (0.0f, 1.0f, sfxParam->getCurrentValue());
         const float mood = getMoodIntensity();
-        const float crossfadeSec = juce::jlimit (0.5f, 5.0f, static_cast<float> (crossfadeValue.get()));
+        const float crossfadeSec = juce::jlimit (0.5f, 5.0f, crossfadeParam->getCurrentValue());
         const double fadeStep = 1.0 / (static_cast<double> (crossfadeSec) * sampleRate);
         const double dt = 1.0 / sampleRate;
         const float moodDrive = 0.35f + 0.85f * mood;
         const float ceiling = juce::Decibels::decibelsToGain (
-            juce::jlimit (-24.0f, 0.0f, static_cast<float> (ceilingValue.get())));
+            juce::jlimit (-24.0f, 0.0f, ceilingParam->getCurrentValue()));
 
         std::uint32_t pending = triggerMask.exchange (0, std::memory_order_acq_rel);
         while (pending != 0)

@@ -134,6 +134,33 @@ public:
     ~GenericTracktionPluginEditor() override
     {
         stopTimer();
+        // B-2a: null every control callback, following the codebase's own
+        // null-in-dtor convention (cf. HardwareEditorBase, RpgSoundboardComponent).
+        // The controls are members destroyed with the editor, but a callback
+        // left live can still fire during teardown; the row sliders and osc
+        // boxes are included, not just the [this]-capturing ones.
+        presetCombo.onChange = nullptr;
+        savePresetButton.onClick = nullptr;
+        loadPresetButton.onClick = nullptr;
+        for (auto& r : rows)
+            if (r.slider != nullptr)
+                r.slider->onValueChange = nullptr;
+        for (auto& ui : oscRows)
+        {
+            if (ui.waveBox != nullptr)
+                ui.waveBox->onChange = nullptr;
+            if (ui.voicesBox != nullptr)
+                ui.voicesBox->onChange = nullptr;
+        }
+        voiceModeBox.onChange = nullptr;
+        filterTypeBox.onChange = nullptr;
+        filterSlopeToggle.onClick = nullptr;
+        distOnToggle.onClick = nullptr;
+        chorusOnToggle.onClick = nullptr;
+        delayOnToggle.onClick = nullptr;
+        reverbOnToggle.onClick = nullptr;
+        resetKitButton.onClick = nullptr;
+        addSampleButton.onClick = nullptr;
         activeChooser.reset();
     }
 
@@ -469,6 +496,13 @@ private:
 
     void buildSamplerControls (te::SamplerPlugin& sampler)
     {
+        // A-m5: hold the plugin by reference-counted Ptr for every callback
+        // below — no raw reference to the sampler is captured anywhere in this
+        // editor, synchronous or async. Built once here; each lambda below
+        // captures this Ptr by value, so the plugin stays alive until the
+        // callback runs.
+        te::Plugin::Ptr samplerPtr (&sampler);
+
         paramsContainer.addAndMakeVisible (resetKitButton);
         paramsContainer.addAndMakeVisible (addSampleButton);
         paramsContainer.addAndMakeVisible (samplerZonesLabel);
@@ -477,13 +511,13 @@ private:
         samplerZonesLabel.setColour (juce::Label::textColourId, juce::Colour (0xffcbd5e1));
         samplerZonesLabel.setJustificationType (juce::Justification::topLeft);
 
-        resetKitButton.onClick = [this, &sampler]
+        resetKitButton.onClick = [this, samplerPtr]
         {
-            PluginPresetManager::seedStarterSamplerKit (sampler);
+            PluginPresetManager::seedStarterSamplerKit (static_cast<te::SamplerPlugin&> (*samplerPtr));
             syncAllControlsFromPlugin();
         };
 
-        addSampleButton.onClick = [this, &sampler]
+        addSampleButton.onClick = [this, samplerPtr]
         {
             activeChooser = std::make_unique<juce::FileChooser> (
                 "Load WAV into Sampler",
@@ -493,9 +527,12 @@ private:
             juce::Component::SafePointer<GenericTracktionPluginEditor> safeThis (this);
             activeChooser->launchAsync (
                 juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [safeThis, &sampler] (const juce::FileChooser& chooser)
+                // A-m5: the SafePointer guards the editor, not the plugin the
+                // lambda touches — the Ptr copy above keeps it alive until
+                // this runs.
+                [safeThis, samplerPtr] (const juce::FileChooser& chooser)
                 {
-                    if (safeThis == nullptr)
+                    if (safeThis == nullptr || samplerPtr == nullptr)
                         return;
 
                     const auto file = chooser.getResult();
@@ -503,7 +540,8 @@ private:
 
                     if (file.existsAsFile())
                     {
-                        PluginPresetManager::addSampleFileToSampler (sampler, file);
+                        PluginPresetManager::addSampleFileToSampler (
+                            static_cast<te::SamplerPlugin&> (*samplerPtr), file);
                         safeThis->syncAllControlsFromPlugin();
                     }
                 });
@@ -514,6 +552,13 @@ private:
 
     void buildVintageSamplerControls (VintageSamplerPlugin& vintage)
     {
+        // A-m5: hold the plugin by reference-counted Ptr for every callback
+        // below — no raw reference to the vintage sampler is captured anywhere
+        // in this editor, synchronous or async. Built once here; each lambda
+        // below captures this Ptr by value, so the plugin stays alive until
+        // the callback runs.
+        te::Plugin::Ptr vintagePtr (&vintage);
+
         resetKitButton.setButtonText ("Reset Chord Stab");
         paramsContainer.addAndMakeVisible (resetKitButton);
         paramsContainer.addAndMakeVisible (addSampleButton);
@@ -523,13 +568,13 @@ private:
         samplerZonesLabel.setColour (juce::Label::textColourId, juce::Colour (0xffcbd5e1));
         samplerZonesLabel.setJustificationType (juce::Justification::topLeft);
 
-        resetKitButton.onClick = [this, &vintage]
+        resetKitButton.onClick = [this, vintagePtr]
         {
-            vintage.resetToStarterStab();
+            static_cast<VintageSamplerPlugin&> (*vintagePtr).resetToStarterStab();
             syncAllControlsFromPlugin();
         };
 
-        addSampleButton.onClick = [this, &vintage]
+        addSampleButton.onClick = [this, vintagePtr]
         {
             activeChooser = std::make_unique<juce::FileChooser> (
                 "Load WAV into 12-Bit Vintage Sampler",
@@ -539,9 +584,12 @@ private:
             juce::Component::SafePointer<GenericTracktionPluginEditor> safeThis (this);
             activeChooser->launchAsync (
                 juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [safeThis, &vintage] (const juce::FileChooser& chooser)
+                // A-m5: the SafePointer guards the editor, not the plugin the
+                // lambda touches — the Ptr copy above keeps it alive until
+                // this runs.
+                [safeThis, vintagePtr] (const juce::FileChooser& chooser)
                 {
-                    if (safeThis == nullptr)
+                    if (safeThis == nullptr || vintagePtr == nullptr)
                         return;
 
                     const auto file = chooser.getResult();
@@ -549,7 +597,7 @@ private:
 
                     if (file.existsAsFile())
                     {
-                        vintage.loadSampleFromFile (file);
+                        static_cast<VintageSamplerPlugin&> (*vintagePtr).loadSampleFromFile (file);
                         safeThis->syncAllControlsFromPlugin();
                     }
                 });
