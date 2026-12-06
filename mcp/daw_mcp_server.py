@@ -5,11 +5,31 @@ DAW's native DawIpcServer on 127.0.0.1:9450. Start the DAW first, then run:
 
     pip install -r mcp/requirements.txt
     python mcp/daw_mcp_server.py
+
+Recon6-AUTH (Q-01/P-01): the IPC bridge is authenticated and scope-gated.
+
+The DAW mints a random per-launch loopback token (never persisted to disk)
+and requires it as the first frame on every IPC connection. This bridge
+reads the token from TCS_DAW_IPC_TOKEN and sends it on every call; without
+it, send_daw_rpc fails closed before connecting. Get the token from the
+DAW's stdout handshake line ("[DAW_IPC] listening ... token=<hex>"), or
+pre-share one by setting TCS_DAW_IPC_TOKEN in the environment before
+launching both processes (the reliable path for a GUI double-click launch).
+
+The token carries a scope (TCS_DAW_IPC_SCOPE, default "read_only"): every
+one of the 75 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
+DESTRUCTIVE, and require_scope enforces the mapping before dispatch — a
+tool called without its required scope fails with a clear error instead of
+silently succeeding. The DAW enforces the same read-only line on its side,
+so a read-only token cannot mutate even over a raw socket.
 """
 
 import asyncio
+import functools
 import hashlib
 import json
+import os
+from enum import IntEnum
 from pathlib import Path
 import re
 import sys
@@ -34,7 +54,74 @@ mcp = FastMCP("Toxic Creationz Studio Co-Producer")
 DAW_HOST = "127.0.0.1"
 DAW_PORT = 9450
 
+# Q-01/P-01: loopback IPC token and scope, shared with the DAW (which reads
+# the same variables when it mints its per-launch token). The scope defaults
+# to read_only in both processes; raise it only by relaunching both with
+# TCS_DAW_IPC_SCOPE=mutate (or destructive) — a session can never escalate
+# past the scope the DAW issued its token with.
+DAW_IPC_TOKEN_ENV = "TCS_DAW_IPC_TOKEN"
+DAW_IPC_SCOPE_ENV = "TCS_DAW_IPC_SCOPE"
+
 _rpc_counter = 0
+
+
+class IpcScope(IntEnum):
+    """Privilege ladder for the loopback token and for MCP tools.
+
+    READ_ONLY < MUTATE < DESTRUCTIVE. A tool requires the listed scope; a
+    session holding a lower scope is refused before dispatch.
+    """
+
+    READ_ONLY = 0
+    MUTATE = 1
+    DESTRUCTIVE = 2
+
+    @property
+    def env_name(self) -> str:
+        return {IpcScope.READ_ONLY: "read_only",
+                IpcScope.MUTATE: "mutate",
+                IpcScope.DESTRUCTIVE: "destructive"}[self]
+
+    @classmethod
+    def from_name(cls, name: str) -> "IpcScope":
+        normalized = name.strip().lower()
+        for scope in cls:
+            if scope.env_name == normalized:
+                return scope
+        raise ValueError(
+            f"Unknown IPC scope {name!r}; expected one of: "
+            + ", ".join(s.env_name for s in cls)
+        )
+
+
+def get_daw_ipc_token() -> str:
+    """Per-launch loopback token for the DAW IPC bridge.
+
+    Fail closed: without a token there is no anonymous access to 9450.
+    """
+    token = os.environ.get(DAW_IPC_TOKEN_ENV, "").strip()
+    if not token:
+        raise RuntimeError(
+            "DAW IPC token is not configured. The DAW prints its per-launch "
+            "token on startup as '[DAW_IPC] listening ... token=<hex> "
+            "scope=<scope>'; set TCS_DAW_IPC_TOKEN to that value (or pre-share "
+            "a token with the DAW via the same variable before launching it) "
+            "and restart this server."
+        )
+    return token
+
+
+def get_daw_ipc_scope() -> IpcScope:
+    """Scope this bridge session runs with; defaults to read_only."""
+    raw = os.environ.get(DAW_IPC_SCOPE_ENV, "").strip()
+    if not raw:
+        return IpcScope.READ_ONLY
+    try:
+        return IpcScope.from_name(raw)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Invalid {DAW_IPC_SCOPE_ENV}={raw!r}: {exc}"
+        ) from exc
 
 
 def get_generated_stems_dir() -> Path:
@@ -68,6 +155,13 @@ async def send_daw_rpc(
     _rpc_counter += 1
     req_id = _rpc_counter
 
+    # Q-01: the DAW requires the per-launch loopback token as the first frame
+    # on every connection, plus the scope the token is used with. Both are
+    # resolved (and fail closed when missing/invalid) before connecting, so
+    # a misconfigured bridge never opens an anonymous connection.
+    token = get_daw_ipc_token()
+    scope = get_daw_ipc_scope()
+
     payload = {
         "jsonrpc": "2.0",
         "id": req_id,
@@ -78,6 +172,10 @@ async def send_daw_rpc(
     reader, writer = await asyncio.open_connection(DAW_HOST, DAW_PORT)
 
     try:
+        # First frame: auth. The DAW sends no reply to it on success, so the
+        # first line read back is always the RPC response; on failure it is
+        # one -32001 error frame and the connection is closed.
+        writer.write((json.dumps({"auth": token, "scope": scope.env_name}) + "\n").encode("utf-8"))
         writer.write((json.dumps(payload) + "\n").encode("utf-8"))
         await writer.drain()
 
@@ -89,30 +187,191 @@ async def send_daw_rpc(
         response = json.loads(raw_line.decode("utf-8"))
 
         if "error" in response:
+            err = response["error"]
+            if err.get("code") == -32001 and "authentication failed" in str(err.get("message", "")):
+                raise RuntimeError(
+                    "DAW IPC authentication failed: "
+                    f"{err.get('message', '')}. Check TCS_DAW_IPC_TOKEN matches "
+                    "the token the DAW printed on startup, and TCS_DAW_IPC_SCOPE "
+                    "does not exceed the scope the DAW was launched with."
+                )
             raise RuntimeError(
-                f"DAW RPC Error {response['error']['code']}: {response['error']['message']}"
+                f"DAW RPC Error {err['code']}: {err['message']}"
             )
 
         return response["result"]
 
+    except (ConnectionResetError, BrokenPipeError) as exc:
+        # The DAW reset the connection mid-call (e.g. it closed the socket
+        # after an auth failure). Report it as a closed connection, not a
+        # raw socket error — the finally below still runs.
+        raise RuntimeError("DAW closed IPC connection unexpectedly.") from exc
     finally:
         writer.close()
-        await writer.wait_closed()
+        try:
+            await writer.wait_closed()
+        except (ConnectionResetError, BrokenPipeError):
+            # The peer already reset the connection (e.g. an auth failure
+            # closed it from the DAW side). That must not mask the error
+            # raised above.
+            pass
+
+
+# P-01: per-tool authorization. Every @mcp.tool() in this module MUST have
+# exactly one entry here, keyed by the tool function's name; require_scope
+# raises at import time for a tool with no entry, so an unmapped tool can
+# never run (fail closed). The count stays 75 — tools are not consolidated
+# (M-D4 is Glenn's call).
+#
+#   READ_ONLY   — pure reads / local computation; no DAW, file, or settings
+#                 state changes. These are the only tools a default
+#                 (read-only) token may call, and each of them only calls
+#                 read-only DAW RPC methods, so the DAW-side gate agrees.
+#   MUTATE      — creates or modifies DAW state, files, voice prints, or
+#                 settings. Undoable in the DAW or regenerable on disk; the
+#                 output path / destination is caller-chosen.
+#   DESTRUCTIVE — irreversible loss or spend: deleting data (forget_voice,
+#                 including a single print, not just delete_all=True) or
+#                 spending money on a paid provider (ask_hybrid_brain routes
+#                 heavy tasks to a cloud LLM by design in hybrid mode).
+#                 NOTE (judgment call, flag for Glenn): generate_ai_audio_stem
+#                 / separate_audio_stems / deconstruct_song_to_midi accept an
+#                 explicit paid backend (e.g. Suno) that spends when a key is
+#                 configured; they stay MUTATE because their default backends
+#                 are local and the spend needs an explicit backend choice.
+TOOL_SCOPES: dict[str, IpcScope] = {
+    # READ_ONLY (19)
+    "get_session_state": IpcScope.READ_ONLY,
+    "get_piano_roll_notes": IpcScope.READ_ONLY,
+    "list_recording_inputs": IpcScope.READ_ONLY,
+    "get_modular_racks": IpcScope.READ_ONLY,
+    "get_track_automation": IpcScope.READ_ONLY,
+    "get_vo_script": IpcScope.READ_ONLY,
+    "get_rpg_soundboard_state": IpcScope.READ_ONLY,
+    "get_music_theory_catalog": IpcScope.READ_ONLY,
+    "get_ghost_state": IpcScope.READ_ONLY,
+    "ask_ghost_tutor": IpcScope.READ_ONLY,
+    "identify_audio_clip": IpcScope.READ_ONLY,
+    "list_voices": IpcScope.READ_ONLY,
+    "list_uvr5_models": IpcScope.READ_ONLY,
+    "get_vo_academy_quiz": IpcScope.READ_ONLY,
+    "grade_vo_academy_quiz": IpcScope.READ_ONLY,
+    "get_vo_tryout_drill": IpcScope.READ_ONLY,
+    "get_vo_career_resources": IpcScope.READ_ONLY,
+    "analyze_vo_specs": IpcScope.READ_ONLY,
+    "solve_guitar_tab": IpcScope.READ_ONLY,
+    # DESTRUCTIVE (2)
+    "forget_voice": IpcScope.DESTRUCTIVE,
+    "ask_hybrid_brain": IpcScope.DESTRUCTIVE,
+    # MUTATE (54)
+    "create_instrument_track": IpcScope.MUTATE,
+    "write_piano_roll_notes": IpcScope.MUTATE,
+    "set_mixer_channel": IpcScope.MUTATE,
+    "control_transport": IpcScope.MUTATE,
+    "generate_bgm_arrangement": IpcScope.MUTATE,
+    "process_audio_clip": IpcScope.MUTATE,
+    "patch_modular_rack": IpcScope.MUTATE,
+    "import_audio_stem": IpcScope.MUTATE,
+    "export_master_wav": IpcScope.MUTATE,
+    "set_track_eq": IpcScope.MUTATE,
+    "generate_ai_audio_stem": IpcScope.MUTATE,
+    "write_track_automation": IpcScope.MUTATE,
+    "configure_fx_send": IpcScope.MUTATE,
+    "transcribe_audio_to_midi": IpcScope.MUTATE,
+    "comp_track_takes": IpcScope.MUTATE,
+    "set_plugin_preset": IpcScope.MUTATE,
+    "add_rack_machine": IpcScope.MUTATE,
+    "add_rack_module": IpcScope.MUTATE,
+    "generate_chord_progression": IpcScope.MUTATE,
+    "quantize_track_to_scale": IpcScope.MUTATE,
+    "auto_balance_mix_lufs": IpcScope.MUTATE,
+    "duplicate_arrangement_section": IpcScope.MUTATE,
+    "separate_audio_stems": IpcScope.MUTATE,
+    "export_abc_audition": IpcScope.MUTATE,
+    "punch_and_roll_splice": IpcScope.MUTATE,
+    "load_vo_script": IpcScope.MUTATE,
+    "generate_vo_practice_script": IpcScope.MUTATE,
+    "build_vo_demo_reel_layout": IpcScope.MUTATE,
+    "forge_game_sfx_batch": IpcScope.MUTATE,
+    "export_seamless_game_loop": IpcScope.MUTATE,
+    "export_adaptive_bgm_stems": IpcScope.MUTATE,
+    "process_vox_barks": IpcScope.MUTATE,
+    "export_godot_audio_pack": IpcScope.MUTATE,
+    "generate_song_arrangement": IpcScope.MUTATE,
+    "set_rpg_scene": IpcScope.MUTATE,
+    "trigger_rpg_sfx": IpcScope.MUTATE,
+    "apply_rpg_encounter_cue": IpcScope.MUTATE,
+    "set_gm_voice_mode": IpcScope.MUTATE,
+    "set_ghost_proactive": IpcScope.MUTATE,
+    "enroll_voice": IpcScope.MUTATE,
+    "generate_vo_line": IpcScope.MUTATE,
+    "generate_arrangement": IpcScope.MUTATE,
+    "forge_ui_sound_bank": IpcScope.MUTATE,
+    "set_ui_sounds": IpcScope.MUTATE,
+    "configure_ai_brain": IpcScope.MUTATE,
+    "deconstruct_song_to_midi": IpcScope.MUTATE,
+    "build_guitar_pedalboard": IpcScope.MUTATE,
+    "reverse_engineer_fx_chain": IpcScope.MUTATE,
+    "remix_from_snatched_riff": IpcScope.MUTATE,
+    "render_mix_cd_blend": IpcScope.MUTATE,
+    "bounce_track_to_stem": IpcScope.MUTATE,
+    "write_drum_step_pattern": IpcScope.MUTATE,
+    "capture_retrospective_midi": IpcScope.MUTATE,
+    "apply_mastering_preset": IpcScope.MUTATE,
+}
+
+
+def require_scope(fn):
+    """Enforce TOOL_SCOPES before a tool dispatches.
+
+    Applied under @mcp.tool() so the wrapper is what FastMCP registers.
+    A tool with no table entry raises at import time (fail closed); a tool
+    called with a lower session scope raises PermissionError with a clear
+    message and never reaches its body — it does not silently succeed.
+    """
+    required = TOOL_SCOPES.get(fn.__name__)
+    if required is None:
+        raise RuntimeError(
+            f"MCP tool {fn.__name__!r} has no entry in TOOL_SCOPES; "
+            "refusing to register it. Add its READ_ONLY / MUTATE / "
+            "DESTRUCTIVE scope to the table."
+        )
+
+    @functools.wraps(fn)
+    async def _checked(*args, **kwargs):
+        current = get_daw_ipc_scope()
+        if current < required:
+            raise PermissionError(
+                f"Tool {fn.__name__!r} requires IPC scope "
+                f"{required.env_name!r} but the loopback token scope is "
+                f"{current.env_name!r}. Relaunch the DAW and this bridge "
+                f"with TCS_DAW_IPC_SCOPE={required.env_name} to allow it."
+            )
+        return await fn(*args, **kwargs)
+
+    # Marker for the test suite: the set of wrapped functions is the set of
+    # registered tools, and _required_scope is the enforced scope per tool.
+    _checked._tcs_tool = True
+    _checked._required_scope = required
+    return _checked
 
 
 @mcp.tool()
+@require_scope
 async def get_session_state() -> dict[str, Any]:
     """Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks."""
     return await send_daw_rpc("daw.get_state")
 
 
 @mcp.tool()
+@require_scope
 async def create_instrument_track(name: str, instrument: str = "4osc") -> dict[str, Any]:
     """Create a new track with an instrument: '4osc', 'tr808', 'sampler', 'tape', or 'none'."""
     return await send_daw_rpc("track.create", {"name": name, "plugin_type": instrument})
 
 
 @mcp.tool()
+@require_scope
 async def write_piano_roll_notes(
     track_index: int, notes: list[MidiNote], clip_name: str = "AI Pattern"
 ) -> dict[str, Any]:
@@ -126,6 +385,7 @@ async def write_piano_roll_notes(
 
 
 @mcp.tool()
+@require_scope
 async def get_piano_roll_notes(
     track_index: int, start_beat: float = 0.0, end_beat: float = 64.0
 ) -> dict[str, Any]:
@@ -137,6 +397,7 @@ async def get_piano_roll_notes(
 
 
 @mcp.tool()
+@require_scope
 async def set_mixer_channel(
     track_index: int,
     volume_db: float | None = None,
@@ -171,6 +432,7 @@ async def set_mixer_channel(
 
 
 @mcp.tool()
+@require_scope
 async def control_transport(
     action: str = "",
     bpm: float | None = None,
@@ -209,12 +471,14 @@ async def control_transport(
 
 
 @mcp.tool()
+@require_scope
 async def list_recording_inputs() -> dict[str, Any]:
     """List available Windows audio inputs and hardware MIDI input devices discovered by the DAW."""
     return await send_daw_rpc("recording.list_inputs")
 
 
 @mcp.tool()
+@require_scope
 async def generate_bgm_arrangement(
     genre: str = "Cyberpunk",
     key: str = "Am",
@@ -242,6 +506,7 @@ async def generate_bgm_arrangement(
 
 
 @mcp.tool()
+@require_scope
 async def process_audio_clip(
     track_index: int,
     operation: str = "silence",
@@ -263,12 +528,14 @@ async def process_audio_clip(
 
 
 @mcp.tool()
+@require_scope
 async def get_modular_racks() -> dict[str, Any]:
     """Inspect all Reason-style modular racks, their plugin nodes/pins, and active Audio/MIDI/CV patch cables."""
     return await send_daw_rpc("rack.get_state")
 
 
 @mcp.tool()
+@require_scope
 async def patch_modular_rack(
     action: str,
     source_id: int,
@@ -292,6 +559,7 @@ async def patch_modular_rack(
 
 
 @mcp.tool()
+@require_scope
 async def import_audio_stem(
     track_index: int,
     file_path: str,
@@ -317,6 +585,7 @@ async def import_audio_stem(
 
 
 @mcp.tool()
+@require_scope
 async def export_master_wav(
     output_path: str,
     start_beat: float | None = None,
@@ -332,6 +601,7 @@ async def export_master_wav(
 
 
 @mcp.tool()
+@require_scope
 async def set_track_eq(
     track_index: int,
     low_db: float | None = None,
@@ -350,6 +620,7 @@ async def set_track_eq(
 
 
 @mcp.tool()
+@require_scope
 async def generate_ai_audio_stem(
     prompt: str,
     track_index: int = 0,
@@ -390,6 +661,7 @@ async def generate_ai_audio_stem(
 
 
 @mcp.tool()
+@require_scope
 async def write_track_automation(
     track_index: int,
     parameter: str,
@@ -409,6 +681,7 @@ async def write_track_automation(
 
 
 @mcp.tool()
+@require_scope
 async def get_track_automation(
     track_index: int,
     parameter: str = "volume",
@@ -421,6 +694,7 @@ async def get_track_automation(
 
 
 @mcp.tool()
+@require_scope
 async def configure_fx_send(
     track_index: int,
     send_db: float = -6.0,
@@ -442,6 +716,7 @@ async def configure_fx_send(
 
 
 @mcp.tool()
+@require_scope
 async def transcribe_audio_to_midi(
     track_index: int,
     clip_index: int = 0,
@@ -465,6 +740,7 @@ async def transcribe_audio_to_midi(
 
 
 @mcp.tool()
+@require_scope
 async def comp_track_takes(
     track_index: int,
     action: str = "list",
@@ -488,6 +764,7 @@ async def comp_track_takes(
 
 
 @mcp.tool()
+@require_scope
 async def set_plugin_preset(
     track_index: int = 0,
     preset_name: str = "",
@@ -505,6 +782,7 @@ async def set_plugin_preset(
 
 
 @mcp.tool()
+@require_scope
 async def add_rack_machine(
     machine_type: str = "4osc",
     rack_index: int = 0,
@@ -520,6 +798,7 @@ async def add_rack_machine(
 
 
 @mcp.tool()
+@require_scope
 async def add_rack_module(
     module_type: str = "cv_lfo",
     rack_index: int = 0,
@@ -543,6 +822,7 @@ async def add_rack_module(
 
 
 @mcp.tool()
+@require_scope
 async def generate_chord_progression(
     track_index: int = 0,
     key: str = "C",
@@ -582,6 +862,7 @@ async def generate_chord_progression(
 
 
 @mcp.tool()
+@require_scope
 async def quantize_track_to_scale(
     track_index: int = 0,
     key: str = "C",
@@ -605,6 +886,7 @@ async def quantize_track_to_scale(
 
 
 @mcp.tool()
+@require_scope
 async def auto_balance_mix_lufs(
     target_lufs: float = -14.0,
     max_gain_db: float = 6.0,
@@ -627,6 +909,7 @@ async def auto_balance_mix_lufs(
 
 
 @mcp.tool()
+@require_scope
 async def duplicate_arrangement_section(
     start_beat: float,
     end_beat: float,
@@ -647,6 +930,7 @@ async def duplicate_arrangement_section(
 
 
 @mcp.tool()
+@require_scope
 async def separate_audio_stems(
     input_wav: str,
     import_to_daw: bool = True,
@@ -687,6 +971,7 @@ async def separate_audio_stems(
 
 
 @mcp.tool()
+@require_scope
 async def analyze_vo_specs(
     file_path: str = "",
     track_index: int = 0,
@@ -707,6 +992,7 @@ async def analyze_vo_specs(
 
 
 @mcp.tool()
+@require_scope
 async def export_abc_audition(
     track_index: int = 0,
     take_indices: list[int] | None = None,
@@ -726,6 +1012,7 @@ async def export_abc_audition(
 
 
 @mcp.tool()
+@require_scope
 async def punch_and_roll_splice(
     track_index: int = 0,
     prior_wav: str = "",
@@ -747,6 +1034,7 @@ async def punch_and_roll_splice(
 
 
 @mcp.tool()
+@require_scope
 async def load_vo_script(
     text: str,
     title: str = "VO Script",
@@ -766,12 +1054,14 @@ async def load_vo_script(
 
 
 @mcp.tool()
+@require_scope
 async def get_vo_script() -> dict[str, Any]:
     """Read the VO booth script state plus timeline cue markers back from the DAW."""
     return await send_daw_rpc("vo.get_script", {}, timeout=15.0)
 
 
 @mcp.tool()
+@require_scope
 async def generate_vo_practice_script(
     genre: str = "anime",
     emotion: str = "determined",
@@ -800,6 +1090,7 @@ async def generate_vo_practice_script(
 
 
 @mcp.tool()
+@require_scope
 async def build_vo_demo_reel_layout(
     voice_track_index: int = 0,
     bed_track_index: int | None = None,
@@ -818,6 +1109,7 @@ async def build_vo_demo_reel_layout(
 
 
 @mcp.tool()
+@require_scope
 async def forge_game_sfx_batch(
     category: str = "gunshot_tactical",
     count: int = 6,
@@ -843,6 +1135,7 @@ async def forge_game_sfx_batch(
 
 
 @mcp.tool()
+@require_scope
 async def export_seamless_game_loop(
     start_beat: float = 0.0,
     end_beat: float = 8.0,
@@ -862,6 +1155,7 @@ async def export_seamless_game_loop(
 
 
 @mcp.tool()
+@require_scope
 async def export_adaptive_bgm_stems(
     start_beat: float = 0.0,
     end_beat: float = 8.0,
@@ -881,6 +1175,7 @@ async def export_adaptive_bgm_stems(
 
 
 @mcp.tool()
+@require_scope
 async def process_vox_barks(
     input_files: list[str],
     output_path: str = "",
@@ -898,6 +1193,7 @@ async def process_vox_barks(
 
 
 @mcp.tool()
+@require_scope
 async def export_godot_audio_pack(
     output_path: str = "",
     include_manifest: bool = True,
@@ -913,12 +1209,14 @@ async def export_godot_audio_pack(
 
 
 @mcp.tool()
+@require_scope
 async def get_music_theory_catalog() -> dict[str, Any]:
     """Return all 12 keys, 16 scales/modes, 14 genre profiles and time signatures."""
     return await send_daw_rpc("theory.get_catalog", {})
 
 
 @mcp.tool()
+@require_scope
 async def generate_song_arrangement(
     genre: str = "ambient_cinematic",
     key: str = "C",
@@ -944,6 +1242,7 @@ async def generate_song_arrangement(
 
 
 @mcp.tool()
+@require_scope
 async def set_rpg_scene(
     biome: str = "drowned_stars",
     mood_intensity: float = 0.35,
@@ -959,6 +1258,7 @@ async def set_rpg_scene(
 
 
 @mcp.tool()
+@require_scope
 async def trigger_rpg_sfx(sfx_name: str = "sword_clash", velocity: float = 0.9) -> dict[str, Any]:
     """Fire a one-shot procedural tabletop SFX on the live soundboard."""
     params: dict[str, Any] = {
@@ -969,12 +1269,14 @@ async def trigger_rpg_sfx(sfx_name: str = "sword_clash", velocity: float = 0.9) 
 
 
 @mcp.tool()
+@require_scope
 async def get_rpg_soundboard_state() -> dict[str, Any]:
     """Read the active RPG biome, mood and available biomes/SFX."""
     return await send_daw_rpc("rpg.get_state", {})
 
 
 @mcp.tool()
+@require_scope
 async def apply_rpg_encounter_cue(
     event: str = "exploration",
     biome: str = "",
@@ -992,6 +1294,7 @@ async def apply_rpg_encounter_cue(
 
 
 @mcp.tool()
+@require_scope
 async def set_gm_voice_mode(
     preset: str = "ACX Audiobook",
     track_index: int = -1,
@@ -1003,6 +1306,7 @@ async def set_gm_voice_mode(
 
 
 @mcp.tool()
+@require_scope
 async def ask_ghost_tutor(question: str, use_llm: bool = True) -> dict[str, Any]:
     """Ask the in-app Ghost Tutor; answers are grounded in the local knowledge bundle."""
     return await send_daw_rpc("ghost.ask", {
@@ -1011,18 +1315,21 @@ async def ask_ghost_tutor(question: str, use_llm: bool = True) -> dict[str, Any]
 
 
 @mcp.tool()
+@require_scope
 async def get_ghost_state() -> dict[str, Any]:
     """Read Ghost panel state, proactive setting, model and walkthrough progress."""
     return await send_daw_rpc("ghost.get_state", {})
 
 
 @mcp.tool()
+@require_scope
 async def set_ghost_proactive(enabled: bool = False) -> dict[str, Any]:
     """Persist Ghost proactive mode (default off; never auto-acts)."""
     return await send_daw_rpc("ghost.set_proactive", {"enabled": bool(enabled)})
 
 
 @mcp.tool()
+@require_scope
 async def identify_audio_clip(
     file_path: str = "",
     track_index: int | None = None,
@@ -1046,6 +1353,7 @@ async def identify_audio_clip(
 
 
 @mcp.tool()
+@require_scope
 async def enroll_voice(
     voice_id: str,
     name: str,
@@ -1061,6 +1369,7 @@ async def enroll_voice(
 
 
 @mcp.tool()
+@require_scope
 async def list_voices() -> list[dict[str, Any]]:
     """List locally enrolled voice print metadata (never raw audio)."""
     from voice_clone_worker import list_voices as _list
@@ -1069,6 +1378,7 @@ async def list_voices() -> list[dict[str, Any]]:
 
 
 @mcp.tool()
+@require_scope
 async def forget_voice(voice_id: str = "", delete_all: bool = False) -> dict[str, Any]:
     """Delete one local voice print, or all prints with delete_all=True."""
     from voice_clone_worker import forget_voice as _forget
@@ -1078,6 +1388,7 @@ async def forget_voice(voice_id: str = "", delete_all: bool = False) -> dict[str
 
 
 @mcp.tool()
+@require_scope
 async def generate_vo_line(
     voice_id: str,
     text: str,
@@ -1107,6 +1418,7 @@ async def generate_vo_line(
 
 
 @mcp.tool()
+@require_scope
 async def generate_arrangement(
     prompt: str,
     output_path: str = "",
@@ -1133,12 +1445,14 @@ async def generate_arrangement(
 
 
 @mcp.tool()
+@require_scope
 async def forge_ui_sound_bank(seed: int = 42) -> dict[str, Any]:
     """Re-render the seven deterministic UI touch sounds at a given seed."""
     return await send_daw_rpc("sfx.render_ui_bank", {"seed": max(0, int(seed))})
 
 
 @mcp.tool()
+@require_scope
 async def set_ui_sounds(enabled: bool = True, volume_db: float = -18.0) -> dict[str, Any]:
     """Enable/mute UI touch sounds and set their volume (app-level setting)."""
     return await send_daw_rpc("sfx.set_ui_sounds", {
@@ -1148,6 +1462,7 @@ async def set_ui_sounds(enabled: bool = True, volume_db: float = -18.0) -> dict[
 
 
 @mcp.tool()
+@require_scope
 async def configure_ai_brain(
     routing_mode: str = "hybrid",
     provider: str = "openrouter",
@@ -1174,6 +1489,7 @@ async def configure_ai_brain(
 
 
 @mcp.tool()
+@require_scope
 async def list_uvr5_models(uvr5_models_dir: str | None = None) -> dict[str, Any]:
     """Discover locally installed UVR5 / audio-separator models (no downloads)."""
     from ai_audio_worker import discover_uvr5_models
@@ -1182,6 +1498,7 @@ async def list_uvr5_models(uvr5_models_dir: str | None = None) -> dict[str, Any]
 
 
 @mcp.tool()
+@require_scope
 async def deconstruct_song_to_midi(
     input_wav: str,
     target_stems: tuple[str, ...] = ("vocals", "guitar", "bass", "drums"),
@@ -1225,6 +1542,7 @@ async def deconstruct_song_to_midi(
 
 
 @mcp.tool()
+@require_scope
 async def ask_hybrid_brain(
     prompt: str,
     task_tier: str = "heavy",
@@ -1237,6 +1555,7 @@ async def ask_hybrid_brain(
 
 
 @mcp.tool()
+@require_scope
 async def solve_guitar_tab(
     track_index: int = 0,
     clip_index: int = 0,
@@ -1251,6 +1570,7 @@ async def solve_guitar_tab(
 
 
 @mcp.tool()
+@require_scope
 async def build_guitar_pedalboard(
     track_index: int = 0,
     preset: str = "vintage_crunch",
@@ -1264,6 +1584,7 @@ async def build_guitar_pedalboard(
 
 
 @mcp.tool()
+@require_scope
 async def reverse_engineer_fx_chain(
     track_index: int = 0,
     source_file_path: str | None = None,
@@ -1289,6 +1610,7 @@ async def reverse_engineer_fx_chain(
 
 
 @mcp.tool()
+@require_scope
 async def remix_from_snatched_riff(
     source_wav: str,
     target_genre: str = "synthwave_80s",
@@ -1319,6 +1641,7 @@ async def remix_from_snatched_riff(
 
 
 @mcp.tool()
+@require_scope
 async def render_mix_cd_blend(
     tracks: list[dict[str, Any]],
     output_path: str,
@@ -1335,6 +1658,7 @@ async def render_mix_cd_blend(
 
 
 @mcp.tool()
+@require_scope
 async def get_vo_academy_quiz(question_index: int = 0) -> dict[str, Any]:
     """Fetch a curated Voice Acting Academy quiz question (ACX specs, ADR, vocal health, 5-P)."""
     from vo_academy_worker import get_vo_quiz
@@ -1343,6 +1667,7 @@ async def get_vo_academy_quiz(question_index: int = 0) -> dict[str, Any]:
 
 
 @mcp.tool()
+@require_scope
 async def grade_vo_academy_quiz(question_id: str, choice_index: int) -> dict[str, Any]:
     """Grade a Voice Acting Academy quiz response and return the industry explanation."""
     from vo_academy_worker import grade_vo_quiz
@@ -1351,6 +1676,7 @@ async def grade_vo_academy_quiz(question_id: str, choice_index: int) -> dict[str
 
 
 @mcp.tool()
+@require_scope
 async def get_vo_tryout_drill(drill_index: int = 0) -> dict[str, Any]:
     """Fetch a daily vocal warm-up + emotional-switch cold-read drill."""
     from vo_academy_worker import get_vo_tryout_drill as _drill
@@ -1359,6 +1685,7 @@ async def get_vo_tryout_drill(drill_index: int = 0) -> dict[str, Any]:
 
 
 @mcp.tool()
+@require_scope
 async def get_vo_career_resources() -> list[dict[str, str]]:
     """Return official curated links for voiceover career roadmaps, auditions, ACX specs, and rates."""
     from vo_academy_worker import get_vo_career_resources as _res
@@ -1367,6 +1694,7 @@ async def get_vo_career_resources() -> list[dict[str, str]]:
 
 
 @mcp.tool()
+@require_scope
 async def bounce_track_to_stem(
     track_index: int = 0,
     output_path: str = "",
@@ -1381,6 +1709,7 @@ async def bounce_track_to_stem(
 
 
 @mcp.tool()
+@require_scope
 async def write_drum_step_pattern(
     track_index: int = 0,
     rows: list[dict[str, Any]] | None = None,
@@ -1403,6 +1732,7 @@ async def write_drum_step_pattern(
 
 
 @mcp.tool()
+@require_scope
 async def capture_retrospective_midi(track_index: int = -1) -> dict[str, Any]:
     """Flush recently played un-recorded live MIDI notes into a new MIDI clip."""
     return await send_daw_rpc("recording.capture_retrospective", {
@@ -1411,6 +1741,7 @@ async def capture_retrospective_midi(track_index: int = -1) -> dict[str, Any]:
 
 
 @mcp.tool()
+@require_scope
 async def apply_mastering_preset(preset: str = "Streaming -14 LUFS") -> dict[str, Any]:
     """Apply a native master bus chain preset ('Streaming -14 LUFS', 'Club Punch', or 'Warm Broadcast')."""
     return await send_daw_rpc("mixer.apply_mastering", {

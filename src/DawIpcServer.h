@@ -8,11 +8,13 @@
 #include "RecordingManager.h"
 
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 namespace te = tracktion::engine;
 
@@ -24,24 +26,58 @@ namespace te = tracktion::engine;
 // so no engine state is ever touched from the socket thread. In GUI mode the
 // drain is triggered with MessageManager::callAsync; --smoke-test pumps
 // servicePendingRequestsOnMessageThread() directly.
+//
+// Recon6-AUTH (Q-01/P-01): the bridge is authenticated. Every connection
+// must open with a first frame {"auth": "<token>", "scope": "<scope>"}.
+// The token is generated per listen session (never persisted to disk) and
+// printed once on stdout as the [DAW_IPC] handshake line; the Python bridge
+// reads it from TCS_DAW_IPC_TOKEN. A connection that sends nothing for 30 s
+// is dropped. The token carries a scope (read_only by default); read-only
+// connections may only call the read-only RPC methods listed in
+// isReadOnlyIpcMethod(). The MUTATE/DESTRUCTIVE line is enforced in the
+// MCP bridge (mcp/daw_mcp_server.py); the DAW enforces the read-only line
+// because that is the boundary a raw loopback client must not cross.
 //==============================================================================
 class GhostBrain;
 
 class DawIpcServer : private juce::Thread
 {
 public:
+    // Per-connection privilege. Ordering matters: a higher scope satisfies
+    // every lower requirement.
+    enum class Scope
+    {
+        ReadOnly = 0,
+        Mutate = 1,
+        Destructive = 2
+    };
+
     DawIpcServer (RiffLibrary& targetRiffLibrary, RecordingManager& targetRecordingManager);
     ~DawIpcServer() override;
 
     void setEdit (te::Edit* newEdit);
 
-    bool startListening (int listenPort = 9450);
+    // Starts listening on 127.0.0.1. sessionScope, when given, is the scope
+    // the per-launch token is issued with; when omitted it comes from
+    // TCS_DAW_IPC_SCOPE (read_only/mutate/destructive), defaulting to
+    // read_only. An explicit scope always wins over the environment so the
+    // --smoke-test can request a destructive token deterministically.
+    bool startListening (int listenPort = 9450, std::optional<Scope> sessionScope = std::nullopt);
     void stopListening();
 
     bool isListening() const noexcept { return listening.load (std::memory_order_acquire); }
     int getBoundPort() const noexcept { return boundPort.load (std::memory_order_acquire); }
 
+    // The per-launch loopback token (empty while not listening). The token
+    // is generated in startListening and cleared in stopListening; it is
+    // stable while the listener thread runs, so concurrent reads are safe.
+    juce::String getSessionToken() const { return sessionToken; }
+    Scope getSessionScope() const noexcept { return sessionScope; }
+
     // Executes a single JSON-RPC 2.0 payload. Call on the JUCE message thread.
+    // The public overload is for trusted in-process callers (e.g. the
+    // --smoke-test); socket requests go through the scoped overload below so
+    // the read-only line is enforced.
     juce::String executeJsonRpcOnMessageThread (const juce::String& rawJson);
 
     // Drains queued TCP requests on the JUCE message thread.
@@ -68,11 +104,33 @@ private:
     {
         juce::String rawJson;
         std::shared_ptr<std::promise<juce::String>> responsePromise;
+        // Scope the connection was authenticated with. The message thread
+        // enforces the read-only line per method from this, never from a
+        // client-supplied claim.
+        Scope connectionScope = Scope::ReadOnly;
     };
 
     void run() override;
     void handleClient (juce::StreamingSocket& client);
-    juce::String enqueueAndWaitForMessageThread (const juce::String& rawJson);
+    juce::String enqueueAndWaitForMessageThread (const juce::String& rawJson, Scope connectionScope);
+
+    // Q-01: reads and validates the {"auth": ..., "scope": ...} first frame.
+    // Returns the effective scope (lesser of issued and claimed) or
+    // std::nullopt when the connection must be dropped; on failure it writes
+    // one -32001 error frame before returning.
+    std::optional<Scope> authenticateConnection (juce::StreamingSocket& client);
+
+    // Reads one newline-terminated frame, giving up after idleTimeoutMs with
+    // no bytes. Returns false on timeout, disconnect, or thread exit.
+    bool readFramedLine (juce::StreamingSocket& client, juce::String& outLine, double idleTimeoutMs);
+
+    juce::String executeJsonRpcOnMessageThread (const juce::String& rawJson, Scope connectionScope);
+
+    // Q-01/P-01: allowlist of RPC methods a read-only connection may call.
+    // Conservative by design: anything not positively identified as a pure
+    // read (no Edit mutation, no file write) is refused for read-only
+    // connections. The MUTATE/DESTRUCTIVE line lives in the MCP bridge.
+    static bool isReadOnlyIpcMethod (const juce::String& method);
 
     juce::String dispatchMethod (const juce::var& id,
                                  const juce::String& method,
@@ -97,7 +155,17 @@ private:
     std::atomic<int> boundPort { 0 };
     std::shared_ptr<std::atomic<bool>> aliveFlag { std::make_shared<std::atomic<bool>> (true) };
 
+    // Q-01: per-listen-session loopback token and the scope it was issued
+    // with. Set in startListening() before the listener thread starts and
+    // cleared in stopListening() after the thread has joined, so the socket
+    // thread only ever reads a stable value. Never persisted to disk.
+    juce::String sessionToken;
+    Scope sessionScope = Scope::ReadOnly;
+
     static constexpr size_t maxJsonFrameBytes = 4 * 1024 * 1024;
+
+    // Q-01: a connection that sends nothing for this long is dropped.
+    static constexpr double idleTimeoutMs = 30000.0;
 
     std::mutex queueMutex;
     std::deque<PendingRpcRequest> pendingQueue;

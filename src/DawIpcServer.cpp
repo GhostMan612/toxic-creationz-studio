@@ -27,11 +27,78 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <random>
 #include <utility>
 #include <vector>
 
 namespace
 {
+// Q-01 (recon6-auth): per-launch loopback token design — FLAG FOR GLENN'S
+// REVIEW (see also the [DAW_IPC] handshake print in startListening()).
+//
+// The DAW mints one random 256-bit token per listen session, keeps it only
+// in memory, and requires it as the first frame on every IPC connection.
+// The bridge learns the token in one of two ways, in this order:
+//   1. TCS_DAW_IPC_TOKEN set in the environment before the DAW starts — the
+//      DAW uses that value verbatim, so a launcher script (or one shell
+//      that starts both processes) can pre-share it. This is the reliable
+//      path for a GUI launch, where the DAW has no visible console.
+//   2. Otherwise the DAW generates the token and prints it once on stdout
+//      as "[DAW_IPC] listening ... token=<hex> scope=<scope>"; a console
+//      launcher can capture that line and hand it to the bridge.
+// There is deliberately NO on-disk token file (a file would outlive the
+// launch and widen the secret's lifetime) and NO in-app token display yet:
+// a GUI double-click launch currently has no way to show the operator the
+// token, so until Glenn picks a UI surface (status bar / settings panel)
+// the env-var flow is the supported GUI path. Printing the token to stdout
+// means it can land in console logs for that one launch; that is accepted
+// because the token dies with the process and is loopback-only. If Glenn
+// prefers a different handoff (e.g. an in-app display, or a per-client
+// token minted after an operator confirmation), the generation site is
+// startListening() and the check site is authenticateConnection().
+juce::String generateSessionToken()
+{
+    // 256 bits drawn straight from the OS-backed random_device
+    // (BCryptGenRandom under MSVC): one byte per draw, no PRNG seeding
+    // involved, so the token space is the full 2^256.
+    std::random_device rd;
+    static constexpr char hexDigits[] = "0123456789abcdef";
+    juce::String token;
+    token.preallocateBytes (64);
+    for (int i = 0; i < 32; ++i)
+    {
+        const auto byte = static_cast<std::uint8_t> (rd());
+        token += hexDigits[(byte >> 4) & 0xf];
+        token += hexDigits[byte & 0xf];
+    }
+    return token;
+}
+
+std::optional<DawIpcServer::Scope> scopeFromName (const juce::String& name)
+{
+    const auto lower = name.trim().toLowerCase();
+    if (lower == "read_only" || lower == "readonly" || lower == "read-only")
+        return DawIpcServer::Scope::ReadOnly;
+    if (lower == "mutate")
+        return DawIpcServer::Scope::Mutate;
+    if (lower == "destructive")
+        return DawIpcServer::Scope::Destructive;
+    return std::nullopt;
+}
+
+juce::String scopeName (DawIpcServer::Scope scope)
+{
+    switch (scope)
+    {
+        case DawIpcServer::Scope::ReadOnly:    return "read_only";
+        case DawIpcServer::Scope::Mutate:      return "mutate";
+        case DawIpcServer::Scope::Destructive: return "destructive";
+    }
+    return "read_only";
+}
+
 std::vector<int> getScaleIntervals (const juce::String& rawScale, bool allowPentatonic)
 {
     const auto s = rawScale.trim().toLowerCase();
@@ -253,12 +320,66 @@ void DawIpcServer::setEdit (te::Edit* newEdit)
     edit = newEdit;
 }
 
-bool DawIpcServer::startListening (int listenPort)
+bool DawIpcServer::startListening (int listenPort, std::optional<Scope> sessionScopeOverride)
 {
     stopListening();
 
     if (! serverSocket.createListener (listenPort, "127.0.0.1"))
         return false;
+
+    // Q-01: mint the per-listen-session loopback token before the listener
+    // thread starts. TCS_DAW_IPC_TOKEN pre-shares it (a launcher sets the
+    // same value for the bridge); otherwise generate a fresh random token.
+    // A pre-shared token shorter than 16 chars is too weak to honour, so it
+    // is ignored with a warning and a generated token is used instead.
+    const auto envToken = juce::SystemStats::getEnvironmentVariable ("TCS_DAW_IPC_TOKEN", "").trim();
+    if (envToken.length() >= 16)
+    {
+        sessionToken = envToken;
+    }
+    else
+    {
+        if (envToken.isNotEmpty())
+            std::cerr << "[DAW_IPC] TCS_DAW_IPC_TOKEN is shorter than 16 characters; ignoring it" << std::endl;
+
+        sessionToken = generateSessionToken();
+    }
+
+    // Scope the token is issued with: explicit caller wins, else
+    // TCS_DAW_IPC_SCOPE, else read_only (the safest default).
+    if (sessionScopeOverride.has_value())
+    {
+        sessionScope = *sessionScopeOverride;
+    }
+    else
+    {
+        const auto envScope = juce::SystemStats::getEnvironmentVariable ("TCS_DAW_IPC_SCOPE", "").trim();
+        if (envScope.isNotEmpty())
+        {
+            if (const auto parsed = scopeFromName (envScope))
+            {
+                sessionScope = *parsed;
+            }
+            else
+            {
+                std::cerr << "[DAW_IPC] TCS_DAW_IPC_SCOPE has unknown value '" << envScope
+                          << "'; falling back to read_only" << std::endl;
+                sessionScope = Scope::ReadOnly;
+            }
+        }
+        else
+        {
+            sessionScope = Scope::ReadOnly;
+        }
+    }
+
+    // Q-01 handshake: one stdout line carrying the token, so a console
+    // launcher can capture it and hand it to the bridge. See the design
+    // flag at generateSessionToken() — Glenn's call whether this handoff
+    // (env-var pre-share / stdout line) is the final shape.
+    std::cout << "[DAW_IPC] listening on 127.0.0.1:" << listenPort
+              << " token=" << sessionToken
+              << " scope=" << scopeName (sessionScope) << std::endl;
 
     // A-m4: reset the flag's VALUE, never replace the shared_ptr — a lambda
     // posted under a previous listen session holds this same object, so a
@@ -298,6 +419,12 @@ void DawIpcServer::stopListening()
     stopThread (2000);
 
     boundPort.store (0, std::memory_order_release);
+
+    // Q-01: the token dies with the listen session. Cleared only after the
+    // listener thread has joined, so no in-flight connection can observe a
+    // half-cleared token.
+    sessionToken.clear();
+    sessionScope = Scope::ReadOnly;
 }
 
 void DawIpcServer::run()
@@ -321,8 +448,18 @@ void DawIpcServer::run()
 
 void DawIpcServer::handleClient (juce::StreamingSocket& client)
 {
+    // Q-01: the first frame on every connection is the auth frame. No token
+    // (or a wrong token / an unknown scope) ends the connection after one
+    // -32001 error frame; the connection never reaches the RPC loop.
+    const auto connectionScope = authenticateConnection (client);
+
+    if (! connectionScope.has_value())
+        return;
+
     juce::MemoryBlock lineBuffer;
     char ch = 0;
+    bool requestInFlight = false;
+    auto lastActivityMs = juce::Time::getMillisecondCounterHiRes();
 
     while (! threadShouldExit() && client.isConnected())
     {
@@ -335,12 +472,24 @@ void DawIpcServer::handleClient (juce::StreamingSocket& client)
             break;
 
         if (ready == 0)
+        {
+            // Q-01: 30 s idle timeout. A connection that sent nothing for
+            // 30 s is dropped. A request already dispatched keeps the
+            // connection alive until its reply is written, so a 30 s render
+            // cannot be cut off by the same timeout that guards idleness.
+            if (! requestInFlight
+                && juce::Time::getMillisecondCounterHiRes() - lastActivityMs > idleTimeoutMs)
+                break;
+
             continue;
+        }
 
         const int bytesRead = client.read (&ch, 1, false);
 
         if (bytesRead <= 0)
             break;
+
+        lastActivityMs = juce::Time::getMillisecondCounterHiRes();
 
         if (ch == '\n')
         {
@@ -352,10 +501,13 @@ void DawIpcServer::handleClient (juce::StreamingSocket& client)
 
             if (rawJson.isNotEmpty())
             {
-                const auto responseJson = enqueueAndWaitForMessageThread (rawJson) + "\n";
+                requestInFlight = true;
+                const auto responseJson = enqueueAndWaitForMessageThread (rawJson, *connectionScope) + "\n";
+                requestInFlight = false;
 
                 client.write (responseJson.toRawUTF8(),
                               static_cast<int> (responseJson.getNumBytesAsUTF8()));
+                lastActivityMs = juce::Time::getMillisecondCounterHiRes();
             }
         }
         else if (ch != '\r')
@@ -373,14 +525,135 @@ void DawIpcServer::handleClient (juce::StreamingSocket& client)
     }
 }
 
-juce::String DawIpcServer::enqueueAndWaitForMessageThread (const juce::String& rawJson)
+bool DawIpcServer::readFramedLine (juce::StreamingSocket& client, juce::String& outLine, double timeoutMs)
+{
+    juce::MemoryBlock lineBuffer;
+    char ch = 0;
+    const auto deadlineMs = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
+
+    while (! threadShouldExit() && client.isConnected())
+    {
+        const int ready = client.waitUntilReady (true, 200);
+
+        if (threadShouldExit())
+            return false;
+
+        if (ready < 0)
+            return false;
+
+        if (ready == 0)
+        {
+            if (juce::Time::getMillisecondCounterHiRes() > deadlineMs)
+                return false;
+
+            continue;
+        }
+
+        if (client.read (&ch, 1, false) <= 0)
+            return false;
+
+        if (ch == '\n')
+        {
+            outLine = juce::String::fromUTF8 (
+                static_cast<const char*> (lineBuffer.getData()),
+                static_cast<int> (lineBuffer.getSize())).trim();
+            return true;
+        }
+
+        if (ch != '\r')
+        {
+            if (lineBuffer.getSize() >= maxJsonFrameBytes)
+                return false;
+
+            lineBuffer.append (&ch, 1);
+        }
+    }
+
+    return false;
+}
+
+std::optional<DawIpcServer::Scope> DawIpcServer::authenticateConnection (juce::StreamingSocket& client)
+{
+    const auto sendAuthFailure = [&client] (const juce::String& message)
+    {
+        const auto errJson = makeErrorResponse (juce::var(), -32001, message) + "\n";
+        client.write (errJson.toRawUTF8(), static_cast<int> (errJson.getNumBytesAsUTF8()));
+    };
+
+    juce::String authLine;
+
+    // The auth frame itself is subject to the idle timeout: a client that
+    // connects and sends nothing is dropped after 30 s, not held forever.
+    if (! readFramedLine (client, authLine, idleTimeoutMs))
+        return std::nullopt;
+
+    juce::var parsed;
+
+    if (juce::JSON::parse (authLine, parsed).failed() || ! parsed.isObject())
+    {
+        sendAuthFailure ("IPC authentication failed: first frame must be a JSON object with an \"auth\" token");
+        return std::nullopt;
+    }
+
+    const juce::String presented = parsed.getProperty ("auth", "").toString();
+
+    if (presented.isEmpty() || presented != sessionToken)
+    {
+        sendAuthFailure ("IPC authentication failed: unknown or missing token");
+        return std::nullopt;
+    }
+
+    const auto claimed = scopeFromName (parsed.getProperty ("scope", "read_only").toString());
+
+    if (! claimed.has_value())
+    {
+        sendAuthFailure ("IPC authentication failed: unknown scope");
+        return std::nullopt;
+    }
+
+    // Effective scope is the lesser of the issued scope and the claimed
+    // scope: a client may always restrict itself, never escalate past what
+    // the token was issued with.
+    return static_cast<Scope> (std::min (static_cast<int> (*claimed),
+                                          static_cast<int> (sessionScope)));
+}
+
+bool DawIpcServer::isReadOnlyIpcMethod (const juce::String& method)
+{
+    // Conservative allowlist: only methods verified to read state without
+    // mutating the Edit, writing a file, or touching app settings. Anything
+    // not listed here requires at least MUTATE scope.
+    static const char* const readOnlyMethods[] = {
+        "daw.get_state",
+        "midi.get_notes",
+        "rack.get_state",
+        "recording.list_inputs",
+        "automation.get_points",
+        "audio.analyze_vo_specs",
+        "audio.analyze_fx_chain",
+        "audio.get_clip_info",
+        "guitar.solve_tab",
+        "ghost.ask",
+        "ghost.get_state",
+        "theory.get_catalog",
+        "rpg.get_state",
+    };
+
+    for (const auto* name : readOnlyMethods)
+        if (method == name)
+            return true;
+
+    return false;
+}
+
+juce::String DawIpcServer::enqueueAndWaitForMessageThread (const juce::String& rawJson, Scope connectionScope)
 {
     auto promise = std::make_shared<std::promise<juce::String>>();
     auto future  = promise->get_future();
 
     {
         std::lock_guard<std::mutex> lock (queueMutex);
-        pendingQueue.push_back ({ rawJson, promise });
+        pendingQueue.push_back ({ rawJson, promise, connectionScope });
     }
 
     // A-m4: the alive flag is captured BY VALUE as a shared_ptr (never reached
@@ -456,11 +729,18 @@ void DawIpcServer::servicePendingRequestsOnMessageThread()
             pendingQueue.pop_front();
         }
 
-        req.responsePromise->set_value (executeJsonRpcOnMessageThread (req.rawJson));
+        req.responsePromise->set_value (executeJsonRpcOnMessageThread (req.rawJson, req.connectionScope));
     }
 }
 
 juce::String DawIpcServer::executeJsonRpcOnMessageThread (const juce::String& rawJson)
+{
+    // Trusted in-process callers (e.g. the --smoke-test) are the DAW itself,
+    // not a socket client, so no scope applies.
+    return executeJsonRpcOnMessageThread (rawJson, Scope::Destructive);
+}
+
+juce::String DawIpcServer::executeJsonRpcOnMessageThread (const juce::String& rawJson, Scope connectionScope)
 {
     juce::var parsed;
 
@@ -475,6 +755,13 @@ juce::String DawIpcServer::executeJsonRpcOnMessageThread (const juce::String& ra
 
     if (method.isEmpty())
         return makeErrorResponse (id, -32600, "Invalid Request: missing method");
+
+    // Q-01/P-01: the read-only line is enforced here, on the message thread,
+    // from the scope the connection authenticated with — never from anything
+    // the client claims per request.
+    if (connectionScope == Scope::ReadOnly && ! isReadOnlyIpcMethod (method))
+        return makeErrorResponse (id, -32001,
+                                  "IPC scope 'read_only' does not permit method '" + method + "'");
 
     if (edit == nullptr)
         return makeErrorResponse (id, -32002, "No active Edit loaded");
@@ -3270,7 +3557,14 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
     {
         if (edit == nullptr)
             return makeErrorResponse (id, -32002, "No active Edit");
-        auto ghostState = edit->state.getOrCreateChildWithName ("GHOST_TUTOR", nullptr);
+        // Recon6-AUTH: reads must not mutate the Edit. getOrCreateChildWithName
+        // inserts a GHOST_TUTOR node on first read, so only the writer
+        // (ghost.set_proactive) creates it; the readers use getChildWithName
+        // and treat a missing node as defaults. This is what makes ghost.ask
+        // / ghost.get_state genuinely read-only methods.
+        auto ghostState = (method == "ghost.set_proactive")
+                              ? edit->state.getOrCreateChildWithName ("GHOST_TUTOR", nullptr)
+                              : edit->state.getChildWithName ("GHOST_TUTOR");
 
         if (method == "ghost.set_proactive")
         {
