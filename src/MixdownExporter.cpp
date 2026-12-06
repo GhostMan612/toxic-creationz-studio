@@ -209,8 +209,14 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
         // that it did. Keep this line: a refused render is rare and the
         // values are the only way to tell a real edit from a fingerprint
         // artefact without re-running CI.
+        // Round 4: the line MUST contain the literal word "epoch".
+        // Round 3's wording ("edit moved during render") has no "epoch"
+        // token, so `grep epoch` on the Windows run found nothing even
+        // though this line sits in the same block as the only
+        // editedDuringRender return and runs on every outcome-5 refusal
+        // (same std::cerr mechanism as the outcome line that did print).
         const auto epochAfter = options.getEditEpoch();
-        std::cerr << "[MixdownExporter] render refused: edit moved during render (undoTimeMs "
+        std::cerr << "[MixdownExporter] render refused: edit epoch moved during render (undoTimeMs "
                   << epochBefore.undoTime.toMilliseconds() << " -> " << epochAfter.undoTime.toMilliseconds()
                   << ", actions " << epochBefore.numActionsInCurrentTransaction << " -> "
                   << epochAfter.numActionsInCurrentTransaction << ", editChanged=" << (editChanged ? "true" : "false")
