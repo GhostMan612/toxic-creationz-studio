@@ -38,6 +38,12 @@ from voice_clone_worker import (
     list_voices,
 )
 
+# Recon6-AUTH: MCP tools are scope-gated and default to read_only. The
+# wrapper tests below mock send_daw_rpc and exercise tool behaviour, not the
+# gate, so they run as a destructive-scope operator session; the gate itself
+# is covered by Recon6AuthTests, which sets TCS_DAW_IPC_SCOPE per test.
+os.environ.setdefault("TCS_DAW_IPC_SCOPE", "destructive")
+
 
 def _load_daw_mcp_server():
     """Load daw_mcp_server.py without requiring external pip packages in CI."""
@@ -2067,6 +2073,343 @@ class McpWorkerTests(unittest.TestCase):
 
         self.assertTrue(res["correct"])
         mock_grade.assert_called_once_with("acx_peak", 2)
+
+
+class _FakeDawIpc:
+    """Minimal stand-in for DawIpcServer's auth framing (Recon6-AUTH Q-01).
+
+    Mirrors the C++ contract in DawIpcServer::authenticateConnection(): the
+    first frame on a connection must be {"auth": <token>, "scope": <scope>};
+    anything else gets one -32001 error frame and a closed connection. A
+    correct auth frame gets no reply; the next frame is answered with a
+    canned {"ok": true} result. Counts connections so a test can prove
+    send_daw_rpc never retries.
+    """
+
+    def __init__(self, token: str, close_immediately: bool = False):
+        self.token = token
+        self.close_immediately = close_immediately
+        self.connections = 0
+        self.auth_frames: list[dict] = []
+        self.rpc_frames: list[dict] = []
+        self._server: asyncio.AbstractServer | None = None
+        self.port = 0
+
+    async def __aenter__(self) -> "_FakeDawIpc":
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        sock = self._server.sockets[0]
+        self.port = sock.getsockname()[1]
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        assert self._server is not None
+        self._server.close()
+        await self._server.wait_closed()
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.connections += 1
+        try:
+            if self.close_immediately:
+                return
+            first = await asyncio.wait_for(reader.readline(), timeout=5.0)
+            if not first:
+                return
+            try:
+                auth = json.loads(first.decode("utf-8"))
+            except ValueError:
+                auth = None
+            if not isinstance(auth, dict) or auth.get("auth") != self.token:
+                writer.write(
+                    (
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": None,
+                                "error": {
+                                    "code": -32001,
+                                    "message": "IPC authentication failed: unknown or missing token",
+                                },
+                            }
+                        )
+                        + "\n"
+                    ).encode("utf-8")
+                )
+                await writer.drain()
+                return
+            self.auth_frames.append(auth)
+            rpc_line = await asyncio.wait_for(reader.readline(), timeout=5.0)
+            if not rpc_line:
+                return
+            rpc = json.loads(rpc_line.decode("utf-8"))
+            self.rpc_frames.append(rpc)
+            writer.write(
+                (
+                    json.dumps({"jsonrpc": "2.0", "id": rpc.get("id"), "result": {"ok": True}})
+                    + "\n"
+                ).encode("utf-8")
+            )
+            await writer.drain()
+        finally:
+            writer.close()
+
+
+class Recon6AuthTests(unittest.TestCase):
+    """Q-01 token auth, P-01 scope gate, M-D10 retry budget."""
+
+    def test_ipc_auth_frame_accepted_and_rpc_returned(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        async def _run():
+            async with _FakeDawIpc("test-token-123") as fake:
+                with (
+                    patch.object(srv, "DAW_PORT", fake.port),
+                    patch.dict(
+                        os.environ,
+                        {
+                            "TCS_DAW_IPC_TOKEN": "test-token-123",
+                            "TCS_DAW_IPC_SCOPE": "mutate",
+                        },
+                    ),
+                ):
+                    res = await srv.send_daw_rpc("daw.get_state")
+                return fake, res
+
+        fake, res = asyncio.run(_run())
+        self.assertEqual(res, {"ok": True})
+        self.assertEqual(fake.connections, 1)
+        # First frame is the auth frame; the RPC frame follows it.
+        self.assertEqual(fake.auth_frames, [{"auth": "test-token-123", "scope": "mutate"}])
+        self.assertEqual(fake.rpc_frames[0]["method"], "daw.get_state")
+
+    def test_ipc_wrong_token_rejected_with_auth_error(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        async def _run():
+            async with _FakeDawIpc("test-token-123") as fake:
+                with (
+                    patch.object(srv, "DAW_PORT", fake.port),
+                    patch.dict(
+                        os.environ,
+                        {
+                            "TCS_DAW_IPC_TOKEN": "wrong-token",
+                            "TCS_DAW_IPC_SCOPE": "mutate",
+                        },
+                    ),
+                ):
+                    with self.assertRaises(RuntimeError) as ctx:
+                        await srv.send_daw_rpc("daw.get_state")
+                return fake, str(ctx.exception)
+
+        fake, message = asyncio.run(_run())
+        self.assertIn("authentication failed", message)
+        self.assertEqual(fake.connections, 1)
+        self.assertEqual(fake.auth_frames, [])
+        self.assertEqual(fake.rpc_frames, [])
+
+    def test_ipc_first_frame_must_be_auth(self) -> None:
+        """Contract pin: a raw RPC line with no auth frame is refused (-32001).
+
+        This pins the fake server to DawIpcServer::authenticateConnection();
+        the C++ side is covered by test_recon6_auth_cpp_markers below.
+        """
+
+        async def _run():
+            async with _FakeDawIpc("test-token-123") as fake:
+                reader, writer = await asyncio.open_connection("127.0.0.1", fake.port)
+                writer.write(b'{"jsonrpc":"2.0","id":1,"method":"daw.get_state","params":{}}\n')
+                await writer.drain()
+                line = await asyncio.wait_for(reader.readline(), timeout=5.0)
+                writer.close()
+                await writer.wait_closed()
+                return fake, json.loads(line.decode("utf-8"))
+
+        fake, response = asyncio.run(_run())
+        self.assertEqual(response["error"]["code"], -32001)
+        self.assertIn("authentication failed", response["error"]["message"])
+        self.assertEqual(fake.auth_frames, [])
+
+    def test_ipc_missing_token_fails_closed_before_connecting(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        async def _run():
+            async with _FakeDawIpc("test-token-123") as fake:
+                env = {
+                    k: v for k, v in os.environ.items() if k != "TCS_DAW_IPC_TOKEN"
+                }
+                with (
+                    patch.object(srv, "DAW_PORT", fake.port),
+                    patch.dict(os.environ, env, clear=True),
+                ):
+                    with self.assertRaises(RuntimeError) as ctx:
+                        await srv.send_daw_rpc("daw.get_state")
+                return fake, str(ctx.exception)
+
+        fake, message = asyncio.run(_run())
+        self.assertIn("TCS_DAW_IPC_TOKEN", message)
+        # Fail-closed happens before any socket is opened.
+        self.assertEqual(fake.connections, 0)
+
+    def test_ipc_send_makes_one_attempt_only(self) -> None:
+        """M-D10: no retry on the IPC leg — a dropped connection is one attempt."""
+        srv = _load_daw_mcp_server()
+
+        async def _run():
+            async with _FakeDawIpc("test-token-123", close_immediately=True) as fake:
+                with (
+                    patch.object(srv, "DAW_PORT", fake.port),
+                    patch.dict(os.environ, {"TCS_DAW_IPC_TOKEN": "test-token-123"}),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        await srv.send_daw_rpc("daw.get_state")
+                return fake
+
+        fake = asyncio.run(_run())
+        self.assertEqual(fake.connections, 1)
+
+    def test_scope_default_is_read_only(self) -> None:
+        srv = _load_daw_mcp_server()
+        env = {k: v for k, v in os.environ.items() if k != "TCS_DAW_IPC_SCOPE"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(srv.get_daw_ipc_scope(), srv.IpcScope.READ_ONLY)
+
+    def test_scope_gate_blocks_mutate_tool_under_read_only(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 0, "name": "Lead"})
+
+        with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_SCOPE": "read_only"}),
+            patch.object(srv, "send_daw_rpc", mock_rpc),
+        ):
+            with self.assertRaises(PermissionError) as ctx:
+                asyncio.run(srv.create_instrument_track("Lead"))
+
+        self.assertIn("requires IPC scope 'mutate'", str(ctx.exception))
+        self.assertIn("read_only", str(ctx.exception))
+        mock_rpc.assert_not_awaited()
+
+    def test_scope_gate_allows_read_only_tool_under_read_only(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"bpm": 120.0, "is_playing": False, "tracks": []})
+
+        with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_SCOPE": "read_only"}),
+            patch.object(srv, "send_daw_rpc", mock_rpc),
+        ):
+            res = asyncio.run(srv.get_session_state())
+
+        self.assertEqual(res["bpm"], 120.0)
+        mock_rpc.assert_awaited_once_with("daw.get_state")
+
+    def test_scope_gate_destructive_tool_needs_destructive(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_SCOPE": "mutate"}),
+            patch("voice_clone_worker.forget_voice", return_value=1) as mock_forget,
+        ):
+            with self.assertRaises(PermissionError) as ctx:
+                asyncio.run(srv.forget_voice("", delete_all=True))
+
+        self.assertIn("requires IPC scope 'destructive'", str(ctx.exception))
+        mock_forget.assert_not_called()
+
+        with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_SCOPE": "destructive"}),
+            patch("voice_clone_worker.forget_voice", return_value=1) as mock_forget,
+        ):
+            res = asyncio.run(srv.forget_voice("", delete_all=True))
+
+        self.assertEqual(res, {"removed": 1})
+        mock_forget.assert_called_once_with(None, True)
+
+    def test_scope_table_covers_all_75_tools(self) -> None:
+        srv = _load_daw_mcp_server()
+        tools = {name for name, fn in vars(srv).items() if getattr(fn, "_tcs_tool", False)}
+
+        self.assertEqual(len(tools), 75)
+        self.assertEqual(set(srv.TOOL_SCOPES), tools)
+        for name, scope in srv.TOOL_SCOPES.items():
+            self.assertIsInstance(scope, srv.IpcScope)
+            self.assertEqual(getattr(srv, name)._required_scope, scope)
+
+        read_only = {n for n, s in srv.TOOL_SCOPES.items() if s == srv.IpcScope.READ_ONLY}
+        self.assertEqual(len(read_only), 19)
+        destructive = {n for n, s in srv.TOOL_SCOPES.items() if s == srv.IpcScope.DESTRUCTIVE}
+        self.assertEqual(destructive, {"forget_voice", "ask_hybrid_brain"})
+
+    def test_retry_budget_route_chat_makes_at_most_two_network_legs(self) -> None:
+        """M-D10: route_chat's cloud -> Ollama ladder is 2 legs, no retries."""
+        import llm_router
+        import urllib.error
+
+        calls: list[str] = []
+
+        def _opener(request, timeout):
+            calls.append(request.full_url)
+            raise urllib.error.URLError("down")
+
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "testkey"}):
+            result = llm_router.route_chat(
+                "plan a remix", "heavy",
+                {"routing_mode": "cloud_primary", "provider": "openrouter"},
+                "C:/nonexistent-recon6.json", _opener,
+            )
+
+        self.assertEqual(result["provider_used"], "local-fallback")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(set(calls)), 2)
+        self.assertTrue(any("openrouter.ai" in url for url in calls))
+        self.assertTrue(any("127.0.0.1" in url for url in calls))
+
+    def test_retry_budget_ghostbrain_attempt_ladder_stays_at_two(self) -> None:
+        """M-D10: GhostBrain::attemptLlm retries at most twice (source pin)."""
+        brain = (_MCP_DIR.parent / "src" / "GhostBrain.cpp").read_text(encoding="utf-8")
+        bounds = re.findall(r"for \(int attempt = 0; attempt < (\d+)", brain)
+        self.assertEqual(bounds, ["2"])
+
+    def test_recon6_auth_cpp_markers(self) -> None:
+        """Pin the C++ half of Q-01/P-01 (it cannot be built on this VM)."""
+        root = _MCP_DIR.parent
+        header = (root / "src" / "DawIpcServer.h").read_text(encoding="utf-8")
+        server = (root / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
+        main_cpp = (root / "src" / "Main.cpp").read_text(encoding="utf-8")
+
+        for marker in (
+            "getSessionToken",
+            "idleTimeoutMs = 30000.0",
+            "isReadOnlyIpcMethod",
+            "authenticateConnection",
+            "connectionScope",
+        ):
+            self.assertIn(marker, header)
+        for marker in (
+            "TCS_DAW_IPC_TOKEN",
+            "TCS_DAW_IPC_SCOPE",
+            "generateSessionToken",
+            "readFramedLine",
+            "IPC authentication failed",
+            'getChildWithName ("GHOST_TUTOR")',
+        ):
+            self.assertIn(marker, server)
+        for method in (
+            "daw.get_state",
+            "midi.get_notes",
+            "rack.get_state",
+            "recording.list_inputs",
+            "automation.get_points",
+            "audio.analyze_vo_specs",
+            "audio.analyze_fx_chain",
+            "audio.get_clip_info",
+            "guitar.solve_tab",
+            "ghost.ask",
+            "ghost.get_state",
+            "theory.get_catalog",
+            "rpg.get_state",
+        ):
+            self.assertIn(f'"{method}"', server)
+        # The smoke test authenticates with the server's own token.
+        self.assertIn("Scope::Destructive", main_cpp)
+        self.assertIn("getSessionToken()", main_cpp)
 
 
 if __name__ == "__main__":

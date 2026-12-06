@@ -780,7 +780,9 @@ int MainComponent::runHeadlessSmokeTest()
 
         for (int candidatePort = 19450; candidatePort <= 19465; ++candidatePort)
         {
-            if (app.ipcServer.startListening (candidatePort))
+            // Recon6-AUTH: the smoke test drives mutating RPCs, so it issues
+            // itself a destructive-scoped token; the auth frame below uses it.
+            if (app.ipcServer.startListening (candidatePort, DawIpcServer::Scope::Destructive))
             {
                 boundTestPort = candidatePort;
                 break;
@@ -793,18 +795,29 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
 
+        // Recon6-AUTH: every IPC connection opens with the per-launch token
+        // as its first frame. The smoke test builds that frame once from the
+        // server's own token and prepends it to every RPC payload.
+        const juce::String wo007AuthFrame = [&app]()
+        {
+            auto* authObj = new juce::DynamicObject();
+            authObj->setProperty ("auth", app.ipcServer.getSessionToken());
+            authObj->setProperty ("scope", "destructive");
+            return juce::JSON::toString (juce::var (authObj), true);
+        }();
+
         // Sends a newline-delimited JSON-RPC request over a real TCP socket on a
         // worker thread while the calling (message) thread pumps the RPC queue.
-        auto sendTcpRpc = [&app, boundTestPort] (const juce::String& jsonLine) -> juce::var
+        auto sendTcpRpc = [&app, boundTestPort, wo007AuthFrame] (const juce::String& jsonLine) -> juce::var
         {
-            auto clientFuture = std::async (std::launch::async, [boundTestPort, jsonLine]() -> juce::String
+            auto clientFuture = std::async (std::launch::async, [boundTestPort, jsonLine, wo007AuthFrame]() -> juce::String
             {
                 juce::StreamingSocket sock;
 
                 if (! sock.connect ("127.0.0.1", boundTestPort, 5000))
                     return {};
 
-                const juce::String payload = jsonLine + "\n";
+                const juce::String payload = wo007AuthFrame + "\n" + jsonLine + "\n";
 
                 if (sock.write (payload.toRawUTF8(),
                                 static_cast<int> (payload.getNumBytesAsUTF8())) <= 0)
@@ -1282,7 +1295,8 @@ int MainComponent::runHeadlessSmokeTest()
 
             for (int candidatePort = 19466; candidatePort <= 19485; ++candidatePort)
             {
-                if (app.ipcServer.startListening (candidatePort))
+                // Recon6-AUTH: see the WO-007 block — destructive-scoped token.
+                if (app.ipcServer.startListening (candidatePort, DawIpcServer::Scope::Destructive))
                 {
                     boundTestPort = candidatePort;
                     break;
@@ -1301,16 +1315,25 @@ int MainComponent::runHeadlessSmokeTest()
                 ~IpcListenGuard() { server.stopListening(); }
             } ipcGuard { app.ipcServer };
 
-            auto sendTcpRpc = [&app, boundTestPort] (const juce::String& jsonLine) -> juce::var
+            // Recon6-AUTH: auth first frame, same shape as the WO-007 block.
+            const juce::String wo009AuthFrame = [&app]()
             {
-                auto clientFuture = std::async (std::launch::async, [boundTestPort, jsonLine]() -> juce::String
+                auto* authObj = new juce::DynamicObject();
+                authObj->setProperty ("auth", app.ipcServer.getSessionToken());
+                authObj->setProperty ("scope", "destructive");
+                return juce::JSON::toString (juce::var (authObj), true);
+            }();
+
+            auto sendTcpRpc = [&app, boundTestPort, wo009AuthFrame] (const juce::String& jsonLine) -> juce::var
+            {
+                auto clientFuture = std::async (std::launch::async, [boundTestPort, jsonLine, wo009AuthFrame]() -> juce::String
                 {
                     juce::StreamingSocket sock;
 
                     if (! sock.connect ("127.0.0.1", boundTestPort, 5000))
                         return {};
 
-                    const juce::String payload = jsonLine + "\n";
+                    const juce::String payload = wo009AuthFrame + "\n" + jsonLine + "\n";
 
                     if (sock.write (payload.toRawUTF8(),
                                     static_cast<int> (payload.getNumBytesAsUTF8())) <= 0)

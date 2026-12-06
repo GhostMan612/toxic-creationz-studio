@@ -170,7 +170,14 @@ python -B -m unittest discover -s mcp -p "test_*.py" -v
 ## AI Co-Producer MCP Server Setup (`127.0.0.1:9450`)
 
 1. Launch **Toxic Creationz Studio** (`AI DAW.exe`); the native IPC server automatically listens on `127.0.0.1:9450`.
-2. Install Python dependencies and start the MCP server (for Claude Desktop, Cursor, or Antigravity):
+2. The IPC bridge is authenticated (Recon6-AUTH): the DAW mints a random per-launch loopback token, prints it once on startup as `[DAW_IPC] listening on 127.0.0.1:9450 token=... scope=...`, and requires it as the first frame on every connection. Set it for the bridge before starting it:
+
+```powershell
+$env:TCS_DAW_IPC_TOKEN="<token from the DAW's [DAW_IPC] line>"
+```
+
+   Or pre-share a token by setting `TCS_DAW_IPC_TOKEN` before launching both the DAW and the bridge (the reliable path for a GUI launch). The token defaults to `read_only` scope: only read-only tools work until both processes are relaunched with `TCS_DAW_IPC_SCOPE=mutate` (or `destructive` for delete/spend tools such as `forget_voice`). See `TOOL_SCOPES` in `mcp/daw_mcp_server.py` for the per-tool scope table.
+3. Install Python dependencies and start the MCP server (for Claude Desktop, Cursor, or Antigravity):
 
 ```powershell
 pip install -r mcp/requirements.txt
