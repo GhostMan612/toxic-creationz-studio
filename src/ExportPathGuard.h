@@ -108,7 +108,7 @@ inline std::filesystem::path canonicalExportPath (const juce::File& file)
 {
     const juce::File absolute = juce::File::isAbsolutePath (file.getFullPathName())
         ? file
-        : juce::File::getCurrentWorkingDirectory().getChildFile (file);
+        : juce::File::getCurrentWorkingDirectory().getChildFile (file.getFullPathName());
 
     return toStdPath (absolute).lexically_normal();
 }
@@ -192,7 +192,7 @@ inline SafeExportPath resolveSafeExportPath (const juce::File& requested,
 
     const juce::File dest = juce::File::isAbsolutePath (requested.getFullPathName())
         ? requested
-        : juce::File::getCurrentWorkingDirectory().getChildFile (requested);
+        : juce::File::getCurrentWorkingDirectory().getChildFile (requested.getFullPathName());
 
     if (protectedFile != juce::File() && sameCanonicalFile (dest, protectedFile))
         return { false, juce::File(), "Refusing to overwrite the open project file" };
@@ -226,7 +226,7 @@ inline SafeExportPath resolveSafeExportDirectory (const juce::File& requested,
 
     const juce::File dest = juce::File::isAbsolutePath (requested.getFullPathName())
         ? requested
-        : juce::File::getCurrentWorkingDirectory().getChildFile (requested);
+        : juce::File::getCurrentWorkingDirectory().getChildFile (requested.getFullPathName());
 
     if (! allowedRoots.isEmpty())
     {
