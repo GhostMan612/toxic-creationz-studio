@@ -34,3 +34,31 @@ __pycache__/
 
 # Packaged release archives
 dist/
+
+# Secrets / credentials — never commit (audit A-m2). The leak gate
+# (tools/leak_scan.py) also blocks these paths if they are ever staged.
+.env
+.env.*
+ai_brain_secrets.json
+ai_brain_config.json
+*.keystore
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+
+# Virtual environments / JS deps
+.venv/
+venv/
+node_modules/
+
+# Model / database / map artifacts (also `binary` in .gitattributes)
+*.apk
+*.gguf
+*.db
+*.sqlite
+*.sqlite3
+*.mbtiles
+*.kml
+

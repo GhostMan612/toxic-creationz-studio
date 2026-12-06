@@ -1,0 +1,8 @@
+#!/bin/sh
+# pre-commit: block secrets / absolute user-profile paths from entering the repo.
+# Activate once per clone:  git config core.hooksPath .githooks
+# The hook scans only what is staged (added lines + file paths). Exit 1 blocks
+# the commit; bypass only deliberately with: git commit --no-verify
+# (and only after confirming the hit is a false positive, never for a real secret).
+if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
+"$PY" tools/leak_scan.py --staged || exit 1

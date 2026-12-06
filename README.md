@@ -165,6 +165,32 @@ python -B -m unittest discover -s mcp -p "test_*.py" -v
 .\scripts\package-windows.ps1 -BuildConfig Release -OutputDir dist
 ```
 
+### Secret-leak gate (pre-commit hook)
+
+This repo is public, so a single mistaken `git add .` + push would publish a
+credential instantly. The client-side gate is `tools/leak_scan.py` (9 secret
+patterns + user-profile absolute paths + forbidden paths such as
+`ai_brain_secrets.json`, `*.key`, `*.pem`, `.env*`). Activate it once per clone:
+
+```powershell
+git config core.hooksPath .githooks
+```
+
+The hook runs `python tools/leak_scan.py --staged` on every commit and blocks
+on any hit (bypass only deliberately with `git commit --no-verify`, and only
+for a confirmed false positive — never for a real secret). It prints counts and
+`file:line` locations only, never the matched text. Run it by hand any time:
+
+```powershell
+python tools/leak_scan.py --staged --untracked
+```
+
+**Deferred (Glenn-applies, not in this repo):** the CI leak-scan step (a
+`leak-scan` job in `windows-build.yml`) and the server-side enable — Secret
+Scanning + Push Protection (+ non-provider patterns) in Repo Settings →
+Code security. This VM's token cannot push workflow files or change those
+settings, so both are recorded here rather than attempted.
+
 ---
 
 ## AI Co-Producer MCP Server Setup (`127.0.0.1:9450`)
