@@ -2557,8 +2557,13 @@ void MainComponent::maybeOfferAutosaveRecovery()
     // recovery without one is unattributable — it could belong to any
     // same-named session — so it is skipped rather than risk restoring the
     // wrong project. (writeAutosave always writes the sidecar alongside.)
+    // NOTE: the recovery file is <tag>.recovery.tracktionedit, so the sidecar
+    // is <tag>.recovery.txt — strip the ".recovery" segment too, not just
+    // the last extension (getFileNameWithoutExtension() alone would give
+    // "<tag>.recovery.recovery.txt", which never exists).
     const auto sidecar = newestRecovery.getSiblingFile (
-        newestRecovery.getFileNameWithoutExtension() + ".recovery.txt");
+        newestRecovery.getFileNameWithoutExtension().upToLastOccurrenceOf (".recovery", false, false)
+        + ".recovery.txt");
     if (! sidecar.existsAsFile())
         return;
 
