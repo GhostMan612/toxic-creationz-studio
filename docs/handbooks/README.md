@@ -105,3 +105,13 @@ Fit here: Pack 8 (C++ row: callback < 50% buffer, 0 heap allocs), Pack 6 (TSan r
 Corrections: TSan does NOT catch A-M2, and Pack 6 §3 does not change that (TSan catches data races/mutex inversions; A-M2 is heap allocations on the audio thread). The only detection method remains the TCS 10-pack's Pack 6 §6.4 dummy-buffer drive test. No ASAN CI job exists (zero ASAN hits in TCS .github/workflows/). Internal contradiction resolved in favor of Pack 9 (Pack 3 §4 CI starter is tag-pinned @v4 while Pack 9 §2 template is SHA-pinned — both Pack 9 pins VERIFIED real: checkout v4.2.2, upload-artifact v4.6.2 19 Mar 2025; first CI template in any handbook SHA-pinned as printed). Decoder is a strict superset — no regression.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/qa-master-handbook-notes.md` (627 → 1,611 lines) on Phoenix's side.
+
+## v1.1 (5 Dec 2026) — Patched
+
+PDF swapped to `testing_qa_complete_masterbook_v1_1.pdf` (21 pp, same page count as v1 — a patch revision, not an expansion; the whole diff is 43 lines with one real content change). Title metadata now reads "Testing & QA Master — Complete 10-Pack Masterbook (v1.1 Patched: QA-M14 & QA-M15)".
+
+- **QA-M14 callout ADDED (Pack 9 p.1): gap CLOSED in-book.** Assert `ActivityScenario.recreate()` + `StateRestorationTester` survive rotation, dark-mode flips, process death via `SavedStateHandle`/`rememberSaveable`, zero duplicate collectors. All four APIs are real. Caveats: a callout, not a section — no example test body, no CI placement; sits on Pack 9 rather than Pack 3; decoder gains no row for it.
+- **QA-M15 callout ADDED (Pack 9 p.1): gap PARTIALLY CLOSED in-book.** Versioned table/JSON: `device_model`, `android_api`, `git_sha`, `cold_start_ms`, `peak_rss_mb`, pass/fail evidence. Caveats: no storage location, no example JSON, **no timestamp and no test/suite name** in the field list.
+- **REGRESSIONS (dropped from the book, carried as workspace rules):** the 24-hour flake-quarantine SLA ("fix flakes within 24 hours or quarantine") is gone — "quarantine" survives only in Pack 3 §3.2 with no number; the test-data-builders pattern (`make_user(role="admin")`) was dropped entirely, no replacement.
+- **UNCHANGED:** Pack 3 §4 still pins `actions/checkout@v4` / `actions/upload-artifact@v4` (internal contradiction with Pack 9 §2 stands, resolved in favor of Pack 9 as before); `--cov-fail-under=80` still printed as a hard gate in Pack 3 §3.3, §4, and Pack 9 §2 — ratchet rule stands; TQ-M1, TQ-M12, TQ-M13, TQ-M15 reproduced verbatim.
+- **Lens:** delta track, not a full re-audit — one content change site; everything else byte-identical including decoder, index, and both CI templates.
