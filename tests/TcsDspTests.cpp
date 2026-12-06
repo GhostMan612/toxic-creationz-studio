@@ -111,6 +111,11 @@ public:
     explicit SabotageAllocPlugin (te::PluginCreationInfo info) : te::Plugin (info) {}
 
     juce::String getName() const override { return "Sabotage Alloc"; }
+    // Selectable::getSelectableDescription() is pure virtual and te::Plugin
+    // does not implement it (pinned Tracktion c629312, Selectable.h:45);
+    // every real rack plugin implements it this way. Without it the canary
+    // is abstract and MSVC rejects `new SabotageAllocPlugin` (C2259).
+    juce::String getSelectableDescription() override { return getName(); }
     juce::String getPluginType() override { return xmlTypeName; }
 
     void initialise (const te::PluginInitialisationInfo&) override {}
