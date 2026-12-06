@@ -48,6 +48,15 @@ from ai_audio_worker import (
     generate_vo_practice_script as generate_vo_practice_script_worker,
     separate_stems,
 )
+from mcp_guards import (
+    IDEMPOTENCY_REGISTRY,
+    RPC_BUDGETS,
+    RPC_CONNECT_TIMEOUT,
+    concurrency_slot,
+    emit_progress,
+    resolve_rpc_budget,
+    run_worker,
+)
 
 mcp = FastMCP("Toxic Creationz Studio Co-Producer")
 
@@ -148,8 +157,16 @@ class AutomationPoint(BaseModel):
 
 
 async def send_daw_rpc(
-    method: str, params: dict[str, Any] | None = None, timeout: float = 5.0
+    method: str, params: dict[str, Any] | None = None, timeout: float | None = None
 ) -> dict[str, Any]:
+    """Send one JSON-RPC request to the DAW IPC server and await the reply.
+
+    Budgets (P-21 / Q-07): the reply wait comes from the per-tool table in
+    ``mcp_guards.RPC_BUDGETS`` (``timeout`` is an escape hatch that still
+    wins when given); the TCP connect itself is bounded by
+    ``RPC_CONNECT_TIMEOUT`` (5 s) so a black-holing DAW port cannot hang
+    the call forever — previously ``open_connection`` had no timeout at all.
+    """
     global _rpc_counter
 
     _rpc_counter += 1
@@ -169,7 +186,10 @@ async def send_daw_rpc(
         "params": params or {},
     }
 
-    reader, writer = await asyncio.open_connection(DAW_HOST, DAW_PORT)
+    budget = resolve_rpc_budget(method, timeout)
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(DAW_HOST, DAW_PORT), timeout=RPC_CONNECT_TIMEOUT
+    )
 
     try:
         # First frame: auth. The DAW sends no reply to it on success, so the
@@ -179,7 +199,7 @@ async def send_daw_rpc(
         writer.write((json.dumps(payload) + "\n").encode("utf-8"))
         await writer.drain()
 
-        raw_line = await asyncio.wait_for(reader.readline(), timeout=timeout)
+        raw_line = await asyncio.wait_for(reader.readline(), timeout=budget)
 
         if not raw_line:
             raise RuntimeError("DAW closed IPC connection unexpectedly.")
@@ -597,7 +617,7 @@ async def export_master_wav(
         params["start_beat"] = max(0.0, start_beat)
     if end_beat is not None:
         params["end_beat"] = max(0.0, end_beat)
-    return await send_daw_rpc("audio.export_wav", params, timeout=60.0)
+    return await send_daw_rpc("audio.export_wav", params)
 
 
 @mcp.tool()
@@ -633,21 +653,40 @@ async def generate_ai_audio_stem(
     auto_tempo: bool = True,
 ) -> dict[str, Any]:
     """Generate an AI WAV stem out-of-process and import it onto a DAW timeline track."""
+    # P-12 Step 1: identical params replay the stored result instead of
+    # re-generating (and re-writing a new timestamped output file).
+    idem_params: dict[str, Any] = {
+        "prompt": prompt,
+        "track_index": track_index,
+        "start_beat": start_beat,
+        "duration_sec": duration_sec,
+        "key": key,
+        "bpm": bpm,
+        "backend": backend,
+        "clip_name": clip_name,
+        "auto_tempo": auto_tempo,
+    }
+    cached = IDEMPOTENCY_REGISTRY.lookup("generate_ai_audio_stem", idem_params)
+    if cached is not None:
+        return cached
+
     stems_dir = get_generated_stems_dir()
     stems_dir.mkdir(parents=True, exist_ok=True)
 
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", prompt.strip()).strip("_")[:32] or "ai_stem"
     out_wav = stems_dir / f"{slug}_{int(time.time() * 1000)}.wav"
 
-    gen_meta = await asyncio.to_thread(
-        generate_stem,
-        prompt,
-        duration_sec,
-        out_wav,
-        backend,
-        key,
-        bpm,
-    )
+    await emit_progress(0.0, 1.0, f"Generating AI stem: {slug}", fastmcp=mcp)
+    async with concurrency_slot("stem-gen"):
+        gen_meta = await run_worker(
+            generate_stem,
+            prompt,
+            duration_sec,
+            out_wav,
+            backend,
+            key,
+            bpm,
+        )
 
     import_params: dict[str, Any] = {
         "track_index": track_index,
@@ -656,8 +695,11 @@ async def generate_ai_audio_stem(
         "auto_tempo": auto_tempo,
         "clip_name": clip_name or slug,
     }
-    import_res = await send_daw_rpc("audio.import_file", import_params, timeout=15.0)
-    return {"generation": gen_meta, "import": import_res}
+    import_res = await send_daw_rpc("audio.import_file", import_params)
+    result = {"generation": gen_meta, "import": import_res}
+    IDEMPOTENCY_REGISTRY.store("generate_ai_audio_stem", idem_params, result)
+    await emit_progress(1.0, 1.0, f"AI stem ready: {slug}", fastmcp=mcp)
+    return result
 
 
 @mcp.tool()
@@ -736,7 +778,7 @@ async def transcribe_audio_to_midi(
         "polyphonic": bool(polyphonic),
         "max_voices": max(1, min(8, int(max_voices))),
     }
-    return await send_daw_rpc("audio.transcribe_to_midi", params, timeout=15.0)
+    return await send_daw_rpc("audio.transcribe_to_midi", params)
 
 
 @mcp.tool()
@@ -760,7 +802,7 @@ async def comp_track_takes(
         "end_beat": max(0.0, end_beat),
         "lane_index": lane_index,
     }
-    return await send_daw_rpc("recording.comp_takes", params, timeout=15.0)
+    return await send_daw_rpc("recording.comp_takes", params)
 
 
 @mcp.tool()
@@ -903,8 +945,7 @@ async def auto_balance_mix_lufs(
             "max_gain_db": clamped_max,
             "min_gain_db": clamped_min,
             "headroom_db": max(-12.0, min(0.0, headroom_db)),
-        },
-        timeout=10.0,
+        }
     )
 
 
@@ -926,7 +967,7 @@ async def duplicate_arrangement_section(
     }
     if track_indices is not None:
         params["track_indices"] = [max(0, i) for i in track_indices]
-    return await send_daw_rpc("arrangement.duplicate_section", params, timeout=10.0)
+    return await send_daw_rpc("arrangement.duplicate_section", params)
 
 
 @mcp.tool()
@@ -938,11 +979,25 @@ async def separate_audio_stems(
     backend: str = "auto",
 ) -> dict[str, Any]:
     """Separate an audio WAV into drums/bass/vocals/other stems via Demucs or offline splitter and optionally import into tracks."""
+    # P-12 Step 1: identical params replay the stored result instead of
+    # re-separating (and re-writing a new timestamped output directory).
+    idem_params: dict[str, Any] = {
+        "input_wav": str(input_wav),
+        "import_to_daw": import_to_daw,
+        "start_beat": start_beat,
+        "backend": backend,
+    }
+    cached = IDEMPOTENCY_REGISTRY.lookup("separate_audio_stems", idem_params)
+    if cached is not None:
+        return cached
+
     src = Path(input_wav)
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", src.stem).strip("_")[:32] or "mix"
     out_dir = get_separated_stems_dir() / f"{slug}_{int(time.time() * 1000)}"
 
-    sep_meta = await asyncio.to_thread(separate_stems, src, out_dir, backend)
+    await emit_progress(0.0, 1.0, f"Separating stems: {src.name}", fastmcp=mcp)
+    async with concurrency_slot("separation"):
+        sep_meta = await run_worker(separate_stems, src, out_dir, backend)
     imported: list[dict[str, Any]] = []
 
     if import_to_daw:
@@ -962,12 +1017,14 @@ async def separate_audio_stems(
                     "file_path": stem_path,
                     "start_beat": clamped_start,
                     "clip_name": f"{slug}_{stem_name}",
-                },
-                timeout=15.0,
+                }
             )
             imported.append(imp_res)
 
-    return {"separation": sep_meta, "imported": imported}
+    result = {"separation": sep_meta, "imported": imported}
+    IDEMPOTENCY_REGISTRY.store("separate_audio_stems", idem_params, result)
+    await emit_progress(1.0, 1.0, f"Stems ready: {src.name}", fastmcp=mcp)
+    return result
 
 
 @mcp.tool()
@@ -988,7 +1045,7 @@ async def analyze_vo_specs(
         "clip_index": max(0, clip_index),
         "profile": selected,
     }
-    return await send_daw_rpc("audio.analyze_vo_specs", params, timeout=15.0)
+    return await send_daw_rpc("audio.analyze_vo_specs", params)
 
 
 @mcp.tool()
@@ -1008,7 +1065,7 @@ async def export_abc_audition(
         "mono": bool(mono),
         "output_path": output_path.strip(),
     }
-    return await send_daw_rpc("recording.export_abc_audition", params, timeout=15.0)
+    return await send_daw_rpc("recording.export_abc_audition", params)
 
 
 @mcp.tool()
@@ -1030,7 +1087,7 @@ async def punch_and_roll_splice(
         "crossfade_ms": min(100.0, max(5.0, float(crossfade_ms))),
         "output_path": output_path.strip(),
     }
-    return await send_daw_rpc("recording.punch_and_roll", params, timeout=15.0)
+    return await send_daw_rpc("recording.punch_and_roll", params)
 
 
 @mcp.tool()
@@ -1050,14 +1107,14 @@ async def load_vo_script(
         "adr_enabled": bool(adr_enabled),
         "adr_line_sec": min(15.0, max(1.0, float(adr_line_sec))),
     }
-    return await send_daw_rpc("vo.set_script", params, timeout=15.0)
+    return await send_daw_rpc("vo.set_script", params)
 
 
 @mcp.tool()
 @require_scope
 async def get_vo_script() -> dict[str, Any]:
     """Read the VO booth script state plus timeline cue markers back from the DAW."""
-    return await send_daw_rpc("vo.get_script", {}, timeout=15.0)
+    return await send_daw_rpc("vo.get_script", {})
 
 
 @mcp.tool()
@@ -1069,7 +1126,7 @@ async def generate_vo_practice_script(
     load_into_booth: bool = True,
 ) -> dict[str, Any]:
     """Generate copyright-free audition copy with 5-P direction and ADR windows."""
-    script = await asyncio.to_thread(
+    script = await run_worker(
         generate_vo_practice_script_worker, genre, emotion, duration_sec
     )
     if not load_into_booth:
@@ -1083,8 +1140,7 @@ async def generate_vo_practice_script(
             "wpm": script["wpm"],
             "adr_enabled": script["adr_enabled"],
             "adr_line_sec": script["adr_line_sec"],
-        },
-        timeout=15.0,
+        }
     )
     return {"script": script, "loaded_into_booth": True, "booth": loaded}
 
@@ -1105,7 +1161,7 @@ async def build_vo_demo_reel_layout(
     }
     if bed_track_index is not None:
         params["bed_track_index"] = max(0, int(bed_track_index))
-    return await send_daw_rpc("vo.build_demo_reel_layout", params, timeout=15.0)
+    return await send_daw_rpc("vo.build_demo_reel_layout", params)
 
 
 @mcp.tool()
@@ -1131,7 +1187,7 @@ async def forge_game_sfx_batch(
         "peak_db": min(0.0, max(-60.0, float(peak_db))),
         "import_first_to_track": int(import_first_to_track),
     }
-    return await send_daw_rpc("game.forge_sfx_batch", params, timeout=30.0)
+    return await send_daw_rpc("game.forge_sfx_batch", params)
 
 
 @mcp.tool()
@@ -1151,7 +1207,7 @@ async def export_seamless_game_loop(
         "tail_seconds": min(5.0, max(0.1, float(tail_seconds))),
         "target_lufs": min(-3.0, max(-40.0, float(target_lufs))),
     }
-    return await send_daw_rpc("audio.export_seamless_loop", params, timeout=30.0)
+    return await send_daw_rpc("audio.export_seamless_loop", params)
 
 
 @mcp.tool()
@@ -1171,7 +1227,7 @@ async def export_adaptive_bgm_stems(
         "layers": layers or {"calm": [0], "combat": [1]},
         "target_lufs": min(-3.0, max(-40.0, float(target_lufs))),
     }
-    return await send_daw_rpc("game.export_adaptive_stems", params, timeout=30.0)
+    return await send_daw_rpc("game.export_adaptive_stems", params)
 
 
 @mcp.tool()
@@ -1189,7 +1245,7 @@ async def process_vox_barks(
         "prefix": prefix.strip(),
         "target_lufs": min(0.0, max(-60.0, float(target_lufs))),
     }
-    return await send_daw_rpc("game.process_vox_barks", params, timeout=30.0)
+    return await send_daw_rpc("game.process_vox_barks", params)
 
 
 @mcp.tool()
@@ -1205,7 +1261,7 @@ async def export_godot_audio_pack(
         "include_manifest": bool(include_manifest),
         "bpm": float(bpm),
     }
-    return await send_daw_rpc("game.export_godot_pack", params, timeout=30.0)
+    return await send_daw_rpc("game.export_godot_pack", params)
 
 
 @mcp.tool()
@@ -1238,7 +1294,7 @@ async def generate_song_arrangement(
         "complexity": complexity.strip().lower(),
         "include_counter_melody": bool(include_counter_melody),
     }
-    return await send_daw_rpc("midi.generate_song_arrangement", params, timeout=30.0)
+    return await send_daw_rpc("midi.generate_song_arrangement", params)
 
 
 @mcp.tool()
@@ -1349,7 +1405,7 @@ async def identify_audio_clip(
         resolved = info.get("file_path", "")
     if not resolved:
         raise ValueError("file_path or track_index is required")
-    return await asyncio.to_thread(identify_clip, resolved)
+    return await run_worker(identify_clip, resolved)
 
 
 @mcp.tool()
@@ -1364,7 +1420,7 @@ async def enroll_voice(
     """Enroll a local-only voice print with explicit consent."""
     from voice_clone_worker import enroll_voice as _enroll
 
-    return await asyncio.to_thread(
+    return await run_worker(
         _enroll, voice_id, name, reference_wav, consent, overwrite)
 
 
@@ -1374,7 +1430,7 @@ async def list_voices() -> list[dict[str, Any]]:
     """List locally enrolled voice print metadata (never raw audio)."""
     from voice_clone_worker import list_voices as _list
 
-    return await asyncio.to_thread(_list)
+    return await run_worker(_list)
 
 
 @mcp.tool()
@@ -1383,7 +1439,7 @@ async def forget_voice(voice_id: str = "", delete_all: bool = False) -> dict[str
     """Delete one local voice print, or all prints with delete_all=True."""
     from voice_clone_worker import forget_voice as _forget
 
-    removed = await asyncio.to_thread(_forget, voice_id or None, delete_all)
+    removed = await run_worker(_forget, voice_id or None, delete_all)
     return {"removed": removed}
 
 
@@ -1409,9 +1465,14 @@ async def generate_vo_line(
     # relative filename in the process working directory.
     safe_id = validate_voice_id(voice_id)
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    safe_id = validate_voice_id(voice_id)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     output = resolve_inside(get_generated_stems_dir(), f"vo_{safe_id}_{digest}.wav")
-    result = await asyncio.to_thread(
-        generate_voice_line, safe_id, text, str(output), emotion)
+    await emit_progress(0.0, 1.0, f"Generating voice line: {voice_id}", fastmcp=mcp)
+    async with concurrency_slot("stem-gen"):
+        result = await run_worker(
+            generate_voice_line, safe_id, text, str(output), emotion)
+    await emit_progress(1.0, 1.0, f"Voice line ready: {voice_id}", fastmcp=mcp)
     if result.get("status") != "ok":
         return result
     if track_index >= 0:
@@ -1439,11 +1500,14 @@ async def generate_arrangement(
         # P-03: default write location is the fixed GeneratedStems dir, not
         # the process working directory.
         output_path = str(get_generated_stems_dir())
-    result = await asyncio.to_thread(
-        _generate, prompt, output_path, key, bpm, style,
-        tuple(stems) if stems else ("drums", "bass", "lead", "pad"),
-        reference_wav or None,
-    )
+    await emit_progress(0.0, 1.0, "Generating arrangement", fastmcp=mcp)
+    async with concurrency_slot("stem-gen"):
+        result = await run_worker(
+            _generate, prompt, output_path, key, bpm, style,
+            tuple(stems) if stems else ("drums", "bass", "lead", "pad"),
+            reference_wav or None,
+        )
+    await emit_progress(1.0, 1.0, "Arrangement ready", fastmcp=mcp)
     payload = {"stems": [
         {"name": item["stem"], "file_path": item["file_path"]}
         for item in result["stems"]
@@ -1513,7 +1577,7 @@ async def list_uvr5_models(uvr5_models_dir: str | None = None) -> dict[str, Any]
     """Discover locally installed UVR5 / audio-separator models (no downloads)."""
     from ai_audio_worker import discover_uvr5_models
 
-    return await asyncio.to_thread(discover_uvr5_models, uvr5_models_dir)
+    return await run_worker(discover_uvr5_models, uvr5_models_dir)
 
 
 @mcp.tool()
@@ -1537,11 +1601,13 @@ async def deconstruct_song_to_midi(
     # file, which let a crafted input path choose the write directory.
     song_stem = re.sub(r"[^A-Za-z0-9_-]", "_", Path(input_wav).stem).strip("_")[:64] or "song"
     stems_dir = resolve_inside(get_separated_stems_dir(), song_stem)
-    split = await asyncio.to_thread(
-        separate_stems, input_wav, str(stems_dir),
-        backend, None, uvr5_models_dir,
-    )
-    identification = await asyncio.to_thread(identify_clip, input_wav)
+    # P-04: separation is capped at 1 concurrent run.
+    async with concurrency_slot("separation"):
+        split = await run_worker(
+            separate_stems, input_wav, str(stems_dir),
+            backend, None, uvr5_models_dir,
+        )
+    identification = await run_worker(identify_clip, input_wav)
     imported: dict[str, Any] = {}
     if import_audio_stems:
         imported = await send_daw_rpc("audio.import_arrangement", {
@@ -1578,10 +1644,11 @@ async def ask_hybrid_brain(
 
     # P-16: total wall-clock deadline for the whole route (45 s), on top of
     # the per-leg deadlines in llm_router (30 s Ollama / 15 s cloud).
-    return await asyncio.wait_for(
-        asyncio.to_thread(route_chat, prompt, task_tier, None, config_path),
-        timeout=45.0,
-    )
+    async with concurrency_slot("route_chat"):
+        return await asyncio.wait_for(
+            run_worker(route_chat, prompt, task_tier, None, config_path),
+            timeout=45.0,
+        )
 
 
 @mcp.tool()
@@ -1651,7 +1718,7 @@ async def remix_from_snatched_riff(
     from audio_identify_worker import identify_clip
     from riff_remixer import plan_riff_remix
 
-    ident = await asyncio.to_thread(identify_clip, source_wav)
+    ident = await run_worker(identify_clip, source_wav)
     raw_key = str(ident.get("key") or "C minor")
     parts = raw_key.split()
     key_name = parts[0] if parts else "C"
@@ -1693,7 +1760,7 @@ async def get_vo_academy_quiz(question_index: int = 0) -> dict[str, Any]:
     """Fetch a curated Voice Acting Academy quiz question (ACX specs, ADR, vocal health, 5-P)."""
     from vo_academy_worker import get_vo_quiz
 
-    return await asyncio.to_thread(get_vo_quiz, question_index)
+    return await run_worker(get_vo_quiz, question_index)
 
 
 @mcp.tool()
@@ -1702,7 +1769,7 @@ async def grade_vo_academy_quiz(question_id: str, choice_index: int) -> dict[str
     """Grade a Voice Acting Academy quiz response and return the industry explanation."""
     from vo_academy_worker import grade_vo_quiz
 
-    return await asyncio.to_thread(grade_vo_quiz, question_id, choice_index)
+    return await run_worker(grade_vo_quiz, question_id, choice_index)
 
 
 @mcp.tool()
@@ -1711,7 +1778,7 @@ async def get_vo_tryout_drill(drill_index: int = 0) -> dict[str, Any]:
     """Fetch a daily vocal warm-up + emotional-switch cold-read drill."""
     from vo_academy_worker import get_vo_tryout_drill as _drill
 
-    return await asyncio.to_thread(_drill, drill_index)
+    return await run_worker(_drill, drill_index)
 
 
 @mcp.tool()
@@ -1720,7 +1787,7 @@ async def get_vo_career_resources() -> list[dict[str, str]]:
     """Return official curated links for voiceover career roadmaps, auditions, ACX specs, and rates."""
     from vo_academy_worker import get_vo_career_resources as _res
 
-    return await asyncio.to_thread(_res)
+    return await run_worker(_res)
 
 
 @mcp.tool()

@@ -698,12 +698,24 @@ juce::String DawIpcServer::enqueueAndWaitForMessageThread (const juce::String& r
             // with a 30 s handler-side wait, so they get the same synchronous
             // reply budget as exports (previously 2.5 s: the client timed
             // out while the render still ran).
-            else if (reqMethod == "track.bounce_to_stem" || reqMethod == "audio.process_clip")
+            // Recon 6 (Q-07 / C-02): "ghost.ask" joins the 30 s budget.
+            // C-02 is Glenn's documented decision: 30 s, not the 2.5 s
+            // default the design document suggests. The Python side matches
+            // (mcp/mcp_guards.py RPC_BUDGETS["ghost.ask"] == 30.0).
+            else if (reqMethod == "track.bounce_to_stem" || reqMethod == "audio.process_clip"
+                     || reqMethod == "ghost.ask")
                 timeoutMs = 30000;
             else if (reqMethod == "game.forge_sfx_batch" || reqMethod == "audio.export_seamless_loop"
                      || reqMethod == "game.export_adaptive_stems" || reqMethod == "game.process_vox_barks"
-                     || reqMethod == "game.export_godot_pack" || reqMethod == "midi.generate_song_arrangement")
+                     || reqMethod == "game.export_godot_pack" || reqMethod == "midi.generate_song_arrangement"
+                     || reqMethod == "mixcd.render_blend")
                 timeoutMs = 30000;
+            // Recon 6 (Q-07 Step 1, coordinator completion): the two analyze
+            // legs were still at 2.5 s while the Python budget table already
+            // granted them 15 s — the server errored before the client budget
+            // ever mattered. 15 s here matches mcp/mcp_guards.py.
+            else if (reqMethod == "audio.analyze_vo_specs" || reqMethod == "audio.analyze_fx_chain")
+                timeoutMs = 15000;
         }
     }
 

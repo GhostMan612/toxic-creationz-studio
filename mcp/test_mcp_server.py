@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import struct
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -22,7 +26,10 @@ _MCP_DIR = Path(__file__).resolve().parent
 if str(_MCP_DIR) not in sys.path:
     sys.path.insert(0, str(_MCP_DIR))
 
+import mcp_guards as guards
+
 from ai_audio_worker import (
+    _try_demucs_separate,
     generate_arrangement,
     generate_stem,
     generate_vo_practice_script,
@@ -228,7 +235,7 @@ class McpWorkerTests(unittest.TestCase):
 
             call_args = mock_rpc.await_args
             self.assertEqual(call_args.args[0], "audio.import_file")
-            self.assertEqual(call_args.kwargs.get("timeout"), 15.0)
+            self.assertEqual(srv.RPC_BUDGETS["audio.import_file"], 15.0)
             payload = call_args.args[1]
             self.assertEqual(payload["track_index"], 1)
             self.assertEqual(payload["start_beat"], 4.0)
@@ -359,7 +366,6 @@ class McpWorkerTests(unittest.TestCase):
                 "polyphonic": False,
                 "max_voices": 4,
             },
-            timeout=15.0,
         )
 
     def test_transcribe_audio_to_midi_defaults(self) -> None:
@@ -388,7 +394,6 @@ class McpWorkerTests(unittest.TestCase):
                 "polyphonic": False,
                 "max_voices": 4,
             },
-            timeout=15.0,
         )
 
     def test_set_plugin_preset_clamps_and_forwards(self) -> None:
@@ -612,7 +617,7 @@ class McpWorkerTests(unittest.TestCase):
             mock_rpc.await_args_list[0].args[1],
             {"target_lufs": -40.0, "max_gain_db": 6.0, "min_gain_db": -60.0, "headroom_db": -1.0},
         )
-        self.assertEqual(mock_rpc.await_args_list[0].kwargs.get("timeout"), 10.0)
+        self.assertEqual(srv.RPC_BUDGETS["mixer.auto_balance_lufs"], 10.0)
         self.assertEqual(mock_rpc.await_args_list[1].args[0], "arrangement.duplicate_section")
         self.assertEqual(
             mock_rpc.await_args_list[1].args[1],
@@ -695,7 +700,6 @@ class McpWorkerTests(unittest.TestCase):
                 "polyphonic": True,
                 "max_voices": 8,
             },
-            timeout=15.0,
         )
 
     def test_comp_track_takes_clamps_and_forwards(self) -> None:
@@ -723,7 +727,6 @@ class McpWorkerTests(unittest.TestCase):
                 "end_beat": 4.0,
                 "lane_index": 0,
             },
-            timeout=15.0,
         )
 
     def test_transcribe_polyphonic_basic_pitch_offline_fallback(self) -> None:
@@ -836,7 +839,6 @@ class McpWorkerTests(unittest.TestCase):
         mock_rpc.assert_awaited_once_with(
             "audio.analyze_vo_specs",
             {"file_path": "/tmp/vo.wav", "track_index": 0, "clip_index": 0, "profile": "acx"},
-            timeout=15.0,
         )
 
     def test_export_abc_audition_tool(self) -> None:
@@ -850,7 +852,6 @@ class McpWorkerTests(unittest.TestCase):
         mock_rpc.assert_awaited_once_with(
             "recording.export_abc_audition",
             {"track_index": 1, "take_indices": [2, 0], "gap_seconds": 10.0, "mono": False, "output_path": ""},
-            timeout=15.0,
         )
 
     def test_punch_and_roll_splice_tool(self) -> None:
@@ -865,7 +866,6 @@ class McpWorkerTests(unittest.TestCase):
             "recording.punch_and_roll",
             {"track_index": 0, "prior_wav": "a.wav", "new_take_wav": "b.wav",
              "punch_seconds": 2.5, "crossfade_ms": 5.0, "output_path": ""},
-            timeout=15.0,
         )
 
     def test_wo021_plugin_and_analyzer_sources(self) -> None:
@@ -894,7 +894,6 @@ class McpWorkerTests(unittest.TestCase):
             "vo.set_script",
             {"title": "Audition", "text": "Line one.", "wpm": 220,
              "adr_enabled": True, "adr_line_sec": 4.0},
-            timeout=15.0,
         )
 
     def test_get_vo_script_tool(self) -> None:
@@ -908,7 +907,7 @@ class McpWorkerTests(unittest.TestCase):
 
         self.assertEqual(res["title"], "VO Script")
         self.assertEqual(res["markers"], [])
-        mock_rpc.assert_awaited_once_with("vo.get_script", {}, timeout=15.0)
+        mock_rpc.assert_awaited_once_with("vo.get_script", {})
 
     def test_generate_vo_practice_script_all_genres_and_five_p(self) -> None:
         genres = ("anime", "cartoon", "commercial", "villain", "game_barks", "audiobook")
@@ -937,7 +936,8 @@ class McpWorkerTests(unittest.TestCase):
         call_args, call_kwargs = mock_rpc.await_args
         self.assertEqual(call_args[0], "vo.set_script")
         self.assertEqual(call_args[1]["title"], "Dawn at the Gate")
-        self.assertEqual(call_kwargs, {"timeout": 15.0})
+        self.assertEqual(call_kwargs, {})
+        self.assertEqual(srv.RPC_BUDGETS["vo.set_script"], 15.0)
 
     def test_build_vo_demo_reel_layout_tool(self) -> None:
         srv = _load_daw_mcp_server()
@@ -952,7 +952,6 @@ class McpWorkerTests(unittest.TestCase):
             "vo.build_demo_reel_layout",
             {"voice_track_index": 1, "duck_threshold_db": -60.0, "duck_ratio": 20.0,
              "bed_track_index": 2},
-            timeout=15.0,
         )
 
     def test_forge_game_sfx_batch_tool(self) -> None:
@@ -970,7 +969,6 @@ class McpWorkerTests(unittest.TestCase):
             {"category": "ui_click", "count": 16, "seed": 7, "output_dir": "/tmp/sfx",
              "prefix": "", "duration_sec": 10.0, "peak_db": 0.0,
              "import_first_to_track": -1},
-            timeout=30.0,
         )
 
     def test_export_seamless_game_loop_tool(self) -> None:
@@ -987,7 +985,6 @@ class McpWorkerTests(unittest.TestCase):
             "audio.export_seamless_loop",
             {"start_beat": 1.0, "end_beat": 9.0, "output_path": "C:/tmp/loop.wav",
              "tail_seconds": 5.0, "target_lufs": -40.0},
-            timeout=30.0,
         )
 
     def test_wo023_engine_and_exporter_sources(self) -> None:
@@ -1022,7 +1019,6 @@ class McpWorkerTests(unittest.TestCase):
             "game.export_adaptive_stems",
             {"start_beat": 0.0, "end_beat": 8.0, "output_dir": "C:/pack",
              "layers": {"calm": [0], "combat": [1, 2]}, "target_lufs": -40.0},
-            timeout=30.0,
         )
 
     def test_process_vox_barks_tool(self) -> None:
@@ -1038,7 +1034,6 @@ class McpWorkerTests(unittest.TestCase):
             "game.process_vox_barks",
             {"input_files": ["C:/a.wav", "C:/b.wav"], "output_dir": "C:/pack",
              "prefix": "hero_attack", "target_lufs": 0.0},
-            timeout=30.0,
         )
 
     def test_export_godot_audio_pack_tool(self) -> None:
@@ -1052,7 +1047,6 @@ class McpWorkerTests(unittest.TestCase):
         mock_rpc.assert_awaited_once_with(
             "game.export_godot_pack",
             {"output_dir": "C:/pack", "include_manifest": False, "bpm": 128.0},
-            timeout=30.0,
         )
 
     def test_wo024_cpp_sources_declare_required_symbols(self) -> None:
@@ -1095,7 +1089,6 @@ class McpWorkerTests(unittest.TestCase):
             {"genre": "metal_heavy", "key": "D", "scale": "phrygian", "bars": 64,
              "bpm": 0.0, "seed": 0, "complexity": "dense",
              "include_counter_melody": False},
-            timeout=30.0,
         )
 
     def test_generate_chord_progression_expanded_modes(self) -> None:
@@ -1965,7 +1958,6 @@ class McpWorkerTests(unittest.TestCase):
         mock_rpc.assert_awaited_once_with(
             "audio.export_wav",
             {"output_path": "/tmp/master.wav", "start_beat": 0.0, "end_beat": 64.0},
-            timeout=60.0,
         )
 
     def test_identify_audio_clip_tool_direct_file(self) -> None:
@@ -2737,6 +2729,450 @@ class Recon6AuthTests(unittest.TestCase):
         # The smoke test authenticates with the server's own token.
         self.assertIn("Scope::Destructive", main_cpp)
         self.assertIn("getSessionToken()", main_cpp)
+# ---------------------------------------------------------------------------
+# Recon 6 (Wave 1, batch B-PYHARD-A): F-09 / P-09 / P-21 / Q-07 / P-10 /
+# P-04 / P-12 Step 1.
+# ---------------------------------------------------------------------------
+
+
+class _FakeRpcWriter:
+    """Minimal StreamWriter stand-in for send_daw_rpc tests."""
+
+    def __init__(self) -> None:
+        self.written: list[bytes] = []
+
+    def write(self, data: bytes) -> None:
+        self.written.append(data)
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    async def wait_closed(self) -> None:
+        return None
+
+
+class _FakeRpcReader:
+    """Minimal StreamReader stand-in returning one canned JSON-RPC line."""
+
+    def __init__(self, line: bytes = b"", delay: float = 0.0) -> None:
+        self._line = line
+        self._delay = delay
+
+    async def readline(self) -> bytes:
+        if self._delay:
+            await asyncio.sleep(self._delay)
+        return self._line
+
+
+class _FakePopen:
+    """Minimal subprocess.Popen stand-in for the Demucs kill tests."""
+
+    instances: list["_FakePopen"] = []
+    poll_results: list[int | None] = [None]
+
+    def __init__(self, argv: list[str], **kwargs: object) -> None:
+        self.argv = argv
+        self.kwargs = kwargs
+        self.pid = 4242
+        self._poll_index = 0
+        self.wait_calls: list[float | None] = []
+        self.kill_calls: list[bool] = []
+        type(self).instances.append(self)
+
+    def kill(self) -> None:
+        self.kill_calls.append(True)
+
+    def poll(self) -> int | None:
+        results = type(self).poll_results
+        value = results[min(self._poll_index, len(results) - 1)]
+        self._poll_index += 1
+        return value
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.wait_calls.append(timeout)
+        return 0
+
+    def communicate(self) -> tuple[bytes, bytes]:
+        return (b"", b"")
+
+
+def _slow_worker(holder: list, seconds: float = 2.0) -> dict[str, bool]:
+    """Worker that records the stop event, then sleeps (ignores the event)."""
+    holder.append(guards.current_stop_event.get())
+    time.sleep(seconds)
+    return {"done": True}
+
+
+def _blocking_worker(holder: list) -> dict[str, bool]:
+    """Worker that blocks on the stop event (models a polling worker)."""
+    event = guards.current_stop_event.get()
+    holder.append(event)
+    if event is not None:
+        event.wait(timeout=10.0)
+    return {"stopped": bool(event is not None and event.is_set())}
+
+
+class Recon6PyHardATests(unittest.TestCase):
+    def setUp(self) -> None:
+        guards.IDEMPOTENCY_REGISTRY.clear()
+        _FakePopen.instances.clear()
+        _FakePopen.poll_results = [None]
+
+    # -- Q-07 / P-21: budget tables -------------------------------------
+
+    def test_rpc_budget_table_aligned_q07(self) -> None:
+        srv = _load_daw_mcp_server()
+        # Q-07 aligned budgets.
+        self.assertEqual(srv.RPC_BUDGETS["mixcd.render_blend"], 30.0)
+        self.assertEqual(srv.RPC_BUDGETS["audio.analyze_vo_specs"], 15.0)
+        self.assertEqual(srv.RPC_BUDGETS["audio.analyze_fx_chain"], 15.0)
+        # C-02: 30 s is Glenn's documented decision (not the document's 2.5 s).
+        self.assertEqual(srv.RPC_BUDGETS["ghost.ask"], 30.0)
+        # Pre-existing budgets now owned by the table.
+        self.assertEqual(srv.RPC_BUDGETS["audio.export_wav"], 60.0)
+        self.assertEqual(srv.RPC_BUDGETS["audio.transcribe_to_midi"], 15.0)
+        self.assertEqual(srv.RPC_BUDGETS["audio.import_file"], 15.0)
+        self.assertEqual(srv.RPC_BUDGETS["mixer.auto_balance_lufs"], 10.0)
+        # Aligned with the C++ extended-timeout list (same class of fix).
+        self.assertEqual(srv.RPC_BUDGETS["track.bounce_to_stem"], 30.0)
+        self.assertEqual(srv.RPC_BUDGETS["audio.process_clip"], 30.0)
+        # Default + explicit-override resolution.
+        self.assertEqual(guards.DEFAULT_RPC_BUDGET, 5.0)
+        self.assertEqual(guards.resolve_rpc_budget("daw.get_state"), 5.0)
+        self.assertEqual(guards.resolve_rpc_budget("ghost.ask"), 30.0)
+        self.assertEqual(guards.resolve_rpc_budget("ghost.ask", timeout=2.0), 2.0)
+
+    def test_worker_budget_table(self) -> None:
+        self.assertEqual(guards.worker_budget("separate_stems"), 300.0)
+        self.assertEqual(guards.worker_budget("generate_stem"), 120.0)
+        self.assertEqual(guards.worker_budget("generate_arrangement"), 300.0)
+        self.assertEqual(guards.worker_budget("generate_voice_line"), 120.0)
+        self.assertEqual(guards.worker_budget("route_chat"), 120.0)
+        self.assertEqual(guards.worker_budget("identify_clip"), 30.0)
+        self.assertEqual(guards.worker_budget("get_vo_quiz"), 30.0)
+
+    def test_no_unbounded_to_thread_calls_remain(self) -> None:
+        text = (_MCP_DIR / "daw_mcp_server.py").read_text(encoding="utf-8")
+        self.assertNotIn("asyncio.to_thread(", text)
+        self.assertEqual(text.count("run_worker("), 18)
+
+    def test_cpp_ghost_ask_extended_timeout_c02(self) -> None:
+        cpp = (_MCP_DIR.parent / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
+        self.assertIn("C-02", cpp)
+        match = re.search(
+            r'"track\.bounce_to_stem".*?"ghost\.ask".*?timeoutMs = 30000;',
+            cpp,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+
+    # -- P-21: connect timeout + table-driven reply wait -----------------
+
+    def test_send_daw_rpc_uses_budget_table(self) -> None:
+        srv = _load_daw_mcp_server()
+        line = b'{"jsonrpc": "2.0", "id": 1, "result": {"answer": "hi"}}\n'
+        writer = _FakeRpcWriter()
+
+        async def _fake_open(host: str, port: int):
+            return (_FakeRpcReader(line), writer)
+
+        with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_TOKEN": "test-token-123"}),
+            patch.object(asyncio, "open_connection", new=_fake_open),
+        ):
+            res = asyncio.run(srv.send_daw_rpc("ghost.ask", {"question": "hi"}))
+        self.assertEqual(res, {"answer": "hi"})
+        # written[0] is the Q-01 auth frame; the RPC payload is the last frame.
+        sent = json.loads(writer.written[-1].decode("utf-8"))
+        self.assertEqual(sent["method"], "ghost.ask")
+
+        # A slow reply is cut off by the table budget for the method.
+        async def _fake_open_slow(host: str, port: int):
+            return (_FakeRpcReader(b"", delay=10.0), _FakeRpcWriter())
+
+        started = time.monotonic()
+        with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_TOKEN": "test-token-123"}),
+            patch.dict(srv.RPC_BUDGETS, {"ghost.ask": 0.05}),
+            patch.object(asyncio, "open_connection", new=_fake_open_slow),
+        ):
+            with self.assertRaises(asyncio.TimeoutError):
+                asyncio.run(srv.send_daw_rpc("ghost.ask", {"question": "hi"}))
+        self.assertLess(time.monotonic() - started, 5.0)
+
+    def test_send_daw_rpc_connect_timeout(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        async def _blackhole(host: str, port: int):
+            await asyncio.sleep(3600)
+            raise AssertionError("unreachable")
+
+        started = time.monotonic()
+        with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_TOKEN": "test-token-123"}),
+            patch.object(asyncio, "open_connection", new=_blackhole),
+            patch.object(srv, "RPC_CONNECT_TIMEOUT", 0.05),
+        ):
+            with self.assertRaises(asyncio.TimeoutError):
+                asyncio.run(srv.send_daw_rpc("daw.get_state"))
+        self.assertLess(time.monotonic() - started, 5.0)
+
+    # -- F-09 / P-09: bounded wait + stop event stops the work -----------
+
+    def test_worker_budget_enforced_and_stop_event_set(self) -> None:
+        srv = _load_daw_mcp_server()
+        holder: list = []
+        started = time.monotonic()
+        with self.assertRaises(asyncio.TimeoutError):
+            # 0.5 s of "work" against a 0.2 s budget: the wait times out
+            # promptly. (asyncio.run still waits for the worker thread to
+            # finish at loop shutdown, so the bound allows for that.)
+            asyncio.run(srv.run_worker(_slow_worker, holder, 0.5, budget=0.2))
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(len(holder), 1)
+        self.assertIsNotNone(holder[0])
+        self.assertTrue(holder[0].is_set())
+
+    def test_cancellation_sets_stop_event(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        async def _main() -> None:
+            holder: list = []
+            task = asyncio.create_task(srv.run_worker(_blocking_worker, holder, budget=30.0))
+            await asyncio.sleep(0.1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(len(holder), 1)
+            self.assertIsNotNone(holder[0])
+            self.assertTrue(holder[0].is_set())
+
+        asyncio.run(_main())
+
+    # -- P-09 / M-B3: Demucs child kill ----------------------------------
+
+    @unittest.skipUnless(os.name == "posix", "killpg exists only on POSIX")
+    def test_demucs_cancel_kills_process_group_with_scrubbed_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "stems"
+            stop = threading.Event()
+            stop.set()
+            with (
+                patch("ai_audio_worker.shutil.which", return_value="/usr/bin/demucs"),
+                patch("ai_audio_worker.subprocess.Popen", _FakePopen),
+                patch("os.killpg") as mock_killpg,
+                patch("os.getpgid", return_value=777),
+                patch.dict(
+                    os.environ,
+                    {"SUNO_API_KEY": "sk-secret", "PATH": "/usr/bin:/bin"},
+                ),
+            ):
+                stems, reason = _try_demucs_separate(Path(tmp) / "in.wav", out, stop)
+            self.assertIsNone(stems)
+            self.assertIn("cancelled", reason)
+            mock_killpg.assert_called_once_with(777, signal.SIGKILL)
+            proc = _FakePopen.instances[-1]
+            self.assertTrue(proc.kwargs["start_new_session"])
+            self.assertNotIn("SUNO_API_KEY", proc.kwargs["env"])
+            self.assertIn("PATH", proc.kwargs["env"])
+            self.assertEqual(proc.wait_calls, [10])
+
+    def test_demucs_success_returns_stem_map(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "stems"
+            for stem in ("drums", "bass", "vocals", "other"):
+                stem_path = out / "htdemucs" / "track" / f"{stem}.wav"
+                stem_path.parent.mkdir(parents=True, exist_ok=True)
+                stem_path.write_bytes(b"RIFF")
+            _FakePopen.poll_results = [None, 0]
+            with (
+                patch("ai_audio_worker.shutil.which", return_value="/usr/bin/demucs"),
+                patch("ai_audio_worker.subprocess.Popen", _FakePopen),
+            ):
+                stems, reason = _try_demucs_separate(Path(tmp) / "in.wav", out)
+            self.assertEqual(reason, "")
+            assert stems is not None
+            self.assertEqual(set(stems), {"drums", "bass", "vocals", "other"})
+            self.assertTrue(_FakePopen.instances[-1].kwargs["start_new_session"])
+
+    @unittest.skipUnless(os.name == "posix", "killpg exists only on POSIX")
+    def test_demucs_timeout_kills_process_group(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "stems"
+            with (
+                patch("ai_audio_worker.shutil.which", return_value="/usr/bin/demucs"),
+                patch("ai_audio_worker.subprocess.Popen", _FakePopen),
+                patch("os.killpg") as mock_killpg,
+                patch("os.getpgid", return_value=777),
+                patch("time.monotonic", side_effect=[0.0, 200.0]),
+            ):
+                stems, reason = _try_demucs_separate(Path(tmp) / "in.wav", out)
+            self.assertIsNone(stems)
+            self.assertIn("timed out", reason)
+            mock_killpg.assert_called_once_with(777, signal.SIGKILL)
+
+    def test_kill_process_group_falls_back_to_proc_kill_without_killpg(self) -> None:
+        """M-B3: on a non-POSIX host the group kill degrades to proc.kill().
+
+        Runs everywhere by patching os.name to "nt" for one direct call, so
+        Windows CI covers the fallback branch the two POSIX tests skip.
+        """
+        import ai_audio_worker
+
+        proc = _FakePopen(["demucs"])
+        with patch("ai_audio_worker.os.name", "nt"):
+            ai_audio_worker._kill_process_group(proc)
+        self.assertEqual(proc.kill_calls, [True])
+        self.assertEqual(proc.wait_calls, [10])
+
+    def test_offline_splitter_stops_on_stop_event(self) -> None:
+        from ai_audio_worker import separate_stems
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src_wav = Path(tmp) / "mix.wav"
+            generate_stem("stop test", 1.0, src_wav, backend="offline")
+            stop = threading.Event()
+            stop.set()
+            with self.assertRaises(guards.WorkerCancelledError):
+                separate_stems(src_wav, Path(tmp) / "stems", backend="offline", stop_event=stop)
+
+    # -- P-04: concurrency caps ------------------------------------------
+
+    def test_separation_semaphore_refuses_second_concurrent_call(self) -> None:
+        srv = _load_daw_mcp_server()
+        with tempfile.TemporaryDirectory() as tmp:
+            src_wav = Path(tmp) / "mix.wav"
+            generate_stem("semaphore test", 0.5, src_wav, backend="offline")
+
+            def _slow_sep(*args: object, **kwargs: object) -> dict[str, object]:
+                time.sleep(1.0)
+                return {
+                    "stems": {},
+                    "backend": "offline_spectral_splitter",
+                    "backend_used": "offline_spectral_splitter",
+                    "fallback_reason": "",
+                    "output_dir": tmp,
+                    "sample_rate": 44100,
+                }
+
+            async def _main() -> dict:
+                first = asyncio.create_task(
+                    srv.separate_audio_stems(str(src_wav), import_to_daw=False, backend="offline")
+                )
+                await asyncio.sleep(0.2)
+                with self.assertRaisesRegex(RuntimeError, "busy"):
+                    await srv.separate_audio_stems(
+                        str(src_wav), import_to_daw=False, backend="offline"
+                    )
+                return await first
+
+            with patch.object(srv, "separate_stems", _slow_sep):
+                res = asyncio.run(_main())
+            self.assertEqual(res["separation"]["backend"], "offline_spectral_splitter")
+
+    # -- P-12 Step 1: idempotency ----------------------------------------
+
+    def test_idempotency_registry_evicts_oldest(self) -> None:
+        reg = guards.IdempotencyRegistry(max_entries=3)
+        reg.store("t", {"i": 1}, {"v": 1})
+        reg.store("t", {"i": 2}, {"v": 2})
+        reg.store("t", {"i": 3}, {"v": 3})
+        reg.store("t", {"i": 4}, {"v": 4})
+        self.assertEqual(len(reg), 3)
+        self.assertIsNone(reg.lookup("t", {"i": 1}))
+        hit = reg.lookup("t", {"i": 4})
+        assert hit is not None
+        self.assertEqual(hit["v"], 4)
+        self.assertTrue(hit["replayed"])
+        # Canonical params: key order must not matter.
+        reg.store("t", {"a": 2, "b": 1}, {"v": 5})
+        self.assertIsNotNone(reg.lookup("t", {"b": 1, "a": 2}))
+
+    def test_idempotency_replay_returns_replayed_true_without_rerunning(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(
+            return_value={"track_index": 1, "clip_id": 42, "clip_name": "ReplayPad"}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            stems_dir = Path(tmp) / "stems"
+            with (
+                patch.object(srv, "get_generated_stems_dir", return_value=stems_dir),
+                patch.object(srv, "send_daw_rpc", mock_rpc),
+            ):
+                res1 = asyncio.run(
+                    srv.generate_ai_audio_stem(
+                        prompt="replay pad",
+                        track_index=1,
+                        duration_sec=1.0,
+                        backend="fallback",
+                        clip_name="ReplayPad",
+                    )
+                )
+                res2 = asyncio.run(
+                    srv.generate_ai_audio_stem(
+                        prompt="replay pad",
+                        track_index=1,
+                        duration_sec=1.0,
+                        backend="fallback",
+                        clip_name="ReplayPad",
+                    )
+                )
+        self.assertNotIn("replayed", res1)
+        self.assertTrue(res2.get("replayed"))
+        self.assertEqual(res2["generation"]["output_path"], res1["generation"]["output_path"])
+        self.assertEqual(mock_rpc.await_count, 1)
+
+    # -- P-10 Step 1: progress emitter -----------------------------------
+
+    def test_progress_emitter_prefers_ctx_then_stderr(self) -> None:
+        class _FakeCtx:
+            def __init__(self) -> None:
+                self.calls: list[tuple] = []
+
+            async def report_progress(self, progress: float, total: float | None = None):
+                self.calls.append((progress, total))
+
+        class _FakeFastMCP:
+            def __init__(self, ctx: object) -> None:
+                self._ctx = ctx
+
+            def get_context(self) -> object:
+                return self._ctx
+
+        class _BrokenFastMCP:
+            def get_context(self) -> object:
+                raise ValueError("outside a request")
+
+        ctx = _FakeCtx()
+        where = asyncio.run(guards.emit_progress(0.5, 1.0, "half", ctx=ctx))
+        self.assertEqual(where, "ctx")
+        self.assertEqual(ctx.calls, [(0.5, 1.0)])
+
+        where = asyncio.run(
+            guards.emit_progress(0.75, 1.0, "three-quarter", fastmcp=_FakeFastMCP(ctx))
+        )
+        self.assertEqual(where, "ctx")
+        self.assertEqual(ctx.calls, [(0.5, 1.0), (0.75, 1.0)])
+
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            where = asyncio.run(guards.emit_progress(0.25, 1.0, "quarter"))
+        self.assertEqual(where, "stderr")
+        line = json.loads(buf.getvalue().strip())
+        self.assertEqual(line["type"], "mcp_progress")
+        self.assertEqual(line["progress"], 0.25)
+        self.assertEqual(line["message"], "quarter")
+
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            where = asyncio.run(
+                guards.emit_progress(0.1, 1.0, "broken", fastmcp=_BrokenFastMCP())
+            )
+        self.assertEqual(where, "stderr")
+        self.assertIn("mcp_progress", buf.getvalue())
 
 
 if __name__ == "__main__":

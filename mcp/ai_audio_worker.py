@@ -18,9 +18,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
+import threading
+import time
 import wave
 from typing import Any
+
+from mcp_guards import WorkerCancelledError, current_stop_event
 
 _NOTE_OFFSETS: dict[str, int] = {
     "c": 0,
@@ -243,7 +248,12 @@ def _synthesize_fallback_wav(
     pcm = array("h", [0]) * (total_frames * 2)
     arp_phase = 0.0
 
+    # P-09: poll the stop event so a cancelled/timed-out stem-gen call stops
+    # the synthesis loop instead of running to completion unobserved.
+    stop = current_stop_event.get()
     for i in range(total_frames):
+        if stop is not None and stop.is_set() and (i & 0x1FFF) == 0:
+            raise WorkerCancelledError("stem synthesis cancelled")
         step_pos = i / samples_per_eighth
         step_idx = int(step_pos)
         step_frac = step_pos - step_idx
@@ -372,6 +382,10 @@ def generate_arrangement(
     generated: list[dict[str, Any]] = []
     for stem in stems:
         safe_stem = _validate_stem_name(stem)
+        # P-09: stop between stems when the call was cancelled/timed out.
+        stop = current_stop_event.get()
+        if stop is not None and stop.is_set():
+            raise WorkerCancelledError("arrangement generation cancelled")
         out = root / f"{safe_stem}.wav"
         result = generate_stem(
             prompt=f"{style} {stem}: {prompt}",
@@ -431,20 +445,93 @@ def _write_stereo_wav(wav_path: Path, left: list[float], right: list[float], sam
         wf.writeframes(pcm.tobytes())
 
 
-def _try_demucs_separate(input_path: Path, output_dir: Path) -> tuple[dict[str, str] | None, str]:
-    """Optional lazy Demucs CLI/module separation."""
+# P-09 / M-B3: env passed to the Demucs child. Minimal allowlist only:
+# PATH (to find the demucs entry point / torch), temp dirs, home (torch
+# cache), locale. No API keys or other secrets are inherited by the child.
+_DEMUCS_ENV_ALLOWLIST = (
+    "PATH",
+    "SystemRoot",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+    "LANG",
+    "LC_ALL",
+)
+
+
+def _scrubbed_env() -> dict[str, str]:
+    """Minimal scrubbed environment for a spawned audio child process."""
+    return {k: v for k, v in os.environ.items() if k in _DEMUCS_ENV_ALLOWLIST}
+
+
+def _kill_process_group(proc: subprocess.Popen) -> None:
+    """Reap a spawned child and its whole process group (M-B3).
+
+    The child is started with ``start_new_session=True``, so on POSIX it is
+    a process-group leader and ``killpg`` takes the group (Demucs spawns
+    torch workers) with it. On Windows there is no ``killpg``; the child
+    itself is killed and the group reaping is best-effort only.
+    """
+    try:
+        if os.name == "posix":
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        pass
+
+
+def _try_demucs_separate(
+    input_path: Path,
+    output_dir: Path,
+    stop_event: threading.Event | None = None,
+) -> tuple[dict[str, str] | None, str]:
+    """Optional lazy Demucs CLI/module separation.
+
+    Runs Demucs as a ``Popen`` child in its own session so a cancelled call
+    can kill the whole process group (M-B3), polling the stop event while
+    the child runs (P-09). A plain ``subprocess.run(..., timeout=180)``
+    could only abandon the wait, never stop the work (DELTA-P-01).
+    """
     demucs_exe = shutil.which("demucs")
     if demucs_exe is None:
         return (None, "demucs executable/package not installed")
 
+    stop = stop_event if stop_event is not None else current_stop_event.get()
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
+        proc = subprocess.Popen(
             [demucs_exe, "-o", str(output_dir), str(input_path)],
-            check=True,
-            capture_output=True,
-            timeout=180,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            env=_scrubbed_env(),
         )
+        deadline = time.monotonic() + 180
+        while True:
+            if stop is not None and stop.is_set():
+                _kill_process_group(proc)
+                return (None, "demucs separation cancelled")
+            rc = proc.poll()
+            if rc is not None:
+                break
+            if time.monotonic() >= deadline:
+                _kill_process_group(proc)
+                return (None, "demucs separation timed out after 180 s")
+            time.sleep(0.05)
+        _out, err = proc.communicate()
+        if rc != 0:
+            detail = err.decode("utf-8", errors="replace").strip()[-500:]
+            return (None, f"demucs separation failed: exit {rc}: {detail}")
         stem_map: dict[str, str] = {}
         for stem in ("drums", "bass", "vocals", "other"):
             found = list(output_dir.rglob(f"{stem}.wav"))
@@ -504,12 +591,18 @@ def separate_stems(
     backend: str = "auto",
     model_name: str | None = None,
     uvr5_models_dir: str | Path | None = None,
+    stop_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     """Separate a stereo WAV into 4 stems (drums, bass, vocals, other).
 
     Uses Demucs when available and falls back cleanly to a zero-dependency
     4-band / mid-side + transient offline splitter producing stereo 44.1 kHz
     16-bit WAV stems.
+
+    ``stop_event`` (P-09) is checked by the offline splitter loops and
+    passed to the Demucs child; when unset, the event from
+    ``mcp_guards.current_stop_event`` (set per call by ``run_worker``) is
+    used instead.
     """
     src_path = Path(input_wav)
     if not src_path.is_file():
@@ -553,7 +646,7 @@ def separate_stems(
         elif norm_backend == "uvr5":
             fallback_reason = "no local UVR5 models found"
     if norm_backend in ("auto", "demucs", "uvr5"):
-        demucs_stems, reason = _try_demucs_separate(src_path, out_root)
+        demucs_stems, reason = _try_demucs_separate(src_path, out_root, stop_event)
         if demucs_stems is not None:
             return {
                 "backend": "demucs",
@@ -569,12 +662,16 @@ def separate_stems(
 
     left, right, src_sr = _read_stereo_wav(src_path)
     target_sr = 44100
+    # P-09: resolve the stop event once for the offline splitter loops.
+    stop = stop_event if stop_event is not None else current_stop_event.get()
     if src_sr != target_sr and len(left) > 1:
         new_len = max(1, int(round(len(left) * target_sr / float(src_sr))))
         resampled_l: list[float] = []
         resampled_r: list[float] = []
         ratio = (len(left) - 1) / float(max(1, new_len - 1))
         for i in range(new_len):
+            if stop is not None and stop.is_set() and (i & 0x1FFF) == 0:
+                raise WorkerCancelledError("stem separation cancelled")
             pos = i * ratio
             idx = min(len(left) - 2, int(pos))
             frac = pos - idx
@@ -602,6 +699,8 @@ def separate_stems(
     env_f = env_s = 0.0
 
     for i in range(n_frames):
+        if stop is not None and stop.is_set() and (i & 0x1FFF) == 0:
+            raise WorkerCancelledError("stem separation cancelled")
         in_l = left[i]
         in_r = right[i]
         mid = 0.5 * (in_l + in_r)
