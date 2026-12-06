@@ -1,0 +1,25 @@
+# CODEOWNERS — Toxic Creationz Studio.
+# Solo author: @GhostMan612 is the only human author and the only merge authority.
+# This file documents which paths are audit-sensitive; it does NOT enforce review
+# while main is unprotected (0 rulesets; branch protection 404). Its value here is
+# (a) auto-reviewer assignment if a second reviewer ever exists, and (b) a
+# machine-readable map of sensitive paths for agents running the hostile-audit step.
+#
+# Honest constraint, stated in the file itself: in a solo-author + agents setup,
+# CODEOWNERS cannot enforce anything — GitHub will not request review from the
+# PR author, and Glenn *is* the author of every PR. Without a ruleset requiring
+# review, this file is a map, not a gate. The enforcement half is decision D3
+# (rulesets); CODEOWNERS without D3 is documentation, not a security control.
+# Do not present it as one.
+# Audio-thread / realtime code — highest sensitivity (see audit A-m1/A-m2/A-m4/A-m5):
+/src/ @GhostMan612
+# MCP bridge + Python tooling (see audit C-08/C-09/D7/D8):
+/mcp/ @GhostMan612
+# CI/CD — workflow edits cannot be pushed from this VM (token scope); Glenn applies:
+/.github/workflows/ @GhostMan612
+# Build system (CMake half of D3; -Werror scope):
+/CMakeLists.txt @GhostMan612
+# Handbooks (docs-only PRs; still need the merge-shape + revert note):
+/docs/handbooks/ @GhostMan612
+# Packaging / release scripts:
+*.ps1 @GhostMan612

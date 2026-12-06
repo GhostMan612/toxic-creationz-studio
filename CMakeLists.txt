@@ -127,7 +127,7 @@ juce_add_modules(
 #    code would still compile and link. The boundary is enforced by the
 #    include scan in mcp/test_mcp_server.py
 #    (test_core_isolation_no_gui_includes_or_gui_links), which runs in CI on
-#    every push/PR; keep it green.
+#    every push/PR to `main`; keep it green.
 #-------------------------------------------------------------------------------
 add_library(tcs_core STATIC
     src/RiffLibrary.cpp

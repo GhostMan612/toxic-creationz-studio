@@ -1,14 +1,32 @@
 ## Pipeline State
 
-- Current base: `origin/main` / tag `v2.3.0` at `3ceeff4` (merges of PR #20 A-M1, PR #21 A-M2, PR #22 D1, PRs #24–#27 audit MINOR batches 1–4, and PR #34 main-break fix, on top of the PR #19 / WO-039 merge `41694fe`); WO-001–WO-039 are merged.
+- Current base: `origin/main` at `f60e30e` (merge of PR #40, fix/audit-werror-list-render-progress-window, on top of the PR #29 render/threadpool merge `3159448`, the PR #34 main-break fix `3ceeff4`, and the PR #19 / WO-039 merge `41694fe`, tag `v2.3.0`); WO-001–WO-039 are merged.
 - WO-039 / Phase 22 is merged to `main` in [PR #19](https://github.com/GhostMan612/toxic-creationz-studio/pull/19) (`41694fe`, tag `v2.3.0`).
-  The user explicitly overrode the blueprint's old no-PR rule. Release 5/5, Python 95/95,
+  The user explicitly overrode the blueprint's old no-PR rule. Release 5/5, Python 114/114,
   default Windows ASAN and portable-package gates passed; see the verification record
   and sanitizer limitation below.
 - Remote inventory: sixteen branch heads (main + eight dev branches + five docs/handbooks branches + two audit-fix branches). No branches, tags,
   or existing releases are deleted or rewritten by this reconciliation.
 - See [Repository reconciliation](#repository-reconciliation-wo-001wo-039) for
   content-equivalence findings, specification gaps, release metadata and verification scope.
+
+## Audits & multi-agent orchestration (M-B7)
+
+- **Worktree rule:** audit and build work happens in a dedicated worktree cut
+  fresh from `main` (one worktree per track/PR), never in the main clone and
+  never in another track's worktree. A worktree is removed after its work
+  lands or is abandoned; `git worktree remove` (never `rm -rf`) is the way
+  out. Stale worktrees and branches are inventoried, not silently deleted —
+  see the Git/CI-CD audit C-04 for the inventory shape.
+- **Read-only auditors:** an audit track reads the repo (and the live GitHub
+  state via `gh api` / `gh pr view`) and writes its findings to a report
+  outside the repo. It creates no branches, no commits, no PRs, and no
+  merges. Implementation PRs are built by a separate builder from the audit's
+  draft plans; the auditor never builds what it audits.
+- **One track at a time for builds:** PR builds land one at a time; merge
+  decisions are Glenn's alone (see [Loop Rules](LOOP_RULES.md)).
+- **Loop rules, merge shape, PR lifecycle, bisect:**
+  [docs/LOOP_RULES.md](LOOP_RULES.md). Read it before opening or merging a PR.
 
 ### Historical implementation milestones (not current branch/PR status)
 
@@ -102,7 +120,7 @@
   (`DetachablePanelWindow`), real Arrangement `ScrollBar`s + clickable `ArrangementOverviewStrip`
   minimap, `mouseMagnify` pinch zoom, inertial `Viewport` drag-scroll, workspace-bar swipe
   navigation, touch-mode 32 px targets, and 100–200% UI scaling. Local automated gates
-  passed (Python 95/95, Release 5/5, default Windows ASAN, validated portable ZIP).
+  passed (Python 114/114, Release 5/5, default Windows ASAN, validated portable ZIP).
 - Full repo sweep / reconciliation (local on `fix/repo-sweep-reconciliation`): verified
   WO-001..WO-020 against source; restored the two unimplemented briefing CV modules
   (`CvEnvelopeFollowerPlugin`, `CvStepModulatorPlugin`), fixed the unreachable Android
@@ -249,7 +267,7 @@ and this verification record.
 | --- | --- |
 | Release `tcs_core_isolation` + `AIDAW` | PASS; zero compiler warnings |
 | Compile every `mcp/*.py` | PASS; all eight Python files |
-| Python unittest | PASS; 95/95 |
+| Python unittest | PASS; 114/114 |
 | Waited Release `--smoke-test` | PASS; 5/5 consecutive instances, actual exit 0 and final PASS in every run, including WO-001–WO-039 regressions |
 | Isolated RelWithDebInfo ASAN | PASS; 1/1, exit 0, Windows defaults with `halt_on_error=1`; zero compiler/linker warnings and no sanitizer errors; owned `out/asan` removed after success |
 | Portable Windows ZIP | PASS; 12 expected files, all CRCs valid, x64 PE signatures checked, every packaged file hash matches its source |
@@ -1742,7 +1760,11 @@ git checkout -b feat/wo-001-phase1-hardening
 
 \# 4. Build \& run headless smoke test
 
-$CM = "C:\\Users\\612co\\AppData\\Local\\Microsoft\\WinGet\\Links\\cmake.exe"
+$CM = "cmake"
+
+\# cmake from PATH (install via WinGet with: winget install Kitware.CMake).
+\# Glenn's machine previously used a WinGet shim path here; that path was one
+\# machine's install, not a build path, and is not needed (audit P6-04).
 
 \& $CM -B build -S . -G "Visual Studio 17 2022" -A x64
 

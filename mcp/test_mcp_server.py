@@ -1742,7 +1742,7 @@ class McpWorkerTests(unittest.TestCase):
         line. Enforce it instead by scanning every core/isolation source (and
         every repo-local header it transitively includes) for GUI-module
         #includes, and by asserting tcs_core never DIRECTLY links a JUCE GUI
-        module. Runs in CI on every push/PR via the standard unittest
+        module. Runs in CI on every push/PR to `main` via the standard unittest
         discovery step in both workflows.
         """
         repo_root = _MCP_DIR.parent

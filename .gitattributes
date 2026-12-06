@@ -1,0 +1,50 @@
+# .gitattributes — Toxic Creationz Studio
+# Line endings are LF everywhere except Windows batch files. Binary types are
+# explicit: never let git's text/binary heuristic decide for them.
+# MAINTENANCE RULE: any new binary type (model, image, archive, database) MUST
+# get a `binary` line here in the same PR that first adds such a file — otherwise
+# it silently escapes this file and is at the mercy of text=auto + heuristics.
+
+* text=auto eol=lf
+
+# Source, scripts, docs, config — LF, always.
+*.cpp text eol=lf
+*.h text eol=lf
+*.c text eol=lf
+*.py text eol=lf
+*.ps1 text eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+
+# Windows batch files are the ONLY CRLF exception (cmd.exe is LF-hostile).
+# No .bat file exists in this repo today; this line is for the first one.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary — never converted, never diffed as text.
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.lib binary
+*.pdb binary
+*.apk binary
+*.gguf binary
+*.db binary
+*.sqlite binary
+*.sqlite3 binary
+*.mbtiles binary
+*.kml binary
+*.wav binary
+*.mp3 binary
