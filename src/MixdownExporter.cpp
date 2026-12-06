@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iostream>
 #include <memory>
 
 //==============================================================================
@@ -89,12 +90,32 @@ juce::ThreadPool& MixdownExporter::getRenderThreadPool()
     return pool;
 }
 
+MixdownExporter::EditEpoch MixdownExporter::captureEditEpoch (te::Edit& edit)
+{
+    auto& um = edit.getUndoManager();
+    return { um.getTimeOfUndoTransaction(),
+             um.getNumActionsInCurrentTransaction() };
+}
+
 MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
                                                                 const RenderOptions& options,
                                                                 const std::atomic<float>& progress,
                                                                 std::atomic<bool>& cancelRequested)
 {
     jassert (juce::MessageManager::getInstance()->isThisTheMessageThread());
+
+    // A-02: edit-generation epoch, captured before the job is posted. A
+    // moved undo time while the pool job runs means a discrete edit landed
+    // (a new transaction set was created), so the render's input changed
+    // under it. On a move the job is cancelled through the same
+    // `cancelRequested` channel as a timeout, and the wait keeps pumping
+    // until the pool releases the stack-owned job; the outcome below then
+    // refuses the output instead of trusting a render of a half-changed
+    // Edit. (Round 5: the epoch is undo-time-only — a bare count growth
+    // is Tracktion's async bookkeeping, not an edit; see EditEpoch.)
+    const bool hasEpoch = options.getEditEpoch != nullptr;
+    const EditEpoch epochBefore = hasEpoch ? options.getEditEpoch() : EditEpoch {};
+    bool editChanged = false;
 
     auto& pool = getRenderThreadPool();
     pool.addJob (&job, false);
@@ -133,13 +154,20 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
     // current runJob() returns jobNeedsRunningAgain WITHOUT calling runJob()
     // again (verified in pinned JUCE d60b7a7, juce_ThreadPool.cpp
     // runNextJob/pickNextJobToRun), so signalling would drop the job while
-    // `finished` is still false and this wait would spin forever. The only
-    // cancel channel is `cancelRequested`, which the RenderTask reads via
-    // its `setCancellationCheck` predicate (once per render block) and the
-    // bounce worker polls directly — both then return jobHasFinished
-    // cleanly. The `contains()` half of the condition is belt-and-braces:
-    // the pool only removes a job after runJob() returned (or before it
-    // ever ran), so it can never fire while the job is still executing.
+    // `finished` is still false. The only cancel channel is `cancelRequested`,
+    // which the RenderTask reads via its `setCancellationCheck` predicate
+    // (once per render block) and the bounce worker polls directly — both
+    // then return jobHasFinished cleanly.
+    //
+    // A-03: that same removal is why the loop MUST NOT fall through to
+    // `succeeded` when it exits with `hasFinished()` false. The pool also
+    // removes a job that was signalled before it ever ran, so
+    // `contains() == false` on exit means "job gone", not "job done" — a
+    // job that never ran would otherwise be reported `succeeded` and its
+    // (missing) output trusted. The `contains()` half of the condition is
+    // belt-and-braces: the pool only removes a job after runJob() returned
+    // (or before it ever ran), so it can never fire while the job is still
+    // executing.
     while (! job.hasFinished() && pool.contains (&job))
     {
         // Pump the message loop in short slices so repaints, timers and
@@ -148,6 +176,16 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
         juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
 
         pollProgress();
+
+        // A-02: an edit landing during this slice invalidates the render.
+        // movedSince() is undo-time-only (round 5): a count that moved
+        // either way is the Tracktion coalescing timer or its async
+        // bookkeeping, not an edit (see EditEpoch in MixdownExporter.h).
+        if (hasEpoch && ! editChanged && options.getEditEpoch().movedSince (epochBefore))
+        {
+            editChanged = true;
+            cancelRequested.store (true, std::memory_order_relaxed);
+        }
 
         if (options.timeoutMs > 0 && ! timedOut
             && std::chrono::duration_cast<std::chrono::milliseconds> (
@@ -161,8 +199,44 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
     if (timedOut)
         return RenderOutcome::timedOut;
 
+    // A-02: a mutation landing in the final pump slice (after the last
+    // in-loop check, or as the job finished) still invalidates the output,
+    // and takes precedence over `cancelled` — an edit move means the output
+    // is stale no matter why the wait stopped.
+    if (hasEpoch && (editChanged || options.getEditEpoch().movedSince (epochBefore)))
+    {
+        // Diagnostic (recon6 round 3): WO-008 still fails on Windows CI
+        // after the movedSince() fix — log the epoch values so the next run
+        // shows HOW it moved (undo time? action count?) instead of just
+        // that it did. Keep this line: a refused render is rare and the
+        // values are the only way to tell a real edit from a fingerprint
+        // artefact without re-running CI.
+        // Round 4: the line MUST contain the literal word "epoch".
+        // Round 3's wording ("edit moved during render") has no "epoch"
+        // token, so `grep epoch` on the Windows run found nothing even
+        // though this line sits in the same block as the only
+        // editedDuringRender return and runs on every outcome-5 refusal
+        // (same std::cerr mechanism as the outcome line that did print).
+        const auto epochAfter = options.getEditEpoch();
+        std::cerr << "[MixdownExporter] render refused: edit epoch moved during render (undoTimeMs "
+                  << epochBefore.undoTime.toMilliseconds() << " -> " << epochAfter.undoTime.toMilliseconds()
+                  << ", actions " << epochBefore.numActionsInCurrentTransaction << " -> "
+                  << epochAfter.numActionsInCurrentTransaction << ", editChanged=" << (editChanged ? "true" : "false")
+                  << ")" << std::endl;
+        return RenderOutcome::editedDuringRender;
+    }
+
     if (cancelRequested.load (std::memory_order_relaxed))
         return RenderOutcome::cancelled;
+
+    // A-03: the loop can exit with the job gone but never run (the pool
+    // removes a signalled job without running it). That is a failure, not
+    // a success — never report `succeeded` for a job that never finished.
+    if (! job.hasFinished())
+    {
+        std::cerr << "[MixdownExporter] render failed: pool job gone without finishing" << std::endl;
+        return RenderOutcome::failed;
+    }
 
     return RenderOutcome::succeeded;
 }
@@ -336,7 +410,14 @@ MixdownExporter::RenderOutcome MixdownExporter::renderEditToFile (te::Edit& edit
 
     LambdaJob job ("Master Mixdown", [&task] { return task.runJob(); });
 
-    const auto waitOutcome = waitForPoolJob (job, options, progress, cancelRequested);
+    // A-02: arm the epoch guard — the Edit must not change under the pool
+    // job (the wait pumps the message loop, so IPC/desktop edits can land
+    // mid-render). The undo-state fingerprint changes on every undoable
+    // mutation, undo and redo.
+    RenderOptions waitOptions = options;
+    waitOptions.getEditEpoch = [&edit] { return captureEditEpoch (edit); };
+
+    const auto waitOutcome = waitForPoolJob (job, waitOptions, progress, cancelRequested);
 
     // The pool job has finished by now, so reading `task` here (message
     // thread) is safe, and destroying it below tears the render context
@@ -467,7 +548,11 @@ MixdownExporter::RenderOutcome MixdownExporter::renderTrackStem (te::Edit& edit,
 
         LambdaJob job ("Track Stem Bounce", [&task] { return task.runJob(); });
 
-        waitOutcome = waitForPoolJob (job, options, progress, cancelRequested);
+        // A-02: arm the epoch guard — see renderEditToFile.
+        RenderOptions waitOptions = options;
+        waitOptions.getEditEpoch = [&edit] { return captureEditEpoch (edit); };
+
+        waitOutcome = waitForPoolJob (job, waitOptions, progress, cancelRequested);
         renderError = task.errorMessage;
     }
 

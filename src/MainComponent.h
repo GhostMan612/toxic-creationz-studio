@@ -172,6 +172,21 @@ private:
     void exportMixdownDialog();
     void updateWindowTitle();
 
+    // T-02: periodic autosave + crash recovery. A recovery file lives in
+    // Projects/.autosave/<stem>_<parent-hash>.recovery.tracktionedit with a
+    // one-line sidecar (<stem>_<parent-hash>.recovery.txt) holding the
+    // session file it was taken from, so a recovery can be offered for any
+    // project, not just the startup one, and same-named sessions in
+    // different folders never share one recovery file. Autosave interval is
+    // 60 s — Glenn's call whether that should stay 60 s or become 5 min
+    // (see autosaveIntervalSeconds).
+    static constexpr int autosaveIntervalSeconds = 60;
+    juce::File getAutosaveFileFor (const juce::File& sessionFile) const;
+    juce::File getAutosaveSidecarFor (const juce::File& sessionFile) const;
+    void writeAutosave();
+    void deleteAutosaveFor (const juce::File& sessionFile);
+    void maybeOfferAutosaveRecovery();
+
     StudioLookAndFeel studioLookAndFeel;
     te::Engine engine { "AI DAW", std::make_unique<StudioUIBehaviour>(), nullptr };
     std::unique_ptr<te::Edit> edit;
@@ -250,6 +265,7 @@ private:
     bool sessionDirty = false;
     bool suppressDirtyTracking = false;
     juce::ValueTree savedEditState;
+    juce::Time lastAutosaveAt;  // T-02: last periodic-autosave attempt.
 
     std::unique_ptr<Vst3ScanThread> scanThread;
     std::vector<std::unique_ptr<Vst3ScanThread>> retiredScanThreads;

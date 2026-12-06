@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iostream>
 #include <vector>
 
 namespace
@@ -730,10 +731,24 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
             return juce::ThreadPoolJob::jobHasFinished;
         });
 
-    const auto outcome = MixdownExporter::waitForPoolJob (job, options, progress, cancelRequested);
+    // A-02: arm the epoch guard — the commit step below swaps the clip's
+    // source from a pointer resolved before the wait, so an edit landing
+    // mid-bounce must refuse the take instead of committing against a
+    // possibly-deleted clip.
+    MixdownExporter::RenderOptions waitOptions = options;
+    waitOptions.getEditEpoch = [&edit] { return MixdownExporter::captureEditEpoch (edit); };
+
+    const auto outcome = MixdownExporter::waitForPoolJob (job, waitOptions, progress, cancelRequested);
 
     if (outcome != MixdownExporter::RenderOutcome::succeeded || bouncedFile == juce::File())
     {
+        // Diagnostic (recon6 round 3): the WO-008 smoke block only reports
+        // "returned false" — the outcome enum is what distinguishes a
+        // refused render (editedDuringRender) from a worker failure
+        // (failed), a cancel, or an empty output file. Keep this line.
+        std::cerr << "[WaveformEditor] bounce-to-take wait outcome=" << static_cast<int> (outcome)
+                  << " (0=succeeded, 1=failed, 2=cancelled, 3=timedOut, 4=busy, 5=editedDuringRender)"
+                  << " bouncedFile=" << (bouncedFile == juce::File() ? "empty" : "set") << std::endl;
         if (bouncedFile != juce::File())
             bouncedFile.deleteFile();
 
@@ -742,6 +757,44 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
 
     if (! bouncedFile.existsAsFile())
         return false;
+
+    // Round 5 (recon6): the epoch guard is now undo-time-only (see
+    // EditEpoch in MixdownExporter.h) — a bare count growth is Tracktion's
+    // own async bookkeeping, not an edit. The time-only rule has one
+    // narrow hole: an edit that appends to the already-open transaction
+    // (a gesture continued from <350 ms before the bounce, with no
+    // coalescing timer fire in between) does not move the undo time. Close
+    // it here, at the only moment it matters: re-resolve the clip by ID
+    // instead of trusting the pre-wait pointer, and refuse if it is gone
+    // or its source was retargeted mid-bounce. This also removes the
+    // stale-pointer dereference the old code had if the clip was deleted
+    // mid-bounce and the epoch guard missed it.
+    te::WaveAudioClip* freshClip = nullptr;
+
+    for (auto* track : te::getAudioTracks (edit))
+    {
+        for (auto* clip : track->getClips())
+        {
+            if (clip->itemID == clipID)
+            {
+                freshClip = dynamic_cast<te::WaveAudioClip*> (clip);
+                break;
+            }
+        }
+
+        if (freshClip != nullptr)
+            break;
+    }
+
+    if (freshClip == nullptr
+        || freshClip->getSourceFileReference().getFile() != srcFile)
+    {
+        std::cerr << "[WaveformEditor] bounce-to-take refused: target clip gone "
+                     "or source changed during render (bounced take discarded)"
+                  << std::endl;
+        bouncedFile.deleteFile();
+        return false;
+    }
 
     // Swap the clip's source inside a transaction. SourceFileReference::source
     // is a CachedValue bound to edit.getUndoManager(), so the assignment below
@@ -752,7 +805,7 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
 
     um.beginNewTransaction ("Bounce Audio Take");
 
-    targetClip->getSourceFileReference().setToFile (
+    freshClip->getSourceFileReference().setToFile (
         bouncedFile, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
 
     if (outBouncedFile != nullptr)

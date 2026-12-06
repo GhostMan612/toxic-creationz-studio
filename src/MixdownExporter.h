@@ -34,14 +34,75 @@ public:
         oggVorbis
     };
 
-    /** Outcome of a pooled render / bounce. */
+    /** Edit-generation epoch (A-02): a fingerprint of the Edit's undo state.
+        Two readings are compared with movedSince(), not with ==: the
+        comparison is DIRECTIONAL on purpose. JUCE's
+        getNumActionsInCurrentTransaction() returns 0 while a new transaction
+        is pending (pinned JUCE d60b7a7, juce_UndoManager.cpp:369-376 — the
+        count is the current set's size only when !newTransaction), and
+        Tracktion's Edit arms a 350 ms coalescing timer on every Edit change
+        that calls a bare beginNewTransaction() with no following action
+        (pinned Tracktion c629312, tracktion_Edit.cpp:40-60). A bare begin
+        therefore flips the action count N -> 0 with the undo time unchanged
+        — it is not an edit, and must not read as one.
+        Round 5 (recon6, WO-008): a count that GREW by one with the undo
+        time unchanged is not an edit either. The Windows run logged
+        "undoTimeMs 1796583259542 -> 1796583259542, actions 23 -> 24" — and
+        pinned JUCE perform() (juce_UndoManager.cpp:238-334) appends exactly
+        one action to the OPEN set, time unchanged, when a deferred
+        bookkeeping action lands during the pump; a bare begin would read
+        as count 0, and a new transaction would move the time, so neither
+        explains 23 -> 24. The +1 is Tracktion's own async bookkeeping
+        (deferred status/proxy work armed by the clip insertion, delivered
+        while the wait pumps) — not a user edit and not a change to the
+        render's input. movedSince() is therefore UNDO-TIME-ONLY: a real
+        discrete edit always creates a new transaction set (the 350 ms
+        timer begins one after each gesture, so the next perform stamps a
+        new time), and only that move counts. The action count is still
+        captured and logged by the diagnostic line in waitForPoolJob — it
+        is evidence, not a tripwire. The transaction name is deliberately
+        NOT part of the epoch: with an empty undo history a bare begin also
+        flips the name (JUCE returns the pending name when no set exists),
+        so comparing it would re-introduce the same false positive.
+        Residual hole (accepted, narrowed): an edit that appends to the
+        ALREADY-OPEN transaction — a gesture continued from <350 ms before
+        the render, with no timer fire in between — does not move the undo
+        time and is missed. The bounce path closes this hole at commit time
+        (WaveformEditorComponent::applyBounceToTakeDsp re-resolves the clip
+        by ID and checks its source); the mixdown/stem paths carry it — a
+        mid-render continuation would render the pre-edit snapshot, with
+        no crash: the graph is built from the Edit and the output is
+        written after the wait. Also accepted, as before: an edit that is
+        undone again inside the same render restores the exact fingerprint
+        — but it also restores the exact Edit state, so the render's input
+        is unchanged in the end. */
+    struct EditEpoch
+    {
+        juce::Time undoTime;
+        int numActionsInCurrentTransaction = 0;
+
+        /** True if an undoable Edit mutation landed between `earlier`
+            (captured first) and this reading. Undo-time-only (round 5):
+            a count that grew by one with the time unchanged is Tracktion's
+            own async bookkeeping, not an edit (see the struct comment). */
+        bool movedSince (const EditEpoch& earlier) const
+        {
+            return undoTime != earlier.undoTime;
+        }
+    };
+
+    /** Captures the current EditEpoch for an Edit (undo time + open
+        transaction action count). Cheap and message-thread-only. */
+    static EditEpoch captureEditEpoch (te::Edit& edit);
     enum class RenderOutcome
     {
         succeeded,  ///< Job finished and the output is valid.
         failed,     ///< Job finished but the render itself failed.
         cancelled,  ///< Cancel was requested (progress callback or Cancel button).
         timedOut,   ///< The wait budget elapsed; the job was cancelled and awaited.
-        busy        ///< Another render or bounce is already running on this process.
+        busy,       ///< Another render or bounce is already running on this process.
+        editedDuringRender ///< The Edit changed underneath the render (the epoch
+                           ///< moved); the output was discarded, not trusted.
     };
 
     /** Options for a pooled render / bounce. All fields are optional. */
@@ -75,6 +136,17 @@ public:
         // test, direct API use) and disables the check. DawIpcServer and
         // MainComponent both set this; see ExportPathGuard.h.
         juce::File protectedFile;
+
+        // Optional edit-generation epoch source (A-02 guard, option (a)):
+        // normally a lambda returning captureEditEpoch() for the Edit being
+        // rendered. When set, waitForPoolJob() captures it before posting
+        // the job and cancels / refuses the render if it moves while the
+        // pool job runs. Option (a) was chosen over (b) a modal block — the
+        // IPC render path has no window and a modal window cannot block
+        // non-UI IPC edits anyway — and (c) refusing loads during a render,
+        // which only covers loads, not edits landing mid-render. When unset,
+        // no epoch check runs.
+        std::function<EditEpoch()> getEditEpoch;
 
         // NOTE: no progress-window field lives here on purpose. This header
         // is compiled into tcs_core, which must stay GUI-free (audit D1

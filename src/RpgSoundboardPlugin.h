@@ -186,7 +186,16 @@ public:
     /** Parsed biome index (0..numBiomes-1) published for the audio thread. */
     int getBiomeIndex() const noexcept { return biomeIndex.load (std::memory_order_relaxed); }
 
-    juce::String getActiveBiome() const { return biomeNames()[activeBiome]; }
+    // A-01: read the atomic requested-biome index, never the plain `int
+    // activeBiome` the audio thread writes in applyToBuffer() (data race:
+    // message-thread read vs audio-thread write). Semantic note: this now
+    // returns the REQUESTED biome (what setBiome() last asked for), not the
+    // faded-to biome — during a crossfade the audio is still blending from
+    // previousBiome while this already names the target. That is the right
+    // answer for callers (RPC state, UI labels) asking "which biome is
+    // selected", and it is race-free; the faded-to value still lives in
+    // activeBiome for the audio thread's own crossfade bookkeeping.
+    juce::String getActiveBiome() const { return biomeNames()[getBiomeIndex()]; }
     // A-m1: atomic param read (see applyToBuffer) — CachedValue::get() is an
     // unsynchronised plain-member read, so the audio thread must not use it.
     float getMoodIntensity() const { return juce::jlimit (0.0f, 1.0f, moodParam->getCurrentValue()); }
