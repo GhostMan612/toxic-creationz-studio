@@ -758,6 +758,44 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
     if (! bouncedFile.existsAsFile())
         return false;
 
+    // Round 5 (recon6): the epoch guard is now undo-time-only (see
+    // EditEpoch in MixdownExporter.h) — a bare count growth is Tracktion's
+    // own async bookkeeping, not an edit. The time-only rule has one
+    // narrow hole: an edit that appends to the already-open transaction
+    // (a gesture continued from <350 ms before the bounce, with no
+    // coalescing timer fire in between) does not move the undo time. Close
+    // it here, at the only moment it matters: re-resolve the clip by ID
+    // instead of trusting the pre-wait pointer, and refuse if it is gone
+    // or its source was retargeted mid-bounce. This also removes the
+    // stale-pointer dereference the old code had if the clip was deleted
+    // mid-bounce and the epoch guard missed it.
+    te::WaveAudioClip* freshClip = nullptr;
+
+    for (auto* track : te::getAudioTracks (edit))
+    {
+        for (auto* clip : track->getClips())
+        {
+            if (clip->itemID == clipID)
+            {
+                freshClip = dynamic_cast<te::WaveAudioClip*> (clip);
+                break;
+            }
+        }
+
+        if (freshClip != nullptr)
+            break;
+    }
+
+    if (freshClip == nullptr
+        || freshClip->getSourceFileReference().getFile() != srcFile)
+    {
+        std::cerr << "[WaveformEditor] bounce-to-take refused: target clip gone "
+                     "or source changed during render (bounced take discarded)"
+                  << std::endl;
+        bouncedFile.deleteFile();
+        return false;
+    }
+
     // Swap the clip's source inside a transaction. SourceFileReference::source
     // is a CachedValue bound to edit.getUndoManager(), so the assignment below
     // is recorded and Undo/Redo switch between the original and the take.
@@ -767,7 +805,7 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
 
     um.beginNewTransaction ("Bounce Audio Take");
 
-    targetClip->getSourceFileReference().setToFile (
+    freshClip->getSourceFileReference().setToFile (
         bouncedFile, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
 
     if (outBouncedFile != nullptr)

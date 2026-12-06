@@ -104,13 +104,15 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
 {
     jassert (juce::MessageManager::getInstance()->isThisTheMessageThread());
 
-    // A-02: edit-generation epoch, captured before the job is posted. Every
-    // undoable Edit mutation changes the undo-state fingerprint, so a move
-    // while the pool job runs means the render's input changed under it. On
-    // a move the job is cancelled through the same `cancelRequested` channel
-    // as a timeout, and the wait keeps pumping until the pool releases the
-    // stack-owned job; the outcome below then refuses the output instead of
-    // trusting a render of a half-changed Edit.
+    // A-02: edit-generation epoch, captured before the job is posted. A
+    // moved undo time while the pool job runs means a discrete edit landed
+    // (a new transaction set was created), so the render's input changed
+    // under it. On a move the job is cancelled through the same
+    // `cancelRequested` channel as a timeout, and the wait keeps pumping
+    // until the pool releases the stack-owned job; the outcome below then
+    // refuses the output instead of trusting a render of a half-changed
+    // Edit. (Round 5: the epoch is undo-time-only — a bare count growth
+    // is Tracktion's async bookkeeping, not an edit; see EditEpoch.)
     const bool hasEpoch = options.getEditEpoch != nullptr;
     const EditEpoch epochBefore = hasEpoch ? options.getEditEpoch() : EditEpoch {};
     bool editChanged = false;
@@ -176,9 +178,9 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
         pollProgress();
 
         // A-02: an edit landing during this slice invalidates the render.
-        // movedSince() is directional: a count that dropped to 0 is the
-        // Tracktion coalescing timer's bare beginNewTransaction(), not an
-        // edit (see EditEpoch in MixdownExporter.h).
+        // movedSince() is undo-time-only (round 5): a count that moved
+        // either way is the Tracktion coalescing timer or its async
+        // bookkeeping, not an edit (see EditEpoch in MixdownExporter.h).
         if (hasEpoch && ! editChanged && options.getEditEpoch().movedSince (epochBefore))
         {
             editChanged = true;
