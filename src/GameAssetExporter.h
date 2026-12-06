@@ -7,6 +7,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 
+#include "ExportPathGuard.h"
 #include "LoudnessMeter.h"
 #include "MixdownExporter.h"
 
@@ -57,6 +58,12 @@ public:
         int written = 0;
         for (const auto& layer : layers)
         {
+            // Recon6 Q-03: a layer name is a filename fragment, never a
+            // path — `..` / `/` / `\` in it must not escape `bgmDir`.
+            // Skipped here (defense in depth; the RPC boundary rejects it).
+            if (! tcs::isSafeExportFileName (layer.name))
+                continue;
+
             juce::Array<int> selected = layer.trackIndices;
             if (selected.isEmpty())
             {
@@ -72,6 +79,13 @@ public:
 
             const auto wav = bgmDir.getChildFile (layer.name + "_"
                 + juce::String (startBeat, 0) + "-" + juce::String (endBeat, 0) + ".wav");
+
+            // The sanitised layer name above is the only reason this is
+            // safe: assert the built file really is a child of `bgmDir`.
+            jassert (tcs::isFileUnderDirectory (wav, bgmDir));
+            if (! tcs::isFileUnderDirectory (wav, bgmDir))
+                continue;
+
             const bool rendered = MixdownExporter::exportSeamlessLoopWav (
                 edit, startBeat, endBeat, wav, targetLufs, 2.0);
 
@@ -106,6 +120,15 @@ public:
                                     const juce::String& action, double targetLufs,
                                     juce::Array<juce::File>* outFiles = nullptr)
     {
+        // Recon6 Q-03: actor/action are filename fragments, never paths —
+        // `..` / `/` / `\` in them must not escape `voxDir`. Refused here
+        // (defense in depth; the RPC boundary rejects the prefix too).
+        // Empty values keep their old "actor" / "bark" fallbacks.
+        const auto safeActor = actor.isNotEmpty() ? actor : juce::String ("actor");
+        const auto safeAction = action.isNotEmpty() ? action : juce::String ("bark");
+        if (! tcs::isSafeExportFileName (safeActor) || ! tcs::isSafeExportFileName (safeAction))
+            return 0;
+
         const auto voxDir = outputRoot.getChildFile ("vox");
         voxDir.createDirectory();
         juce::AudioFormatManager fm;
@@ -180,10 +203,16 @@ public:
                     bark.setSample (ch, i, juce::jlimit (-1.0f, 1.0f,
                         static_cast<float> (static_cast<double> (bark.getSample (ch, i)) * gain)));
 
-            const auto prefix = (actor.isNotEmpty() ? actor : "actor") + "_"
-                              + (action.isNotEmpty() ? action : "bark");
+            const auto prefix = safeActor + "_" + safeAction;
             const auto wav = voxDir.getChildFile (prefix + "_"
                 + juce::String (written + 1).paddedLeft ('0', 2) + ".wav");
+
+            // The sanitised actor/action above are the only reason this is
+            // safe: assert the built file really is a child of `voxDir`.
+            jassert (tcs::isFileUnderDirectory (wav, voxDir));
+            if (! tcs::isFileUnderDirectory (wav, voxDir))
+                continue;
+
             if (writeWav (bark, wav, sr, channels))
             {
                 if (outFiles != nullptr)
@@ -194,21 +223,13 @@ public:
         return written;
     }
 
+    // Atomic WAV write (recon6 Q-02/F-02): `.tmp` sibling + rename, so a
+    // failed write never truncates a previous good file in place. See
+    // ExportPathGuard.h for the shared helper.
     static bool writeWav (const juce::AudioBuffer<float>& buffer, const juce::File& file,
                           double sampleRate = 44100.0, int channels = 2)
     {
-        file.getParentDirectory().createDirectory();
-        juce::WavAudioFormat wavFormat;
-        auto stream = std::make_unique<juce::FileOutputStream> (file);
-        if (! stream->openedOk())
-            return false;
-        stream->setPosition (0);
-        stream->truncate();
-        std::unique_ptr<juce::OutputStream> os (stream.release());
-        const auto options = juce::AudioFormatWriterOptions{}
-                                 .withSampleRate (sampleRate).withNumChannels (channels).withBitsPerSample (16);
-        auto writer = std::unique_ptr<juce::AudioFormatWriter> (wavFormat.createWriterFor (os, options));
-        return writer != nullptr && writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+        return tcs::writeWavAtomic (buffer, file, sampleRate, channels);
     }
 
     static ManifestAsset analyseAsset (const juce::File& file, const juce::String& relativePath,

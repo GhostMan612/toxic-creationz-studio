@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "RenderProgressWindow.h"
 
+#include "ExportPathGuard.h"
 #include "HardwareRackPlugins.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalPitchTunerPlugins.h"
@@ -348,6 +349,14 @@ MainComponent::MainComponent()
     ipcServer.getTakesDirectoryCallback = [this]
     {
         return WaveformEditorComponent::getDefaultTakesDirectory (currentEditFile);
+    };
+
+    // RPC exports must never overwrite the open project file (recon6
+    // Q-02): the guard reads the live path through this callback, mirroring
+    // the Takes-directory callback above.
+    ipcServer.getProjectFileCallback = [this]
+    {
+        return currentEditFile;
     };
 
     waveformEditorComponent.onWaveformBounced = [this] (const juce::String& msg)
@@ -2347,9 +2356,29 @@ void MainComponent::saveSession (std::function<void (bool)> completion)
     suppressDirtyTracking = true;
     edit->flushState();
 
+    // Atomic save (recon6 T-11): the XML is written to a `.tmp` sibling and
+    // renamed into place, and the previous good save is kept as a
+    // one-generation `.bak` first — so a failed or interrupted save can
+    // never truncate the live project file, and the last good save always
+    // survives next to it. The `.bak` copy is best-effort: if it fails the
+    // save still proceeds (the live file is untouched until the rename).
     bool saved = false;
     if (auto xml = edit->state.createXml())
-        saved = xml->writeTo (currentEditFile);
+    {
+        const auto tmpFile = tcs::tempSiblingFor (currentEditFile);
+        const auto bakFile = currentEditFile.withFileExtension (".bak");
+        tmpFile.deleteFile(); // stale .tmp from a crashed save is ours to remove
+
+        if (xml->writeTo (tmpFile))
+        {
+            if (currentEditFile.existsAsFile())
+                currentEditFile.copyFileTo (bakFile);
+
+            saved = tcs::atomicReplaceFile (tmpFile, currentEditFile);
+            if (! saved)
+                tmpFile.deleteFile();
+        }
+    }
 
     suppressDirtyTracking = false;
 
@@ -2495,6 +2524,21 @@ void MainComponent::exportMixdownDialog()
 
             const auto range = MixdownExporter::getDefaultExportRange (*safeThis->edit);
 
+            // Recon6 Q-02: the GUI pick goes through the same choke point
+            // as the RPC export — the open project file is never a valid
+            // target, and only audio extensions are allowed. No location
+            // confinement here: the user chose this file in the dialog.
+            // (The render itself also refuses `protectedFile`, below.)
+            const auto safeTarget = tcs::resolveSafeExportPath (
+                target, safeThis->currentEditFile, {});
+            if (! safeTarget.ok)
+            {
+                safeThis->statusLabel.setText ("Export refused: " + safeTarget.error,
+                                               juce::dontSendNotification);
+                return;
+            }
+            target = safeTarget.file;
+
             // Audit A-m3: the mixdown renders on the shared pool with a
             // modal progress window, so the UI stays live and the user can
             // cancel; a cancelled export leaves no partial file behind.
@@ -2503,6 +2547,7 @@ void MainComponent::exportMixdownDialog()
 
             MixdownExporter::RenderOptions options;
             options.onProgress = progressWindow.makeProgressCallback();
+            options.protectedFile = safeThis->currentEditFile;
 
             const auto outcome = MixdownExporter::renderEditToFile (*safeThis->edit, target, range,
                                                                     format, 44100.0, options);

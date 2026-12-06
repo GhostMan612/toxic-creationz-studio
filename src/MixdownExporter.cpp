@@ -1,5 +1,6 @@
 #include "MixdownExporter.h"
 
+#include "ExportPathGuard.h"
 #include "LoudnessMeter.h"
 
 #include <algorithm>
@@ -23,9 +24,14 @@
 // `errorMessage = "Render cancelled"` and reports the job finished. So a
 // cancelled render can never leave a partial file behind, and the
 // `UndoManager` import step (which only runs after a successful wait) never
-// runs for it. This file still deletes the output defensively on any
-// non-success outcome, for the case where cancel lands before the writer
-// was even created.
+// runs for it.
+//
+// Atomic exports (recon6 Q-02/F-02): the RenderTask destination is now a
+// `.tmp` sibling of the real output, so the delete above removes the `.tmp`,
+// never the previous good file — and this file's own defensive deletes on
+// any non-success outcome delete the `.tmp` only, for the case where cancel
+// lands before the writer was even created. The finished `.tmp` is renamed
+// into place (see ExportPathGuard.h) only after a successful wait.
 //
 // This file is compiled into tcs_core, which must stay GUI-free (audit D1
 // isolation test), so there is no progress window here: desktop callers own
@@ -187,6 +193,11 @@ MixdownExporter::RenderOutcome MixdownExporter::renderEditToFile (te::Edit& edit
     if (outputFile == juce::File() || outputFile.isDirectory())
         return RenderOutcome::failed;
 
+    // Recon6 Q-02: never render over the open project file itself.
+    if (options.protectedFile != juce::File()
+        && tcs::sameCanonicalFile (outputFile, options.protectedFile))
+        return RenderOutcome::failed;
+
     if (sampleRate <= 7000.0)
         return RenderOutcome::failed;
 
@@ -196,8 +207,13 @@ MixdownExporter::RenderOutcome MixdownExporter::renderEditToFile (te::Edit& edit
 
     outputFile.getParentDirectory().createDirectory();
 
-    if (outputFile.existsAsFile() && ! outputFile.deleteFile())
-        return RenderOutcome::failed;
+    // Atomic export (recon6 Q-02/F-02): render into a `.tmp` sibling and
+    // rename it into place only on success. The destination is NEVER
+    // deleted first, so a failed or cancelled render leaves the previous
+    // good file byte-identical. A stale `.tmp` from a crashed render is
+    // ours to remove.
+    const auto tmpFile = tcs::tempSiblingFor (outputFile);
+    tmpFile.deleteFile();
 
     juce::BigInteger tracksToDo;
     int firstAudioTrackBit = -1;
@@ -287,7 +303,7 @@ MixdownExporter::RenderOutcome MixdownExporter::renderEditToFile (te::Edit& edit
     }
 
     te::Renderer::Parameters params (edit);
-    params.destFile           = outputFile;
+    params.destFile           = tmpFile;
     params.audioFormat        = targetFormat;
     params.bitDepth           = bitDepth;
     params.sampleRateForAudio = sampleRate;
@@ -327,19 +343,26 @@ MixdownExporter::RenderOutcome MixdownExporter::renderEditToFile (te::Edit& edit
     // down on the message thread, as Tracktion requires.
     if (waitOutcome != RenderOutcome::succeeded)
     {
-        outputFile.deleteFile();
+        tmpFile.deleteFile();
         return waitOutcome;
     }
 
     if (task.errorMessage.isNotEmpty())
     {
-        outputFile.deleteFile();
+        tmpFile.deleteFile();
         return RenderOutcome::failed;
     }
 
-    if (! (outputFile.existsAsFile() && outputFile.getSize() > 32))
+    if (! (tmpFile.existsAsFile() && tmpFile.getSize() > 32))
     {
-        outputFile.deleteFile();
+        tmpFile.deleteFile();
+        return RenderOutcome::failed;
+    }
+
+    // Only a complete render replaces the previous good file, atomically.
+    if (! tcs::atomicReplaceFile (tmpFile, outputFile))
+    {
+        tmpFile.deleteFile();
         return RenderOutcome::failed;
     }
 
@@ -378,6 +401,11 @@ MixdownExporter::RenderOutcome MixdownExporter::renderTrackStem (te::Edit& edit,
     if (! juce::isPositiveAndBelow (trackIndex, tracks.size()) || outputWavFile == juce::File())
         return RenderOutcome::failed;
 
+    // Recon6 Q-02: never bounce over the open project file itself.
+    if (options.protectedFile != juce::File()
+        && tcs::sameCanonicalFile (outputWavFile, options.protectedFile))
+        return RenderOutcome::failed;
+
     auto* sourceTrack = tracks[trackIndex];
     const auto allTracks = te::getAllTracks (edit);
     const int allIdx = allTracks.indexOf (sourceTrack);
@@ -393,8 +421,13 @@ MixdownExporter::RenderOutcome MixdownExporter::renderTrackStem (te::Edit& edit,
         return RenderOutcome::busy;
 
     outputWavFile.getParentDirectory().createDirectory();
-    if (outputWavFile.existsAsFile() && ! outputWavFile.deleteFile())
-        return RenderOutcome::failed;
+
+    // Atomic bounce (recon6 Q-02/F-02): see renderEditToFile above — the
+    // RenderTask writes a `.tmp` sibling and the previous good stem is only
+    // replaced by an atomic rename after a successful wait. A cancel lets
+    // Tracktion delete the `.tmp` itself (see the file header comment).
+    const auto tmpFile = tcs::tempSiblingFor (outputWavFile);
+    tmpFile.deleteFile();
 
     auto* wavFormat = edit.engine.getAudioFileFormatManager().getWavFormat();
     if (wavFormat == nullptr)
@@ -404,7 +437,7 @@ MixdownExporter::RenderOutcome MixdownExporter::renderTrackStem (te::Edit& edit,
     tracksToDo.setBit (allIdx);
 
     te::Renderer::Parameters params (edit);
-    params.destFile           = outputWavFile;
+    params.destFile           = tmpFile;
     params.audioFormat        = wavFormat;
     params.bitDepth           = 24;
     params.sampleRateForAudio = 44100.0;
@@ -440,19 +473,26 @@ MixdownExporter::RenderOutcome MixdownExporter::renderTrackStem (te::Edit& edit,
 
     if (waitOutcome != RenderOutcome::succeeded)
     {
-        outputWavFile.deleteFile();
+        tmpFile.deleteFile();
         return waitOutcome;
     }
 
     if (renderError.isNotEmpty())
     {
-        outputWavFile.deleteFile();
+        tmpFile.deleteFile();
         return RenderOutcome::failed;
     }
 
-    if (! outputWavFile.existsAsFile() || outputWavFile.getSize() <= 44)
+    if (! tmpFile.existsAsFile() || tmpFile.getSize() <= 44)
     {
-        outputWavFile.deleteFile();
+        tmpFile.deleteFile();
+        return RenderOutcome::failed;
+    }
+
+    // Only a complete bounce replaces the previous good stem, atomically.
+    if (! tcs::atomicReplaceFile (tmpFile, outputWavFile))
+    {
+        tmpFile.deleteFile();
         return RenderOutcome::failed;
     }
 
@@ -496,6 +536,11 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
 {
     if (! std::isfinite (startBeat) || ! std::isfinite (endBeat) || endBeat <= startBeat
         || outputWavFile == juce::File() || outputWavFile.isDirectory())
+        return false;
+
+    // Recon6 Q-02: never render a loop over the open project file itself.
+    if (options.protectedFile != juce::File()
+        && tcs::sameCanonicalFile (outputWavFile, options.protectedFile))
         return false;
 
     const double sr = 44100.0;
@@ -568,15 +613,7 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
             loop.setSample (ch, i, juce::jlimit (-1.0f, 1.0f,
                 static_cast<float> (static_cast<double> (loop.getSample (ch, i)) * gain)));
 
-    juce::WavAudioFormat wavFormat;
-    auto stream = std::make_unique<juce::FileOutputStream> (outputWavFile);
-    if (! stream->openedOk())
-        return false;
-    stream->setPosition (0);
-    stream->truncate();
-    std::unique_ptr<juce::OutputStream> os (stream.release());
-    const auto options2 = juce::AudioFormatWriterOptions{}
-                             .withSampleRate (sr).withNumChannels (numCh).withBitsPerSample (16);
-    auto writer = std::unique_ptr<juce::AudioFormatWriter> (wavFormat.createWriterFor (os, options2));
-    return writer != nullptr && writer->writeFromAudioSampleBuffer (loop, 0, loopFrames);
+    // Atomic final write (recon6 Q-02/F-02): the loop buffer goes to a
+    // `.tmp` sibling and is renamed into place, never truncated in place.
+    return tcs::writeWavAtomic (loop, outputWavFile, sr, numCh);
 }

@@ -68,6 +68,14 @@ public:
         // job object is never destroyed while the pool still runs it.
         int timeoutMs;
 
+        // The currently-open project/edit file, when the caller knows it.
+        // A render aimed at this file is refused outright (recon6 Q-02):
+        // the file holds the session itself and must never be overwritten
+        // with rendered audio. Empty means "no project context" (smoke
+        // test, direct API use) and disables the check. DawIpcServer and
+        // MainComponent both set this; see ExportPathGuard.h.
+        juce::File protectedFile;
+
         // NOTE: no progress-window field lives here on purpose. This header
         // is compiled into tcs_core, which must stay GUI-free (audit D1
         // isolation test), so any progress UI is owned by the desktop

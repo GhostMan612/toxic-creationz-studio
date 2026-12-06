@@ -7,6 +7,8 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_core/juce_core.h>
 
+#include "ExportPathGuard.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -192,6 +194,14 @@ public:
                                       std::uint64_t baseSeed, double durationSec,
                                       double peakDb, juce::Array<juce::File>* outFiles = nullptr)
     {
+        // Recon6 Q-03: a caller-chosen prefix is a filename fragment, never
+        // a path — `..` / `/` / `\` in it must not escape `outputDir`.
+        // Refused here (defense in depth; the RPC boundary rejects it too).
+        // An empty prefix keeps the old category-name fallback.
+        const auto safePrefix = prefix.isNotEmpty() ? prefix : categoryName (category);
+        if (! tcs::isSafeExportFileName (safePrefix))
+            return 0;
+
         const int takeCount = juce::jlimit (1, 16, count);
         outputDir.createDirectory();
         int written = 0;
@@ -206,22 +216,18 @@ public:
             params.suppressed = false;
 
             const auto buffer = renderSfx (category, params);
-            const auto file = outputDir.getChildFile (prefix + "_"
+            const auto file = outputDir.getChildFile (safePrefix + "_"
                 + juce::String (take + 1).paddedLeft ('0', 2) + ".wav");
 
-            juce::WavAudioFormat wavFormat;
-            auto stream = std::make_unique<juce::FileOutputStream> (file);
-            if (! stream->openedOk())
+            // The sanitised prefix above is the only reason this is safe:
+            // assert the built file really is a child of the output dir.
+            jassert (tcs::isFileUnderDirectory (file, outputDir));
+            if (! tcs::isFileUnderDirectory (file, outputDir))
                 continue;
-            stream->setPosition (0);
-            stream->truncate();
-            std::unique_ptr<juce::OutputStream> os (stream.release());
-            const auto options = juce::AudioFormatWriterOptions{}
-                                     .withSampleRate (44100.0).withNumChannels (1).withBitsPerSample (16);
-            auto writer = std::unique_ptr<juce::AudioFormatWriter> (wavFormat.createWriterFor (os, options));
-            if (writer == nullptr)
-                continue;
-            if (! writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples()))
+
+            // Atomic write (recon6 Q-02/F-02): `.tmp` sibling + rename, so
+            // a failed take never truncates a previous good take in place.
+            if (! tcs::writeWavAtomic (buffer, file, 44100.0, 1))
                 continue;
 
             if (outFiles != nullptr)

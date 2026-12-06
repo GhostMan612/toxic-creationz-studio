@@ -27,6 +27,7 @@ from ai_audio_worker import (
     generate_vo_practice_script,
     parse_root_midi,
     resolve_rpg_encounter_cue,
+    resolve_safe_export_path,
     separate_stems,
     transcribe_polyphonic_basic_pitch,
 )
@@ -994,8 +995,16 @@ class McpWorkerTests(unittest.TestCase):
         engine = (root / "src" / "SfxForgeEngine.h").read_text(encoding="utf-8")
         for marker in ("gunshotTactical", "breachExplosion", "footstepSurface", "uiClick",
                        "meleeImpact", "doorBreach", "sciFiPulse", "ambientDrone",
-                       "generateSfxVariations", "withBitsPerSample (16)"):
+                       "generateSfxVariations"):
             self.assertIn(marker, engine)
+        # Recon6 B-EXPORT: the 16-bit WAV write moved out of the engine into
+        # the shared atomic helper (ExportPathGuard.h); the engine calls it
+        # instead of writing inline, so a failed take never truncates a
+        # previous good file in place.
+        guard = (root / "src" / "ExportPathGuard.h").read_text(encoding="utf-8")
+        self.assertIn("withBitsPerSample (16)", guard)
+        self.assertIn("writeWavAtomic", guard)
+        self.assertIn("writeWavAtomic (buffer, file, 44100.0, 1)", engine)
         exporter = (root / "src" / "MixdownExporter.h").read_text(encoding="utf-8")
         self.assertIn("exportSeamlessLoopWav", exporter)
         self.assertIn("targetLufs", exporter)
@@ -1312,6 +1321,144 @@ class McpWorkerTests(unittest.TestCase):
             result = generate_voice_line("ghost", "hello", Path(tmp) / "out.wav",
                                          voice_prints_dir=root)
             self.assertEqual(result["status"], "unavailable")
+
+    def test_export_refuses_open_project_file(self) -> None:
+        """Recon6 Q-02: no export may ever overwrite the open project file.
+
+        Behavioural half (Python choke point): generate_stem refuses a
+        `.tracktionedit` target on extension alone, and refuses a `.wav`
+        target that IS the protected file. Source half: the C++ choke point
+        (ExportPathGuard.h, wired through DawIpcServer) refuses it too, and
+        no render path deletes its destination first any more.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "session.tracktionedit"
+            project.write_bytes(b"<EDIT sentinel project bytes>")
+            with self.assertRaises(ValueError):
+                generate_stem("dark bassline", 1.0, project, backend="fallback")
+            self.assertEqual(project.read_bytes(), b"<EDIT sentinel project bytes>")
+
+            protected_wav = Path(tmp) / "session.wav"
+            protected_wav.write_bytes(b"WAV sentinel bytes")
+            with self.assertRaises(ValueError):
+                generate_stem("dark bassline", 1.0, protected_wav, backend="fallback",
+                              protected_path=protected_wav)
+            self.assertEqual(protected_wav.read_bytes(), b"WAV sentinel bytes")
+
+        guard = (_MCP_DIR.parent / "src" / "ExportPathGuard.h").read_text(encoding="utf-8")
+        for marker in ("resolveSafeExportPath", "Refusing to overwrite the open project file",
+                       "Only .wav, .flac and .ogg exports are allowed"):
+            self.assertIn(marker, guard)
+        server = (_MCP_DIR.parent / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
+        self.assertIn("resolveSafeExportPath", server)
+        self.assertIn("getProjectFileCallback", server)
+        exporter = (_MCP_DIR.parent / "src" / "MixdownExporter.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("outputFile.deleteFile()", exporter)
+        self.assertNotIn("outputWavFile.deleteFile()", exporter)
+        self.assertIn("atomicReplaceFile (tmpFile, outputFile)", exporter)
+        self.assertIn("atomicReplaceFile (tmpFile, outputWavFile)", exporter)
+
+    def test_export_refuses_dotdot_traversal(self) -> None:
+        """Recon6 Q-02/Q-03: `..` traversal escapes no export root, and
+        filename fragments (stem/layer names) cannot carry a path."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project"
+            root.mkdir()
+            with self.assertRaises(ValueError):
+                resolve_safe_export_path(root / ".." / "escape.wav", allowed_root=root)
+            with self.assertRaises(ValueError):
+                resolve_safe_export_path("/etc/passwd.wav", allowed_root=root)
+            ok = resolve_safe_export_path(root / "sub" / "ok.wav", allowed_root=root)
+            self.assertTrue(str(ok).startswith(str(root.resolve())))
+            with self.assertRaises(ValueError):
+                generate_arrangement("trap", Path(tmp) / "out", stems=["../evil"])
+
+        guard = (_MCP_DIR.parent / "src" / "ExportPathGuard.h").read_text(encoding="utf-8")
+        self.assertIn("lexically_relative", guard)
+        self.assertIn("isFileUnderDirectory", guard)
+        for rel in ("src/SfxForgeEngine.h", "src/GameAssetExporter.h"):
+            text = (_MCP_DIR.parent / rel).read_text(encoding="utf-8")
+            self.assertIn("isSafeExportFileName", text)
+            self.assertIn("isFileUnderDirectory", text)
+        server = (_MCP_DIR.parent / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
+        self.assertIn("isSafeExportFileName", server)
+
+    def test_atomic_write_keeps_previous_file_on_failure(self) -> None:
+        """Recon6 F-11: a failed worker write leaves the previous good file
+        byte-identical and leaves no `.tmp` behind (write failure and
+        replace failure alike)."""
+        import ai_audio_worker as aaw
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_wav = Path(tmp) / "stem.wav"
+            generate_stem("dark bassline", 1.0, out_wav, backend="fallback")
+            original = out_wav.read_bytes()
+            self.assertGreater(len(original), 44)
+            tmp_path = Path(tmp) / "stem.wav.tmp"
+
+            with patch.object(aaw.wave, "open", side_effect=RuntimeError("simulated render failure")):
+                with self.assertRaises(RuntimeError):
+                    generate_stem("dark bassline", 1.0, out_wav, backend="fallback")
+            self.assertEqual(out_wav.read_bytes(), original)
+            self.assertFalse(tmp_path.exists())
+
+            with patch.object(aaw.os, "replace", side_effect=OSError("simulated rename failure")):
+                with self.assertRaises(OSError):
+                    generate_stem("dark bassline", 1.0, out_wav, backend="fallback")
+            self.assertEqual(out_wav.read_bytes(), original)
+            self.assertFalse(tmp_path.exists())
+
+    def test_project_save_keeps_bak_and_never_truncates_on_failure(self) -> None:
+        """Recon6 T-11: the project save writes a `.tmp` sibling, keeps a
+        one-generation `.bak` of the previous good save, and renames into
+        place — it never writes to the live file directly.
+
+        Source half (the C++ save cannot run on this VM): MainComponent
+        saveSession. Behavioural half (same atomic pattern, Python side):
+        a failed voice re-enrollment leaves the previous enrollment intact.
+        """
+        main = (_MCP_DIR.parent / "src" / "MainComponent.cpp").read_text(encoding="utf-8")
+        for marker in ("tempSiblingFor (currentEditFile)", 'withFileExtension (".bak")',
+                       "atomicReplaceFile (tmpFile, currentEditFile)", "copyFileTo (bakFile)"):
+            self.assertIn(marker, main)
+        self.assertNotIn("xml->writeTo (currentEditFile)", main)
+
+        import voice_clone_worker as vc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "VoicePrints"
+            wav = Path(tmp) / "ref.wav"
+            self._write_tone_wav(wav)
+            enroll_voice("ghost", "Ghost", wav, consent=True, voice_prints_dir=root)
+            old_ref = (root / "ghost" / "reference.wav").read_bytes()
+            old_meta = (root / "ghost" / "voice.json").read_bytes()
+
+            with patch.object(vc.shutil, "copy2", side_effect=RuntimeError("simulated copy failure")):
+                with self.assertRaises(RuntimeError):
+                    enroll_voice("ghost", "Ghost", wav, consent=True,
+                                 overwrite=True, voice_prints_dir=root)
+            self.assertEqual((root / "ghost" / "reference.wav").read_bytes(), old_ref)
+            self.assertEqual((root / "ghost" / "voice.json").read_bytes(), old_meta)
+            self.assertEqual(len(list_voices(root)), 1)
+            self.assertFalse((root / "ghost.tmp").exists())
+
+    def test_list_voices_ignores_stray_tmp_enrollment(self) -> None:
+        """Recon6 F-11: a stray `.tmp` dir from a crashed enrollment is
+        never listed as a voice, and a later good enrollment still works."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "VoicePrints"
+            stray = root / "ghost.tmp"
+            stray.mkdir(parents=True)
+            (stray / "voice.json").write_text(
+                json.dumps({"voice_id": "ghost", "name": "Ghost"}), encoding="utf-8")
+            self.assertEqual(list_voices(root), [])
+
+            wav = Path(tmp) / "ref.wav"
+            self._write_tone_wav(wav)
+            meta = enroll_voice("ghost", "Ghost", wav, consent=True, voice_prints_dir=root)
+            self.assertEqual(meta["voice_id"], "ghost")
+            self.assertEqual(len(list_voices(root)), 1)
+            self.assertFalse((root / "ghost.tmp").exists())
 
     def test_generate_arrangement_stems_with_reference(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
