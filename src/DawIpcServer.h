@@ -91,6 +91,14 @@ public:
     // read only on the message thread inside dispatchMethod.
     std::function<juce::File()> getTakesDirectoryCallback;
 
+    // The currently-open project/edit file. MainComponent sets this to its
+    // live currentEditFile; the export guard (recon6 Q-02, see
+    // ExportPathGuard.h) reads it through here, mirroring the Takes
+    // callback above, and refuses any RPC export aimed at the project
+    // file itself or outside the project/export directory. Unset, the
+    // guard falls back to extension + project-file checks only.
+    std::function<juce::File()> getProjectFileCallback;
+
     // The GhostBrain owned by GhostTutorComponent. MainComponent wires it
     // here so ghost.ask / ghost.get_state use and report the same brain as
     // the in-app panel instead of a second Ollama client. Null until wired;

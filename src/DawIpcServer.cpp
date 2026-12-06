@@ -2,6 +2,7 @@
 
 #include "AudioToMidiTranscriber.h"
 #include "AutomationManager.h"
+#include "ExportPathGuard.h"
 #include "HardwareRackPlugins.h"
 #include "LoudnessMeter.h"
 #include "VocalSpecAnalyzer.h"
@@ -298,6 +299,38 @@ int snapMidiPitchToScale (int pitch, int keyPc, const std::vector<int>& scale)
     }
 
     return pitch;
+}
+
+//==============================================================================
+// RPC export guard (recon6 Q-02 + Q-03). The currently-open project file
+// and the roots an RPC export may land under, read through the callbacks
+// MainComponent wires (see DawIpcServer.h). Unset callbacks mean "no
+// project context": the guard then enforces the extension + project-file
+// checks only, and accepts any other location — the pre-recon6 behaviour.
+//==============================================================================
+juce::File getRpcProjectFile (const std::function<juce::File()>& callback)
+{
+    return callback ? callback() : juce::File();
+}
+
+juce::Array<juce::File> getRpcExportRoots (const juce::File& projectFile,
+                                          const std::function<juce::File()>& takesCallback)
+{
+    juce::Array<juce::File> roots;
+
+    // The project directory: exports of the open session belong with it.
+    if (projectFile != juce::File())
+        roots.add (projectFile.getParentDirectory());
+
+    // The session Takes directory: the server's own bounce/stem area.
+    if (takesCallback)
+    {
+        const auto takes = takesCallback();
+        if (takes != juce::File())
+            roots.add (takes);
+    }
+
+    return roots;
 }
 } // namespace
 
@@ -1528,12 +1561,18 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         if (rawOut.isEmpty())
             return makeErrorResponse (id, -32602, "Missing output_path");
 
-        const juce::File outFile = juce::File::isAbsolutePath (rawOut)
-                                       ? juce::File (rawOut)
-                                       : juce::File::getCurrentWorkingDirectory().getChildFile (rawOut);
+        // Recon6 Q-02: every export goes through the one choke point —
+        // the open project file is never a valid target, only audio
+        // extensions are allowed, and an RPC export must land under the
+        // project directory or the session Takes directory.
+        const auto projectFile = getRpcProjectFile (getProjectFileCallback);
+        const auto safeOut = tcs::resolveSafeExportPath (
+            juce::File (rawOut), projectFile,
+            getRpcExportRoots (projectFile, getTakesDirectoryCallback));
+        if (! safeOut.ok)
+            return makeErrorResponse (id, -32602, safeOut.error);
 
-        if (outFile == juce::File() || outFile.isDirectory())
-            return makeErrorResponse (id, -32602, "Invalid output_path");
+        const juce::File outFile = safeOut.file;
 
         auto range = MixdownExporter::getDefaultExportRange (*edit);
         if (params.hasProperty ("start_beat") || params.hasProperty ("end_beat"))
@@ -1557,6 +1596,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         // job failure the same -32603 error shape is returned as before.
         MixdownExporter::RenderOptions ipcRenderOptions;
         ipcRenderOptions.timeoutMs = 30000;
+        ipcRenderOptions.protectedFile = projectFile;
 
         if (! MixdownExporter::exportEditToFile (*edit, outFile, range, expFmt, 44100.0, ipcRenderOptions))
             return makeErrorResponse (id, -32603, "Failed to render master mixdown (" + fmtStr + ")");
@@ -1577,15 +1617,34 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             return makeErrorResponse (id, -32602, "Invalid track_index");
 
         const juce::String rawOut = params.getProperty ("output_path", "").toString().trim();
-        const juce::File outFile = rawOut.isNotEmpty()
-                                       ? juce::File (rawOut)
-                                       : juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                             .getNonexistentChildFile ("stem_track_" + juce::String (trackIdx + 1), ".wav", false);
+        const auto projectFile = getRpcProjectFile (getProjectFileCallback);
+        juce::File outFile;
+        if (rawOut.isNotEmpty())
+        {
+            // Recon6 Q-02: a caller-chosen stem path goes through the same
+            // choke point as audio.export_wav (see above).
+            const auto safeOut = tcs::resolveSafeExportPath (
+                juce::File (rawOut), projectFile,
+                getRpcExportRoots (projectFile, getTakesDirectoryCallback));
+            if (! safeOut.ok)
+                return makeErrorResponse (id, -32602, safeOut.error);
+            outFile = safeOut.file;
+        }
+        else
+        {
+            // Server-generated default in the system temp dir: never
+            // caller-chosen, so it needs no guard (and must stay out of the
+            // project directory — a bounce default must not land in the
+            // session folder unasked).
+            outFile = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                          .getNonexistentChildFile ("stem_track_" + juce::String (trackIdx + 1), ".wav", false);
+        }
         const bool importStem = static_cast<bool> (params.getProperty ("import_track", true));
 
         // Audit A-m3: see audio.export_wav above.
         MixdownExporter::RenderOptions ipcStemOptions;
         ipcStemOptions.timeoutMs = 30000;
+        ipcStemOptions.protectedFile = projectFile;
 
         if (! MixdownExporter::bounceTrackToStem (*edit, trackIdx, outFile, importStem, ipcStemOptions))
             return makeErrorResponse (id, -32603, "Failed to bounce track stem");
@@ -3048,11 +3107,25 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const juce::String prefix = prefixRaw.isNotEmpty()
             ? prefixRaw : tcs::game::SfxForgeEngine::categoryName (category);
 
+        // Recon6 Q-03: the prefix is a filename fragment, never a path —
+        // refuse `..` / `/` / `\` before it ever reaches getChildFile.
+        if (! tcs::isSafeExportFileName (prefix))
+            return makeErrorResponse (id, -32602, "Invalid prefix: must be a plain file name");
+
         juce::File outDir;
         const juce::String rawDir = params.getProperty ("output_dir", "").toString().trim();
         if (rawDir.isNotEmpty())
-            outDir = juce::File::isAbsolutePath (rawDir) ? juce::File (rawDir)
-                                                        : juce::File::getCurrentWorkingDirectory().getChildFile (rawDir);
+        {
+            // Recon6 Q-02: a caller-chosen output directory must stay
+            // under the project/export directory (see audio.export_wav).
+            const auto projectFile = getRpcProjectFile (getProjectFileCallback);
+            const auto safeDir = tcs::resolveSafeExportDirectory (
+                juce::File (rawDir),
+                getRpcExportRoots (projectFile, getTakesDirectoryCallback));
+            if (! safeDir.ok)
+                return makeErrorResponse (id, -32602, safeDir.error);
+            outDir = safeDir.file;
+        }
         else
             outDir = (getTakesDirectoryCallback ? getTakesDirectoryCallback() : juce::File::getSpecialLocation (juce::File::tempDirectory))
                          .getChildFile ("SfxForge");
@@ -3105,8 +3178,15 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const juce::String rawOut = params.getProperty ("output_path", "").toString().trim();
         if (rawOut.isEmpty())
             return makeErrorResponse (id, -32602, "Missing output_path");
-        const juce::File outWav = juce::File::isAbsolutePath (rawOut) ? juce::File (rawOut)
-            : juce::File::getCurrentWorkingDirectory().getChildFile (rawOut);
+
+        // Recon6 Q-02: same choke point as audio.export_wav (see above).
+        const auto projectFile = getRpcProjectFile (getProjectFileCallback);
+        const auto safeOut = tcs::resolveSafeExportPath (
+            juce::File (rawOut), projectFile,
+            getRpcExportRoots (projectFile, getTakesDirectoryCallback));
+        if (! safeOut.ok)
+            return makeErrorResponse (id, -32602, safeOut.error);
+        const juce::File outWav = safeOut.file;
 
         const double tailSeconds = juce::jlimit (0.1, 5.0,
             static_cast<double> (params.getProperty ("tail_seconds", 2.0)));
@@ -3116,6 +3196,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         // Audit A-m3: see audio.export_wav above (30 s pooled wait).
         MixdownExporter::RenderOptions ipcLoopOptions;
         ipcLoopOptions.timeoutMs = 30000;
+        ipcLoopOptions.protectedFile = projectFile;
 
         if (! MixdownExporter::exportSeamlessLoopWav (*edit, startBeat, endBeat, outWav, targetLufs, tailSeconds, ipcLoopOptions))
             return makeErrorResponse (id, -32603, "Seamless loop render failed");
@@ -3143,8 +3224,16 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const juce::String rawDir = params.getProperty ("output_dir", "").toString().trim();
         if (rawDir.isEmpty())
             return makeErrorResponse (id, -32602, "Missing output_dir");
-        const juce::File outDir = juce::File::isAbsolutePath (rawDir) ? juce::File (rawDir)
-            : juce::File::getCurrentWorkingDirectory().getChildFile (rawDir);
+
+        // Recon6 Q-02: a caller-chosen output directory must stay under
+        // the project/export directory (see audio.export_wav).
+        const auto projectFile = getRpcProjectFile (getProjectFileCallback);
+        const auto safeDir = tcs::resolveSafeExportDirectory (
+            juce::File (rawDir),
+            getRpcExportRoots (projectFile, getTakesDirectoryCallback));
+        if (! safeDir.ok)
+            return makeErrorResponse (id, -32602, safeDir.error);
+        const juce::File outDir = safeDir.file;
         const double targetLufs = juce::jlimit (-40.0, -3.0,
             static_cast<double> (params.getProperty ("target_lufs", -14.0)));
 
@@ -3158,6 +3247,10 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                 layer.name = prop.name.toString().trim();
                 if (layer.name.isEmpty())
                     continue;
+                // Recon6 Q-03: a layer name is a filename fragment — refuse
+                // `..` / `/` / `\` before it ever reaches getChildFile.
+                if (! tcs::isSafeExportFileName (layer.name))
+                    return makeErrorResponse (id, -32602, "Invalid layer name: must be a plain file name");
                 if (auto* array = prop.value.getArray())
                 {
                     for (const auto& v : *array)
@@ -3197,13 +3290,26 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const juce::String rawDir = params.getProperty ("output_dir", "").toString().trim();
         if (rawDir.isEmpty())
             return makeErrorResponse (id, -32602, "Missing output_dir");
-        const juce::File outDir = juce::File::isAbsolutePath (rawDir) ? juce::File (rawDir)
-            : juce::File::getCurrentWorkingDirectory().getChildFile (rawDir);
+
+        // Recon6 Q-02: a caller-chosen output directory must stay under
+        // the project/export directory (see audio.export_wav).
+        const auto projectFile = getRpcProjectFile (getProjectFileCallback);
+        const auto safeDir = tcs::resolveSafeExportDirectory (
+            juce::File (rawDir),
+            getRpcExportRoots (projectFile, getTakesDirectoryCallback));
+        if (! safeDir.ok)
+            return makeErrorResponse (id, -32602, safeDir.error);
+        const juce::File outDir = safeDir.file;
 
         const juce::String prefix = params.getProperty ("prefix", "actor_bark").toString().trim();
         const auto split = prefix.indexOfChar ('_');
         const juce::String actor = split > 0 ? prefix.substring (0, split) : prefix;
         const juce::String action = split > 0 ? prefix.substring (split + 1) : "bark";
+
+        // Recon6 Q-03: actor/action are filename fragments — refuse `..` /
+        // `/` / `\` before they ever reach getChildFile.
+        if (! tcs::isSafeExportFileName (actor) || ! tcs::isSafeExportFileName (action))
+            return makeErrorResponse (id, -32602, "Invalid prefix: must be a plain file name");
         const double targetLufs = juce::jlimit (-60.0, 0.0,
             static_cast<double> (params.getProperty ("target_lufs", -16.0)));
 
@@ -3244,8 +3350,16 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const juce::String rawDir = params.getProperty ("output_dir", "").toString().trim();
         if (rawDir.isEmpty())
             return makeErrorResponse (id, -32602, "Missing output_dir");
-        const juce::File rootDir = juce::File::isAbsolutePath (rawDir) ? juce::File (rawDir)
-            : juce::File::getCurrentWorkingDirectory().getChildFile (rawDir);
+
+        // Recon6 Q-02: a caller-chosen output directory must stay under
+        // the project/export directory (see audio.export_wav).
+        const auto projectFile = getRpcProjectFile (getProjectFileCallback);
+        const auto safeDir = tcs::resolveSafeExportDirectory (
+            juce::File (rawDir),
+            getRpcExportRoots (projectFile, getTakesDirectoryCallback));
+        if (! safeDir.ok)
+            return makeErrorResponse (id, -32602, safeDir.error);
+        const juce::File rootDir = safeDir.file;
         rootDir.createDirectory();
 
         juce::Array<tcs::game::ManifestAsset> assets;
@@ -4050,6 +4164,14 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         if (arr == nullptr || arr->isEmpty() || outPath.isEmpty())
             return makeErrorResponse (id, -32602, "tracks array and output_path are required");
 
+        // Recon6 Q-02: same choke point as audio.export_wav (see above).
+        const auto projectFile = getRpcProjectFile (getProjectFileCallback);
+        const auto safeOut = tcs::resolveSafeExportPath (
+            juce::File (outPath), projectFile,
+            getRpcExportRoots (projectFile, getTakesDirectoryCallback));
+        if (! safeOut.ok)
+            return makeErrorResponse (id, -32602, safeOut.error);
+
         std::vector<tcs::MixTrackEntry> tracksIn;
         tracksIn.reserve (static_cast<size_t> (arr->size()));
         for (const auto& item : *arr)
@@ -4064,7 +4186,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const double xfade = static_cast<double> (params.getProperty ("crossfade_sec", 4.0));
         const bool reorder = static_cast<bool> (params.getProperty ("harmonic_reorder", true));
         const auto blended = tcs::MixCdBlender::renderSeamlessMixCd (
-            tracksIn, juce::File (outPath), xfade, reorder);
+            tracksIn, safeOut.file, xfade, reorder);
         if (! blended.success)
             return makeErrorResponse (id, -32603, "Failed to render seamless Mix-CD blend");
 

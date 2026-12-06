@@ -23,7 +23,121 @@ import subprocess
 import threading
 import time
 import wave
-from typing import Any
+from typing import Any, Callable
+
+#==============================================================================
+# Atomic worker outputs + export-path choke point (recon6 batch B-EXPORT:
+# Q-02 + F-02 + Q-03, Python mirror of src/ExportPathGuard.h).
+#
+# Core invariant, same as the C++ side: a failed write must leave the
+# previous good file byte-identical. Every worker output below is written
+# to a `.tmp` sibling and moved into place with os.replace (atomic on one
+# filesystem); on any failure only the `.tmp` is removed, never the
+# destination. `resolve_safe_export_path` is the one choke point for
+# caller-chosen output paths: only .wav targets, never the protected file
+# (the open project), and — when the caller supplies an allowed root —
+# never outside that root (resolve() + is_relative_to(), the same pattern
+# voice_clone_worker._resolve_voice_dir uses).
+#==============================================================================
+
+_AUDIO_EXPORT_EXTENSIONS = frozenset({".wav"})
+
+
+def _tmp_sibling(path: Path) -> Path:
+    return path.with_name(path.name + ".tmp")
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Write bytes to `path` via a `.tmp` sibling + os.replace.
+
+    On any failure the previous file at `path` is left untouched and the
+    `.tmp` is removed.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _tmp_sibling(path)
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _write_wav_atomic(path: Path, write_fn: Callable[[Path], None]) -> None:
+    """Write a WAV to `path` via a `.tmp` sibling + os.replace.
+
+    `write_fn(tmp_path)` does the actual wave writing against the temp
+    path. On any failure the previous file at `path` is left untouched
+    and the `.tmp` is removed.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _tmp_sibling(path)
+    try:
+        write_fn(tmp)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _is_safe_export_file_name(name: str) -> bool:
+    """Python mirror of tcs::isSafeExportFileName: a single plain file name.
+
+    Rejects empty names, `.` / `..`, separators, NUL, drive/ADS colons and
+    absolute paths, so a caller-chosen stem/layer name can never escape its
+    output directory via getChildFile-style joins.
+    """
+    if not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name or "\x00" in name or ":" in name:
+        return False
+    return not Path(name).is_absolute()
+
+
+def resolve_safe_export_path(
+    output_path: str | Path,
+    *,
+    allowed_root: str | Path | None = None,
+    protected_path: str | Path | None = None,
+) -> Path:
+    """Choke point for a caller-chosen worker output path.
+
+    Refuses: an empty path; a non-.wav target (a worker output must never
+    overwrite a project file, a script, or anything else); the protected
+    file itself (the open project, when the caller knows it); and — when
+    `allowed_root` is given — any path that resolves outside that root
+    (`..` traversal included). Returns the resolved absolute path.
+    """
+    raw = str(output_path).strip()
+    if not raw:
+        raise ValueError("output_path is required")
+    out = Path(raw)
+    if out.suffix.lower() not in _AUDIO_EXPORT_EXTENSIONS:
+        raise ValueError(f"Only .wav exports are allowed (got {out.suffix!r})")
+    resolved = out.resolve()
+    if protected_path is not None:
+        protected = Path(protected_path).resolve()
+        if resolved == protected:
+            raise ValueError(f"Refusing to overwrite the protected file: {resolved}")
+    if allowed_root is not None:
+        root = Path(allowed_root).resolve()
+        if not resolved.is_relative_to(root):
+            raise ValueError(f"Export path is outside the allowed root: {resolved}")
+    return resolved
+
 
 from mcp_guards import WorkerCancelledError, current_stop_event
 
@@ -183,7 +297,7 @@ def _try_elevenlabs_generate(
             try:
                 audio_bytes = fn(text=prompt, duration_seconds=clamped_dur)
                 if isinstance(audio_bytes, (bytes, bytearray)) and len(audio_bytes) > 44:
-                    output_path.write_bytes(bytes(audio_bytes))
+                    _write_bytes_atomic(output_path, bytes(audio_bytes))
                     return (
                         {
                             "backend": "elevenlabs",
@@ -282,12 +396,16 @@ def _synthesize_fallback_wav(
         pcm[idx2] = int(left * 32767.0)
         pcm[idx2 + 1] = int(right * 32767.0)
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(output_path), "wb") as wf:
-        wf.setnchannels(2)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm.tobytes())
+    def _write_fallback_wav(tmp_path: Path) -> None:
+        with wave.open(str(tmp_path), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(pcm.tobytes())
+
+    # Atomic (recon6 F-11): a failed synthesis leaves any previous file
+    # at output_path byte-identical instead of truncating it in place.
+    _write_wav_atomic(output_path, _write_fallback_wav)
 
     return {
         "backend": "fallback_synth",
@@ -311,9 +429,12 @@ def generate_stem(
     key: str = "Am",
     bpm: float = 124.0,
     reference_wav: str | Path | None = None,
+    protected_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Generate a stereo AI stem WAV file via optional cloud/local backends or deterministic synth fallback."""
-    out_path = Path(output_path)
+    # Recon6 Q-02/Q-03: caller-chosen output goes through the choke point —
+    # only .wav, never the protected file (the open project, when known).
+    out_path = resolve_safe_export_path(output_path, protected_path=protected_path)
     norm_backend = backend.lower().strip()
     reasons: list[str] = []
 
@@ -379,6 +500,11 @@ def generate_arrangement(
     """Generate one deterministic offline WAV per requested stem."""
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
+    for stem in stems:
+        # Recon6 Q-03: stem names are filename fragments — refuse `..` /
+        # separators before they are joined onto the output dir.
+        if not _is_safe_export_file_name(stem):
+            raise ValueError(f"Invalid stem name: {stem!r}")
     generated: list[dict[str, Any]] = []
     for stem in stems:
         safe_stem = _validate_stem_name(stem)
@@ -430,7 +556,6 @@ def _read_stereo_wav(wav_path: Path) -> tuple[list[float], list[float], int]:
 
 
 def _write_stereo_wav(wav_path: Path, left: list[float], right: list[float], sample_rate: int = 44100) -> None:
-    wav_path.parent.mkdir(parents=True, exist_ok=True)
     pcm = array("h", [0]) * (len(left) * 2)
     for i, (lv, rv) in enumerate(zip(left, right)):
         l_clamped = max(-0.98, min(0.98, lv))
@@ -438,11 +563,16 @@ def _write_stereo_wav(wav_path: Path, left: list[float], right: list[float], sam
         pcm[i * 2] = int(l_clamped * 32767.0)
         pcm[i * 2 + 1] = int(r_clamped * 32767.0)
 
-    with wave.open(str(wav_path), "wb") as wf:
-        wf.setnchannels(2)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(pcm.tobytes())
+    def _write(tmp_path: Path) -> None:
+        with wave.open(str(tmp_path), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(pcm.tobytes())
+
+    # Atomic (recon6 F-11): a failed write leaves any previous file at
+    # wav_path byte-identical instead of truncating it in place.
+    _write_wav_atomic(wav_path, _write)
 
 
 # P-09 / M-B3: env passed to the Demucs child. Minimal allowlist only:
@@ -743,7 +873,9 @@ def separate_stems(
 
     stem_paths: dict[str, str] = {}
     for stem_name, (sl, sr_buf) in stem_buffers.items():
-        dest = out_root / f"{stem_name}.wav"
+        # Recon6 Q-03: each stem destination must resolve under the declared
+        # output dir (resolve() + is_relative_to(), as in _resolve_voice_dir).
+        dest = resolve_safe_export_path(out_root / f"{stem_name}.wav", allowed_root=out_root)
         _write_stereo_wav(dest, sl, sr_buf, target_sr)
         stem_paths[stem_name] = str(dest.resolve())
 

@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "ExportPathGuard.h"
+
 namespace tcs
 {
 
@@ -231,24 +233,39 @@ public:
         if (maxMag > ceiling && maxMag > 1e-6f)
             mix.applyGain (ceiling / maxMag);
 
+        // Atomic write (recon6 Q-02/F-02): the blend goes to a `.tmp`
+        // sibling and is renamed into place only once the writer is closed
+        // and the write verified — never `deleteFile` + truncate in place,
+        // so a failed blend leaves the previous good file byte-identical.
         outWav.getParentDirectory().createDirectory();
-        outWav.deleteFile();
-        juce::WavAudioFormat wav;
-        if (auto stream = std::unique_ptr<juce::OutputStream> (outWav.createOutputStream()))
+        const auto tmpWav = tcs::tempSiblingFor (outWav);
+        tmpWav.deleteFile(); // stale .tmp from a crashed blend is ours to remove
+
+        bool writtenOk = false;
         {
-            auto opts = juce::AudioFormatWriterOptions()
-                            .withSampleRate (targetSr)
-                            .withNumChannels (2)
-                            .withBitsPerSample (16);
-            if (auto writer = wav.createWriterFor (stream, opts))
+            juce::WavAudioFormat wav;
+            if (auto stream = std::unique_ptr<juce::OutputStream> (tmpWav.createOutputStream()))
             {
-                writer->writeFromAudioSampleBuffer (mix, 0, totalFrames);
-                res.success = true;
-                res.outputFile = outWav;
-                res.tracksBlended = static_cast<int> (decoded.size());
-                res.totalDurationSec = static_cast<double> (totalFrames) / targetSr;
-                res.peakDb = juce::Decibels::gainToDecibels (std::max (1e-6f, mix.getMagnitude (0, totalFrames)));
+                auto opts = juce::AudioFormatWriterOptions()
+                                .withSampleRate (targetSr)
+                                .withNumChannels (2)
+                                .withBitsPerSample (16);
+                if (auto writer = wav.createWriterFor (stream, opts))
+                    writtenOk = writer->writeFromAudioSampleBuffer (mix, 0, totalFrames);
             }
+        } // writer + stream closed here: Windows cannot rename an open file
+
+        if (writtenOk && tcs::atomicReplaceFile (tmpWav, outWav))
+        {
+            res.success = true;
+            res.outputFile = outWav;
+            res.tracksBlended = static_cast<int> (decoded.size());
+            res.totalDurationSec = static_cast<double> (totalFrames) / targetSr;
+            res.peakDb = juce::Decibels::gainToDecibels (std::max (1e-6f, mix.getMagnitude (0, totalFrames)));
+        }
+        else
+        {
+            tmpWav.deleteFile();
         }
 
         return res;

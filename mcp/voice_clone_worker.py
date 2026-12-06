@@ -10,11 +10,14 @@ import array
 import datetime as _dt
 import hashlib
 import json
+import os
 import re
 import shutil
 import wave
 from pathlib import Path
 from typing import Any
+
+from ai_audio_worker import _write_bytes_atomic
 
 
 _SAFE_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -145,24 +148,56 @@ def enroll_voice(
     target_dir = _resolve_voice_dir(root, voice_id)
     if target_dir.exists() and not overwrite:
         raise VoiceCloneError(f"Voice {voice_id} is already enrolled")
-    target_dir.mkdir(parents=True, exist_ok=True)
 
-    reference = target_dir / "reference.wav"
-    shutil.copy2(reference_wav, reference)
-    digest = hashlib.sha256(reference.read_bytes()).hexdigest()
-    (target_dir / "embedding.bin").write_bytes(bytes.fromhex(digest[:32]))
+    # Atomic enrollment (recon6 F-11): the voice is built in a `.tmp`
+    # sibling directory and renamed into place only once every file is
+    # complete, so a failed or interrupted enrollment can never leave a
+    # half-enrolled voice behind — and an overwrite never deletes the
+    # previous good enrollment until the new one is ready. A stale `.tmp`
+    # dir is ours to remove; list_voices ignores `.tmp` dirs either way.
+    tmp_dir = root / (voice_id + ".tmp")
+    if not tmp_dir.resolve().is_relative_to(root.resolve()):
+        raise VoiceCloneError("Invalid voice_id path")
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir)
+    tmp_dir.mkdir(parents=True)
 
-    metadata = {
-        "voice_id": voice_id,
-        "name": name.strip(),
-        "enrolled": _dt.datetime.now(_dt.timezone.utc).isoformat(),
-        "backend": "local-only",
-        "consent_note": "Operator supplied explicit consent; print stays on this device.",
-        "fingerprint": digest[:16],
-        "duration_sec": duration,
-        "sample_rate": rate,
-    }
-    (target_dir / "voice.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    try:
+        reference = tmp_dir / "reference.wav"
+        shutil.copy2(reference_wav, reference)
+        digest = hashlib.sha256(reference.read_bytes()).hexdigest()
+        _write_bytes_atomic(tmp_dir / "embedding.bin", bytes.fromhex(digest[:32]))
+
+        metadata = {
+            "voice_id": voice_id,
+            "name": name.strip(),
+            "enrolled": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+            "backend": "local-only",
+            "consent_note": "Operator supplied explicit consent; print stays on this device.",
+            "fingerprint": digest[:16],
+            "duration_sec": duration,
+            "sample_rate": rate,
+        }
+        _write_bytes_atomic(tmp_dir / "voice.json", json.dumps(metadata, indent=2).encode("utf-8"))
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+
+    if target_dir.exists():
+        # Overwrite: park the previous good enrollment in a `.tmp` backup
+        # first, so a failed swap can restore it instead of losing it.
+        backup_dir = root / (voice_id + ".bak.tmp")
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir)
+        os.replace(target_dir, backup_dir)
+        try:
+            os.replace(tmp_dir, target_dir)
+        except BaseException:
+            os.replace(backup_dir, target_dir)
+            raise
+        shutil.rmtree(backup_dir, ignore_errors=True)
+    else:
+        os.replace(tmp_dir, target_dir)
     return metadata
 
 
@@ -172,6 +207,10 @@ def list_voices(voice_prints_dir: str | Path | None = None) -> list[dict[str, An
         return []
     voices: list[dict[str, Any]] = []
     for child in sorted(root.iterdir()):
+        # A stray `.tmp` dir is an incomplete enrollment (or a parked
+        # overwrite backup) from a crashed run — never list it as a voice.
+        if child.name.endswith(".tmp"):
+            continue
         meta = child / "voice.json"
         if child.is_dir() and meta.exists():
             voices.append(json.loads(meta.read_text(encoding="utf-8")))

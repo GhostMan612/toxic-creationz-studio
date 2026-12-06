@@ -4288,7 +4288,9 @@ int MainComponent::runHeadlessSmokeTest()
         forgeParams->setProperty ("category", "ui_click");
         forgeParams->setProperty ("count", 2);
         forgeParams->setProperty ("seed", 99);
-        forgeParams->setProperty ("output_dir", forgeDir.getChildFile ("rpc").getFullPathName());
+        // No explicit output_dir: recon6 Q-02 refuses a caller-chosen dir
+        // outside the project/Takes roots, so the handler defaults to the
+        // session Takes/SfxForge dir (an allowed root).
         forgeParams->setProperty ("prefix", "rpc_click");
         forgeParams->setProperty ("duration_sec", 0.2);
         forgeParams->setProperty ("peak_db", -1.0);
@@ -4310,6 +4312,12 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
 
+        // The RPC batch wrote under Takes/SfxForge (the handler default),
+        // not under forgeDir — clean it up from the returned path.
+        const juce::String rpcOutDir = rpcParsed["result"]["output_dir"].toString();
+        if (rpcOutDir.isNotEmpty())
+            juce::File (rpcOutDir).deleteRecursively();
+
         forgeDir.deleteRecursively();
         std::cout << "[SMOKE_TEST] WO-023 procedural SFX forge & seamless loop renderer PASS" << std::endl;
     }
@@ -4318,7 +4326,14 @@ int MainComponent::runHeadlessSmokeTest()
     // WO-024: Game Audio & Asset Forge Suite
     //===========================================================================
     {
-        const auto packDir = tempDir.getChildFile ("tcs_wo024_smoke");
+        // Recon6 Q-02: game.export_godot_pack is an RPC export, so its
+        // output_dir must stay under the project dir or the session Takes
+        // dir — the shared SmokeFixtures dir is outside both (the live
+        // project at this point is the WO-021/022 session in
+        // tcs_wo021_smoke). Nest the pack under the current project dir,
+        // an allowed root; the guard is unchanged. Same class of fix as
+        // WO-023 (round 3), which dropped its caller-chosen temp dir.
+        const auto packDir = app.currentEditFile.getParentDirectory().getChildFile ("tcs_wo024_smoke");
         packDir.deleteRecursively();
         packDir.createDirectory();
         app.edit->ensureNumberOfAudioTracks (3);
