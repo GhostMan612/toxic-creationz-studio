@@ -12,6 +12,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -1410,8 +1411,12 @@ class McpWorkerTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-            def read(self):
-                return self._text
+            def read(self, n=-1):
+                if n is None or n < 0:
+                    out, self._text = self._text, b""
+                    return out
+                out, self._text = self._text[:n], self._text[n:]
+                return out
 
         calls: list[str] = []
 
@@ -1466,9 +1471,12 @@ class McpWorkerTests(unittest.TestCase):
         srv = _load_daw_mcp_server()
         with tempfile.TemporaryDirectory() as tmp:
             cfg_file = str(Path(tmp) / "brain.json")
+            # recon6: configure_ai_brain no longer accepts an api_key (Q-08,
+            # env-var-only) and a preset provider's base_url must be the
+            # preset host (P-02) — example.test is refused at config time.
             result = asyncio.run(srv.configure_ai_brain(
-                "hybrid", "openrouter", "https://example.test/v1",
-                "openrouter/free", "C:/models", "supersecret", cfg_file))
+                "hybrid", "openrouter", "https://openrouter.ai/api/v1",
+                "openrouter/free", "C:/models", cfg_file))
             self.assertTrue(result["configured"])
             self.assertEqual(result["uvr5_models_dir"], "C:/models")
             self.assertNotIn("api_key", result)
@@ -1518,8 +1526,12 @@ class McpWorkerTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-            def read(self):
-                return self._value
+            def read(self, n=-1):
+                if n is None or n < 0:
+                    out, self._value = self._value, b""
+                    return out
+                out, self._value = self._value[:n], self._value[n:]
+                return out
 
         return _Response('{"choices":[{"message":{"content":"' + text + '"}}]}')
 
@@ -1999,10 +2011,15 @@ class McpWorkerTests(unittest.TestCase):
     def test_generate_vo_line_tool_deterministic_filename(self) -> None:
         srv = _load_daw_mcp_server()
         mock_rpc = AsyncMock(return_value={"track_index": 2, "clip_name": "VO"})
-        expected = (
-            "vo_narrator_"
-            + hashlib.sha256("Hello there.".encode("utf-8")).hexdigest()[:12]
-            + ".wav"
+        # recon6 (P-03): same deterministic filename as before, now at the
+        # fixed location under GeneratedStems instead of a bare CWD filename.
+        expected = str(
+            srv.get_generated_stems_dir()
+            / (
+                "vo_narrator_"
+                + hashlib.sha256("Hello there.".encode("utf-8")).hexdigest()[:12]
+                + ".wav"
+            )
         )
 
         with (
@@ -2073,6 +2090,316 @@ class McpWorkerTests(unittest.TestCase):
 
         self.assertTrue(res["correct"])
         mock_grade.assert_called_once_with("acx_peak", 2)
+
+    # ---- recon6 (keys + SSRF) batch ----
+
+    @staticmethod
+    def _recon6_json_response(text: str):
+        """Fake LLM HTTP response honouring the chunked read(n) protocol."""
+
+        class _Response:
+            def __init__(self, value: str):
+                self._value = value.encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, n=-1):
+                if n is None or n < 0:
+                    out, self._value = self._value, b""
+                    return out
+                out, self._value = self._value[:n], self._value[n:]
+                return out
+
+        return _Response('{"choices":[{"message":{"content":"' + text + '"}}]}')
+
+    def test_recon6_ssrf_private_urls_refused_at_config(self) -> None:
+        import llm_router
+
+        bad = [
+            ("custom", "http://169.254.169.254/v1"),  # cloud metadata endpoint
+            ("custom", "http://10.0.0.5:8080/v1"),
+            ("custom", "http://192.168.1.1/v1"),
+            ("custom", "http://127.0.0.1:11434/v1"),
+            ("custom", "http://[::1]:8080/v1"),
+            ("custom", "http://localhost:11450/v1"),
+            ("custom", "ftp://example.com/v1"),
+            ("custom", "https://user:pass@example.com/v1"),
+            ("ollama", "http://127.0.0.1:11434/v1"),  # wrong port: 11450 only
+            ("ollama", "http://192.168.1.1:11450/v1"),
+            ("openrouter", "https://example.com/api/v1"),  # non-preset host
+            ("openrouter", "http://openrouter.ai/api/v1"),  # preset is https-only
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = str(Path(tmp) / "brain.json")
+            for provider, base_url in bad:
+                with self.subTest(provider=provider, base_url=base_url):
+                    with self.assertRaises(llm_router.UnsafeBaseUrlError):
+                        llm_router.save_config(
+                            {"provider": provider, "base_url": base_url}, cfg_file)
+            good = [
+                ("custom", "https://8.8.8.8/v1"),
+                ("ollama", "http://127.0.0.1:11450/v1"),
+                ("openrouter", "https://openrouter.ai/api/v1"),
+            ]
+            for provider, base_url in good:
+                with self.subTest(provider=provider, base_url=base_url):
+                    cfg = llm_router.save_config(
+                        {"provider": provider, "base_url": base_url}, cfg_file)
+                    self.assertEqual(cfg["base_url"], base_url)
+
+    def test_recon6_ssrf_custom_dns_private_refused(self) -> None:
+        import llm_router
+        import socket
+
+        def _addrinfo(ip):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = str(Path(tmp) / "brain.json")
+            with patch("socket.getaddrinfo", return_value=_addrinfo("10.0.0.5")):
+                with self.assertRaises(llm_router.UnsafeBaseUrlError):
+                    llm_router.save_config(
+                        {"provider": "custom", "base_url": "https://llm.example.com/v1"},
+                        cfg_file)
+            with patch("socket.getaddrinfo", return_value=_addrinfo("8.8.8.8")):
+                cfg = llm_router.save_config(
+                    {"provider": "custom", "base_url": "https://llm.example.com/v1"},
+                    cfg_file)
+                self.assertEqual(cfg["base_url"], "https://llm.example.com/v1")
+            with patch("socket.getaddrinfo",
+                       side_effect=socket.gaierror("Name or service not known")):
+                with self.assertRaises(llm_router.UnsafeBaseUrlError):
+                    llm_router.save_config(
+                        {"provider": "custom", "base_url": "https://llm.example.com/v1"},
+                        cfg_file)
+
+    def test_recon6_ssrf_refused_at_route_time(self) -> None:
+        import llm_router
+
+        # Hand-written config bypasses save_config validation: route time
+        # must still refuse before any key-bearing request is made.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "brain.json"
+            cfg_file.write_text(json.dumps({
+                "routing_mode": "cloud_primary", "provider": "custom",
+                "base_url": "http://169.254.169.254/v1", "model": "x",
+            }), encoding="utf-8")
+            calls: list[str] = []
+
+            def _opener(request, timeout):
+                calls.append(request.full_url)
+                return self._recon6_json_response("cloud answer")
+
+            with patch.dict(os.environ, {"TCS_CUSTOM_LLM_API_KEY": "supersecret"}):
+                result = llm_router.route_chat(
+                    "plan a remix", "heavy", None, str(cfg_file), _opener)
+            self.assertEqual(result["provider_used"], "ollama")
+            self.assertEqual(result["fallback_reason"], "UnsafeBaseUrlError")
+            self.assertTrue(all("169.254" not in url for url in calls))
+            self.assertTrue(any("127.0.0.1:11450" in url for url in calls))
+
+    def test_recon6_key_never_written_to_disk(self) -> None:
+        import llm_router
+
+        self.assertFalse(hasattr(llm_router, "save_api_key"))
+        self.assertFalse(hasattr(llm_router, "secrets_path"))
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "brain.json"
+            llm_router.save_config(
+                {"provider": "openrouter", "routing_mode": "hybrid"}, str(cfg_file))
+            loaded = llm_router.load_config(str(cfg_file))
+            self.assertEqual(loaded["provider"], "openrouter")
+            self.assertFalse((Path(tmp) / "ai_brain_secrets.json").exists())
+            self.assertNotIn("api_key", cfg_file.read_text(encoding="utf-8"))
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(llm_router._api_key("openrouter"), "")
+
+    def test_recon6_legacy_secrets_file_deleted(self) -> None:
+        import llm_router
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "brain.json"
+            legacy = Path(tmp) / "ai_brain_secrets.json"
+            legacy.write_text(json.dumps({"api_key": "supersecret"}), encoding="utf-8")
+            llm_router.load_config(str(cfg_file))
+            self.assertFalse(legacy.exists())
+
+    def test_recon6_stem_traversal_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "arr"
+            for bad in ("../escape", "/abs", "a/b", "", "x" * 65, "has space"):
+                with self.subTest(stem=bad):
+                    with self.assertRaises(ValueError):
+                        generate_arrangement("cue", out, stems=(bad,))
+            result = generate_arrangement("cue", out, stems=("drums", "bass"))
+            self.assertEqual(len(result["stems"]), 2)
+            for item in result["stems"]:
+                self.assertTrue(Path(item["file_path"]).is_relative_to(out))
+
+    def test_recon6_config_path_jail(self) -> None:
+        import llm_router
+
+        outside = str(Path(tempfile.gettempdir()).parent / "recon6-jail-test" / "brain.json")
+        with self.assertRaises(ValueError):
+            llm_router.save_config({"provider": "ollama"}, outside)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = llm_router.save_config(
+                {"provider": "ollama"}, str(Path(tmp) / "brain.json"))
+            self.assertEqual(cfg["provider"], "ollama")
+
+    def test_recon6_response_cap_enforced(self) -> None:
+        import llm_router
+
+        class _BigResponse:
+            def __init__(self):
+                self.sent = False
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, n=-1):
+                if self.sent:
+                    return b""
+                self.sent = True
+                return b"x" * (5 * 1024 * 1024)
+
+        def _opener(request, timeout):
+            return _BigResponse()
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                result = llm_router.route_chat(
+                    "hello", "fast",
+                    {"routing_mode": "local_only", "provider": "ollama"},
+                    str(Path(tmp) / "none.json"), _opener)
+            self.assertEqual(result["provider_used"], "local-fallback")
+            self.assertEqual(result["fallback_reason"], "ValueError")
+        finally:
+            llm_router.reset_ollama_breaker()
+
+    def test_recon6_total_deadline_enforced(self) -> None:
+        import llm_router
+
+        class _DripResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, n=-1):
+                time.sleep(0.05)
+                return b"x" * 1024
+
+        def _opener(request, timeout):
+            return _DripResponse()
+
+        try:
+            with patch.object(llm_router, "OLLAMA_TOTAL_TIMEOUT_SECONDS", 0.3), \
+                 patch.object(llm_router, "_RETRY_BASE_SECONDS", 0.0):
+                started = time.monotonic()
+                with tempfile.TemporaryDirectory() as tmp:
+                    result = llm_router.route_chat(
+                        "hello", "fast",
+                        {"routing_mode": "local_only", "provider": "ollama"},
+                        str(Path(tmp) / "none.json"), _opener)
+                elapsed = time.monotonic() - started
+            self.assertEqual(result["provider_used"], "local-fallback")
+            self.assertEqual(result["fallback_reason"], "TimeoutError")
+            self.assertLess(elapsed, 10.0)
+        finally:
+            llm_router.reset_ollama_breaker()
+
+    def test_recon6_ollama_retries_two_attempts(self) -> None:
+        import llm_router
+        import urllib.error
+
+        calls: list[str] = []
+
+        def _opener(request, timeout):
+            calls.append(request.full_url)
+            if len(calls) < 2:
+                raise urllib.error.URLError("flaky")
+            return self._recon6_json_response("second try wins")
+
+        try:
+            with patch.object(llm_router, "_RETRY_BASE_SECONDS", 0.0):
+                with tempfile.TemporaryDirectory() as tmp:
+                    result = llm_router.route_chat(
+                        "hello", "fast",
+                        {"routing_mode": "local_only", "provider": "ollama"},
+                        str(Path(tmp) / "none.json"), _opener)
+            self.assertEqual(result["provider_used"], "ollama")
+            self.assertEqual(result["text"], "second try wins")
+            self.assertEqual(len(calls), 2)
+        finally:
+            llm_router.reset_ollama_breaker()
+
+    def test_recon6_breaker_short_circuits_after_five_failures(self) -> None:
+        import llm_router
+        import urllib.error
+
+        calls: list[str] = []
+
+        def _opener(request, timeout):
+            calls.append(request.full_url)
+            raise urllib.error.URLError("down")
+
+        try:
+            llm_router.reset_ollama_breaker()
+            with patch.object(llm_router, "_RETRY_BASE_SECONDS", 0.0):
+                with tempfile.TemporaryDirectory() as tmp:
+                    cfg_file = str(Path(tmp) / "none.json")
+                    settings = {"routing_mode": "local_only", "provider": "ollama"}
+                    for _ in range(5):
+                        result = llm_router.route_chat(
+                            "hello", "fast", settings, cfg_file, _opener)
+                        self.assertEqual(result["provider_used"], "local-fallback")
+                    self.assertEqual(len(calls), 5 * 2)  # 2 attempts per failure
+                    result = llm_router.route_chat(
+                        "hello", "fast", settings, cfg_file, _opener)
+                    self.assertEqual(result["provider_used"], "local-fallback")
+                    self.assertEqual(result["fallback_reason"], "ollama_circuit_open")
+                    self.assertEqual(len(calls), 5 * 2)  # short-circuited: no new calls
+        finally:
+            llm_router.reset_ollama_breaker()
+
+    def test_recon6_deconstruct_fixed_location(self) -> None:
+        import ai_audio_worker
+        import audio_identify_worker
+
+        srv = _load_daw_mcp_server()
+        split = {"backend_used": "offline", "fallback_reason": "", "stems": []}
+        with patch.object(ai_audio_worker, "separate_stems", return_value=split) as mock_split, \
+             patch.object(audio_identify_worker, "identify_clip", return_value={"key": "C"}), \
+             patch.object(srv, "send_daw_rpc", new_callable=AsyncMock) as mock_rpc:
+            mock_rpc.return_value = {"imported": 0}
+            asyncio.run(srv.deconstruct_song_to_midi("/tmp/elsewhere/song.wav"))
+            out_dir = mock_split.call_args[0][1]
+            self.assertTrue(
+                out_dir.startswith(str(srv.get_separated_stems_dir())),
+                f"stems dir not under SeparatedStems: {out_dir}")
+            self.assertNotIn("elsewhere", out_dir)
+
+    def test_recon6_generate_vo_line_fixed_location(self) -> None:
+        srv = _load_daw_mcp_server()
+        with patch(
+            "voice_clone_worker.generate_voice_line",
+            return_value={"status": "ok", "voice_id": "narrator", "output_wav": "x"},
+        ) as mock_gen:
+            asyncio.run(srv.generate_vo_line("narrator", "Hello there.", track_index=-1))
+        out_wav = mock_gen.call_args[0][2]
+        self.assertTrue(
+            str(out_wav).startswith(str(srv.get_generated_stems_dir())),
+            f"vo output not under GeneratedStems: {out_wav}")
+        self.assertIn("vo_narrator_", str(out_wav))
 
 
 class _FakeDawIpc:

@@ -20,15 +20,50 @@ from typing import Any
 _SAFE_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
-def _validate_voice_id(voice_id: str) -> str:
+def validate_voice_id(voice_id: str) -> str:
     cleaned = voice_id.strip()
     if not _SAFE_VOICE_ID_RE.fullmatch(cleaned):
         raise VoiceCloneError("voice_id must be 1-64 chars of [A-Za-z0-9_-]")
     return cleaned
 
 
+_validate_voice_id = validate_voice_id  # back-compat alias
+
+
+def resolve_inside(root: Path, *parts: str) -> Path:
+    """Resolve ``root / parts`` and require the result to stay inside ``root``.
+
+    Shared path jail (P-03): resolves symlinks and ``..`` first, then checks
+    containment with ``is_relative_to`` — the same model as
+    ``_resolve_voice_dir`` below. An absolute part discards the root on join,
+    so it is caught by the same check. Raises ValueError on escape.
+    """
+    root_resolved = root.resolve()
+    target = (root_resolved.joinpath(*parts)).resolve()
+    if target != root_resolved and not target.is_relative_to(root_resolved):
+        raise ValueError(f"Path escapes {root_resolved}: {target}")
+    return target
+
+
+def require_inside(roots: list[Path], target: str | Path) -> Path:
+    """Resolve ``target`` and require it to sit inside one of ``roots``.
+
+    Same resolve + ``is_relative_to`` model as ``resolve_inside``, for an
+    already-complete path (e.g. a caller-supplied config path) rather than
+    parts joined onto a root. Raises ValueError when no root contains it.
+    """
+    resolved = Path(target).resolve()
+    for root in roots:
+        root_resolved = root.resolve()
+        if resolved == root_resolved or resolved.is_relative_to(root_resolved):
+            return resolved
+    raise ValueError(
+        f"Path escapes its allowed roots ({', '.join(str(r) for r in roots)}): {resolved}"
+    )
+
+
 def _resolve_voice_dir(root: Path, voice_id: str) -> Path:
-    safe_id = _validate_voice_id(voice_id)
+    safe_id = validate_voice_id(voice_id)
     root_resolved = root.resolve()
     target = (root_resolved / safe_id).resolve()
     if not target.is_relative_to(root_resolved) or target == root_resolved:
@@ -93,7 +128,7 @@ def enroll_voice(
 ) -> dict[str, Any]:
     if consent is not True:
         raise VoiceCloneError("Explicit consent=True is required to enroll a voice")
-    voice_id = _validate_voice_id(voice_id)
+    voice_id = validate_voice_id(voice_id)
     if not name.strip():
         raise VoiceCloneError("voice_id and name are required")
 
@@ -176,7 +211,7 @@ def generate_voice_line(
 ) -> dict[str, Any]:
     """Synthesize with a local zero-shot model only; never substitute a voice."""
     root = voice_prints_root(voice_prints_dir)
-    safe_id = _validate_voice_id(voice_id)
+    safe_id = validate_voice_id(voice_id)
     target = _resolve_voice_dir(root, safe_id)
     if not (target / "voice.json").exists():
         raise VoiceCloneError(f"Unknown voice_id: {safe_id}")
@@ -186,6 +221,9 @@ def generate_voice_line(
     try:  # pragma: no cover - optional local backend
         from TTS.api import TTS  # type: ignore
 
+        # P-03: callers now pass a fixed path under the GeneratedStems dir;
+        # make sure its parent exists before the backend writes to it.
+        Path(output_wav).parent.mkdir(parents=True, exist_ok=True)
         model = TTS(model_name="xtts_v2")
         model.tts_to_file(text=text, speaker_wav=str(target / "reference.wav"),
                           language="en", file_path=str(output_wav), emotion=emotion)

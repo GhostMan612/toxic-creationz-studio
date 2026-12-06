@@ -1396,7 +1396,7 @@ async def generate_vo_line(
     emotion: str = "neutral",
 ) -> dict[str, Any]:
     """Generate a line with a local clone model and import the WAV into the DAW."""
-    from voice_clone_worker import generate_voice_line
+    from voice_clone_worker import generate_voice_line, resolve_inside, validate_voice_id
 
     # Audit C-08: deterministic filename. Python's built-in string hash is
     # salted per process, so the same voice + text produced a different
@@ -1404,15 +1404,19 @@ async def generate_vo_line(
     # overwrite on collision). SHA-256 of the text keeps the
     # vo_{voice_id}_*.wav shape while making the name reproducible across
     # restarts.
+    # P-03: the voice_id is validated BEFORE it reaches the filename, and the
+    # output lives at a fixed location under GeneratedStems — never a bare
+    # relative filename in the process working directory.
+    safe_id = validate_voice_id(voice_id)
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-    output = f"vo_{voice_id}_{digest}.wav"
+    output = resolve_inside(get_generated_stems_dir(), f"vo_{safe_id}_{digest}.wav")
     result = await asyncio.to_thread(
-        generate_voice_line, voice_id, text, output, emotion)
+        generate_voice_line, safe_id, text, str(output), emotion)
     if result.get("status") != "ok":
         return result
     if track_index >= 0:
         await send_daw_rpc("audio.import_file", {
-            "file_path": output, "track_index": track_index,
+            "file_path": str(output), "track_index": track_index,
         })
     return result
 
@@ -1431,6 +1435,10 @@ async def generate_arrangement(
     """Generate stems offline, then import them into one undoable arrangement."""
     from ai_audio_worker import generate_arrangement as _generate
 
+    if not output_path:
+        # P-03: default write location is the fixed GeneratedStems dir, not
+        # the process working directory.
+        output_path = str(get_generated_stems_dir())
     result = await asyncio.to_thread(
         _generate, prompt, output_path, key, bpm, style,
         tuple(stems) if stems else ("drums", "bass", "lead", "pad"),
@@ -1469,11 +1477,16 @@ async def configure_ai_brain(
     base_url: str | None = None,
     model: str | None = None,
     uvr5_models_dir: str | None = None,
-    api_key: str | None = None,
     config_path: str | None = None,
 ) -> dict[str, Any]:
-    """Persist non-secret AI brain settings; API keys go only to local OS secrets."""
-    from llm_router import save_api_key, save_config
+    """Persist non-secret AI brain settings (config is jailed, base_url is SSRF-checked).
+
+    API keys are NEVER accepted or stored here (Q-08): set OPENROUTER_API_KEY,
+    OPENCODE_API_KEY, or TCS_CUSTOM_LLM_API_KEY in the MCP server environment.
+    DECISION NEEDED (Q-08, Glenn's call): env-var-only is the safest default;
+    the alternative is the OS keyring — see llm_router.py module docstring.
+    """
+    from llm_router import save_config
 
     settings: dict[str, Any] = {"routing_mode": routing_mode, "provider": provider}
     if base_url is not None:
@@ -1483,9 +1496,15 @@ async def configure_ai_brain(
     if uvr5_models_dir is not None:
         settings["uvr5_models_dir"] = uvr5_models_dir
     cfg = save_config(settings, config_path)
-    if api_key:
-        save_api_key(api_key, config_path)
-    return {"configured": True, **cfg}
+    return {
+        "configured": True,
+        **cfg,
+        "api_key_note": (
+            "API keys are environment-only and are never stored on disk; "
+            "set the provider env var (OPENROUTER_API_KEY, OPENCODE_API_KEY, "
+            "or TCS_CUSTOM_LLM_API_KEY) in the MCP server environment."
+        ),
+    }
 
 
 @mcp.tool()
@@ -1511,9 +1530,15 @@ async def deconstruct_song_to_midi(
     """Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips."""
     from ai_audio_worker import separate_stems
     from audio_identify_worker import identify_clip
+    from voice_clone_worker import resolve_inside
 
+    # P-03: stems always land under the fixed SeparatedStems dir, in a
+    # subdir named for the (sanitized) input song — never next to the input
+    # file, which let a crafted input path choose the write directory.
+    song_stem = re.sub(r"[^A-Za-z0-9_-]", "_", Path(input_wav).stem).strip("_")[:64] or "song"
+    stems_dir = resolve_inside(get_separated_stems_dir(), song_stem)
     split = await asyncio.to_thread(
-        separate_stems, input_wav, str(Path(input_wav).parent / "stems"),
+        separate_stems, input_wav, str(stems_dir),
         backend, None, uvr5_models_dir,
     )
     identification = await asyncio.to_thread(identify_clip, input_wav)
@@ -1551,7 +1576,12 @@ async def ask_hybrid_brain(
     """Route a heavy/fast reasoning task through the hybrid local/cloud router."""
     from llm_router import route_chat
 
-    return await asyncio.to_thread(route_chat, prompt, task_tier, None, config_path)
+    # P-16: total wall-clock deadline for the whole route (45 s), on top of
+    # the per-leg deadlines in llm_router (30 s Ollama / 15 s cloud).
+    return await asyncio.wait_for(
+        asyncio.to_thread(route_chat, prompt, task_tier, None, config_path),
+        timeout=45.0,
+    )
 
 
 @mcp.tool()

@@ -43,6 +43,22 @@ _NOTE_OFFSETS: dict[str, int] = {
 }
 
 
+_SAFE_STEM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _validate_stem_name(stem: str) -> str:
+    """Reject stem names that could escape the output dir (P-03).
+
+    Same 1-64 chars of [A-Za-z0-9_-] rule as voice ids: ``../escape``,
+    absolute paths, and separators never reach the ``root / f"{stem}.wav"``
+    join below.
+    """
+    cleaned = stem.strip()
+    if not _SAFE_STEM_RE.fullmatch(cleaned):
+        raise ValueError(f"stem name must be 1-64 chars of [A-Za-z0-9_-]: {stem!r}")
+    return cleaned
+
+
 def parse_root_midi(key: str) -> tuple[int, bool]:
     """Parse a musical key string (e.g. 'Am', 'F#m', 'Bb') into (midi_root, is_minor)."""
     cleaned = key.strip().lower()
@@ -355,7 +371,8 @@ def generate_arrangement(
     root.mkdir(parents=True, exist_ok=True)
     generated: list[dict[str, Any]] = []
     for stem in stems:
-        out = root / f"{stem}.wav"
+        safe_stem = _validate_stem_name(stem)
+        out = root / f"{safe_stem}.wav"
         result = generate_stem(
             prompt=f"{style} {stem}: {prompt}",
             duration_sec=4.0,
