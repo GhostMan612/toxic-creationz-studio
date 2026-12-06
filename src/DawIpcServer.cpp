@@ -707,8 +707,15 @@ juce::String DawIpcServer::enqueueAndWaitForMessageThread (const juce::String& r
                 timeoutMs = 30000;
             else if (reqMethod == "game.forge_sfx_batch" || reqMethod == "audio.export_seamless_loop"
                      || reqMethod == "game.export_adaptive_stems" || reqMethod == "game.process_vox_barks"
-                     || reqMethod == "game.export_godot_pack" || reqMethod == "midi.generate_song_arrangement")
+                     || reqMethod == "game.export_godot_pack" || reqMethod == "midi.generate_song_arrangement"
+                     || reqMethod == "mixcd.render_blend")
                 timeoutMs = 30000;
+            // Recon 6 (Q-07 Step 1, coordinator completion): the two analyze
+            // legs were still at 2.5 s while the Python budget table already
+            // granted them 15 s — the server errored before the client budget
+            // ever mattered. 15 s here matches mcp/mcp_guards.py.
+            else if (reqMethod == "audio.analyze_vo_specs" || reqMethod == "audio.analyze_fx_chain")
+                timeoutMs = 15000;
         }
     }
 
