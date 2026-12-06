@@ -4288,7 +4288,9 @@ int MainComponent::runHeadlessSmokeTest()
         forgeParams->setProperty ("category", "ui_click");
         forgeParams->setProperty ("count", 2);
         forgeParams->setProperty ("seed", 99);
-        forgeParams->setProperty ("output_dir", forgeDir.getChildFile ("rpc").getFullPathName());
+        // No explicit output_dir: recon6 Q-02 refuses a caller-chosen dir
+        // outside the project/Takes roots, so the handler defaults to the
+        // session Takes/SfxForge dir (an allowed root).
         forgeParams->setProperty ("prefix", "rpc_click");
         forgeParams->setProperty ("duration_sec", 0.2);
         forgeParams->setProperty ("peak_db", -1.0);
@@ -4309,6 +4311,12 @@ int MainComponent::runHeadlessSmokeTest()
             std::cerr << "[SMOKE_TEST] FAIL: WO-023 game.forge_sfx_batch RPC round-trip failed" << std::endl;
             return 1;
         }
+
+        // The RPC batch wrote under Takes/SfxForge (the handler default),
+        // not under forgeDir — clean it up from the returned path.
+        const juce::String rpcOutDir = rpcParsed["result"]["output_dir"].toString();
+        if (rpcOutDir.isNotEmpty())
+            juce::File (rpcOutDir).deleteRecursively();
 
         forgeDir.deleteRecursively();
         std::cout << "[SMOKE_TEST] WO-023 procedural SFX forge & seamless loop renderer PASS" << std::endl;
