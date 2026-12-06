@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iostream>
 #include <vector>
 
 namespace
@@ -741,6 +742,13 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
 
     if (outcome != MixdownExporter::RenderOutcome::succeeded || bouncedFile == juce::File())
     {
+        // Diagnostic (recon6 round 3): the WO-008 smoke block only reports
+        // "returned false" — the outcome enum is what distinguishes a
+        // refused render (editedDuringRender) from a worker failure
+        // (failed), a cancel, or an empty output file. Keep this line.
+        std::cerr << "[WaveformEditor] bounce-to-take wait outcome=" << static_cast<int> (outcome)
+                  << " (0=succeeded, 1=failed, 2=cancelled, 3=timedOut, 4=busy, 5=editedDuringRender)"
+                  << " bouncedFile=" << (bouncedFile == juce::File() ? "empty" : "set") << std::endl;
         if (bouncedFile != juce::File())
             bouncedFile.deleteFile();
 

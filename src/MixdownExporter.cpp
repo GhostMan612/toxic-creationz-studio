@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iostream>
 #include <memory>
 
 //==============================================================================
@@ -201,7 +202,21 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
     // and takes precedence over `cancelled` — an edit move means the output
     // is stale no matter why the wait stopped.
     if (hasEpoch && (editChanged || options.getEditEpoch().movedSince (epochBefore)))
+    {
+        // Diagnostic (recon6 round 3): WO-008 still fails on Windows CI
+        // after the movedSince() fix — log the epoch values so the next run
+        // shows HOW it moved (undo time? action count?) instead of just
+        // that it did. Keep this line: a refused render is rare and the
+        // values are the only way to tell a real edit from a fingerprint
+        // artefact without re-running CI.
+        const auto epochAfter = options.getEditEpoch();
+        std::cerr << "[MixdownExporter] render refused: edit moved during render (undoTimeMs "
+                  << epochBefore.undoTime.toMilliseconds() << " -> " << epochAfter.undoTime.toMilliseconds()
+                  << ", actions " << epochBefore.numActionsInCurrentTransaction << " -> "
+                  << epochAfter.numActionsInCurrentTransaction << ", editChanged=" << (editChanged ? "true" : "false")
+                  << ")" << std::endl;
         return RenderOutcome::editedDuringRender;
+    }
 
     if (cancelRequested.load (std::memory_order_relaxed))
         return RenderOutcome::cancelled;
@@ -210,7 +225,10 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
     // removes a signalled job without running it). That is a failure, not
     // a success — never report `succeeded` for a job that never finished.
     if (! job.hasFinished())
+    {
+        std::cerr << "[MixdownExporter] render failed: pool job gone without finishing" << std::endl;
         return RenderOutcome::failed;
+    }
 
     return RenderOutcome::succeeded;
 }
