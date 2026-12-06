@@ -154,3 +154,11 @@ Corrections, verified in code: C1 — Pack 6 mislabels JUCE/Tracktion as AGPLv3;
 Decisions for Glenn: D2 root LICENSE for TCS (MIT? GPL? LicenseRef-Proprietary?) — Pack 8's root layout is the shape; D7 JUCE/Tracktion commercial license — record it or confirm GPL compliance (revenue thresholds, license keys). No record visible in the repo; do NOT assume Glenn lacks one — it is unverified; D3 Pack 9 gate adoption order + SHA re-pinning (workflow-file changes are token-blocked for this VM: draft-from-here, Glenn applies it).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/oss-licensing-compliance-sbom-master-handbook-notes.md` on Phoenix's side.
+
+## v1.1 (5 Dec 2026) — Patched
+
+- `oss_licensing_compliance_sbom_complete_masterbook_v1_1.pdf` — OSS Licensing, Commercial Compliance & SBOM Governance Complete 10-Pack Masterbook (v1.1 Patched), 12 pp A4. Exactly 4 change sites, all in Packs 6 and 9; everything else text-identical to v1.
+
+Corrections vs v1: **C1 FIXED** — Pack 6 now correctly labels JUCE/Tracktion as GPLv3 (not AGPLv3) in both the table and the dual-license callout ("GPLv3 (not AGPLv3—no SaaS network-use trigger)"). **C2 PARTIALLY FIXED** — Pack 9's workflow now has `on: [pull_request, push]` and all three actions as `<40-char-commit-sha>` placeholders with "(never @v4/@v0/@master!)" warnings, but a placeholder is not a pin and it still lacks `name:`, `permissions:`, and step names — the lens must resolve real SHAs before the gate lands (D11). **C5 PARTIALLY FIXED** — the hard-block tier now reads "Fails PR (exempt own GPL-3.0 on GPLv3-by-design repos)", but as a parenthetical, not a worked policy, and Pack 10's decoder row and Golden Rule 9 still read as unconditional "block GPL-*" (D12). **C3 STILL WRONG** — `scanners: "license"` + `severity: "HIGH,CRITICAL"` retained verbatim. Minor wording loss in v1.1: "and license keys" dropped from the tracking sentence — TCS keeps license-key tracking anyway (D7).
+
+Lens: DELTA TRACK, not a full re-audit.
