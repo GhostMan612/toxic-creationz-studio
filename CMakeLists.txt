@@ -12,6 +12,9 @@ option(TCS_ENABLE_DESKTOP_VST3 "Enable desktop VST3 plugin hosting" ON)
 option(TCS_BUILD_DESKTOP_APP "Build desktop GUI DAW executable" ON)
 option(TCS_BUILD_CORE_ISOLATION_CHECK "Build headless/no-VST3 core boundary verification library" ON)
 option(TCS_ENABLE_ASAN "Instrument MSVC builds with AddressSanitizer" OFF)
+option(TCS_BUILD_TESTS "Build the headless Catch2 test suite (tcs_tests)" ON)
+option(TCS_ENABLE_TSAN "Instrument Clang test builds with ThreadSanitizer" OFF)
+option(TCS_ENABLE_UBSAN "Instrument Clang test builds with UndefinedBehaviorSanitizer" OFF)
 
 if(ANDROID)
     set(TCS_ENABLE_DESKTOP_VST3 OFF CACHE BOOL "Android uses Oboe, not desktop VST3" FORCE)
@@ -60,6 +63,40 @@ else()
     set(TCS_PLATFORM_COMPILE_OPTIONS -Wall -Wextra)
     if(UNIX)
         list(APPEND TCS_PLATFORM_COMPILE_OPTIONS -fPIC)
+    endif()
+endif()
+
+#-------------------------------------------------------------------------------
+# Host sanitizers for the test target (recon-6 QA-P / O-m4). TSan and UBSan
+# are Clang-only; the MSVC ASan job is Windows-only — do not claim
+# otherwise. TSan/UBSan are mutually exclusive with ASan: the runtimes
+# cannot be combined in one link. The flags apply to the tcs_tests target
+# only (see section 6): the 17 rack plugins are header-only, so their
+# applyToBuffer() bodies compile into the test TU and ARE instrumented;
+# tcs_core itself is not re-instrumented. The CI-run leg (a
+# linux-sanitizers job in cross-platform-build.yml) is NOT added here —
+# workflow files are outside this change; the options exist so the job can
+# enable them when it lands.
+#-------------------------------------------------------------------------------
+set(TCS_TEST_SANITIZER_COMPILE_OPTIONS "")
+set(TCS_TEST_SANITIZER_LINK_OPTIONS "")
+if(TCS_ENABLE_TSAN OR TCS_ENABLE_UBSAN)
+    if(MSVC)
+        message(FATAL_ERROR "TCS_ENABLE_TSAN/TCS_ENABLE_UBSAN are Clang-only; use TCS_ENABLE_ASAN on MSVC")
+    endif()
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "TCS_ENABLE_TSAN/TCS_ENABLE_UBSAN require Clang (got ${CMAKE_CXX_COMPILER_ID})")
+    endif()
+    if(TCS_ENABLE_ASAN)
+        message(FATAL_ERROR "TCS_ENABLE_TSAN/TCS_ENABLE_UBSAN are mutually exclusive with TCS_ENABLE_ASAN")
+    endif()
+    if(TCS_ENABLE_TSAN)
+        list(APPEND TCS_TEST_SANITIZER_COMPILE_OPTIONS -fsanitize=thread)
+        list(APPEND TCS_TEST_SANITIZER_LINK_OPTIONS -fsanitize=thread)
+    endif()
+    if(TCS_ENABLE_UBSAN)
+        list(APPEND TCS_TEST_SANITIZER_COMPILE_OPTIONS -fsanitize=undefined -fno-sanitize-recover=all)
+        list(APPEND TCS_TEST_SANITIZER_LINK_OPTIONS -fsanitize=undefined -fno-sanitize-recover=all)
     endif()
 endif()
 
@@ -366,4 +403,105 @@ if(TCS_BUILD_DESKTOP_APP)
     if(TCS_LINUX_DEPS_FOUND)
         target_link_libraries(AIDAW PRIVATE PkgConfig::TCS_LINUX_DEPS)
     endif()
+endif()
+
+#-------------------------------------------------------------------------------
+# 6. Headless Catch2 test suite (recon-6 batch B-TESTS-A: QA-B C-06, QA-E
+#    A-03/A-04, A-M2 D-N2/A-02, QA-O C-02, QA-P O-m4).
+#
+#    LAYOUT DECISION (item 1 vs item 5): ONE target, tcs_tests, hosts both
+#    halves. The Catch2 seeded tests and the DSP/alloc/suspend tests share
+#    the same heavy fixture (headless Engine + Edit + 17 plugin
+#    registrations) and the same tcs_core/tracktion link; a second target
+#    would duplicate both the fixture and that link. The DSP half lives in
+#    tests/TcsDspTests.cpp inside this one binary.
+#
+#    FRAMEWORK CHOICE (QA §7 #2, Glenn's decision): Catch2, per spec S-5.
+#    If Glenn picks another framework, the target wiring below changes but
+#    the test content does not.
+#
+#    CI STATUS: the windows-build.yml job builds every target, so it
+#    compiles tcs_tests — but NO workflow runs it yet (no ctest step, and
+#    cross-platform-build.yml builds only tcs_core_isolation + AIDAW).
+#    Execution in CI needs a workflow change, which is outside this batch.
+#    FetchContent below runs at configure time on ALL THREE CI legs, even
+#    the ones that never build tcs_tests: this repo had no FetchContent
+#    usage before, so this adds a network fetch to every CI configure.
+#-------------------------------------------------------------------------------
+if(TCS_BUILD_TESTS AND NOT ANDROID)
+    if(NOT TCS_BUILD_CORE_ISOLATION_CHECK)
+        message(FATAL_ERROR "TCS_BUILD_TESTS requires TCS_BUILD_CORE_ISOLATION_CHECK (tcs_tests links tcs_core_isolation)")
+    endif()
+
+    include(FetchContent)
+
+    # Catch2 via FetchContent, pinned to the exact commit — not the tag
+    # name — so a moved tag cannot change what CI builds. Verified live
+    # 6 Dec 2026 (GitHub API + `git ls-remote` cross-check):
+    #   tag v3.9.1, tag object dfc2dff8d70d083c60c1c6986030e5389a867a93,
+    #   commit 644821ce28cb25d7992a4d0375b1d83214392592, signature valid.
+    FetchContent_Declare(
+        Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG 644821ce28cb25d7992a4d0375b1d83214392592 # Catch2 v3.9.1
+    )
+    FetchContent_MakeAvailable(Catch2)
+
+    enable_testing()
+
+    add_executable(tcs_tests
+        tests/TcsTestMain.cpp
+        tests/TcsTests.cpp
+        tests/TcsDspTests.cpp
+        # GhostBrain/GhostKnowledge are desktop-only sources (AIDAW
+        # target); compiling them into this target too is intentional —
+        # same as CoreIsolationCheck.cpp in tcs_core_isolation and AIDAW.
+        # They are already in TCS_OWN_CXX_SOURCES via AIDAW, so the sync
+        # test in mcp/test_mcp_server.py is unaffected.
+        src/GhostBrain.cpp
+        src/GhostKnowledge.cpp
+    )
+
+    # Test sources live in tests/, not src/, so they never enter
+    # TCS_OWN_CXX_SOURCES and never trip the sync test — but they still
+    # get the repo's warnings-as-errors treatment (see below).
+    target_include_directories(tcs_tests PRIVATE src)
+    target_compile_options(tcs_tests PRIVATE
+        ${TCS_PLATFORM_COMPILE_OPTIONS}
+        ${TCS_TEST_SANITIZER_COMPILE_OPTIONS}
+    )
+    target_link_options(tcs_tests PRIVATE ${TCS_TEST_SANITIZER_LINK_OPTIONS})
+
+    # Compile definitions must match tcs_core (section 3): JUCE classes
+    # whose definitions depend on these macros (notably MessageManager
+    # via JUCE_MODAL_LOOPS_PERMITTED) would otherwise be ODR violations
+    # across the tcs_core / tcs_tests boundary.
+    target_compile_definitions(tcs_tests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_PLUGINHOST_VST3=0
+        TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
+        TCS_ENABLE_DESKTOP_VST3=0
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        ${TCS_ANDROID_OBOE_DEFINITIONS}
+    )
+
+    target_link_libraries(tcs_tests PRIVATE
+        tcs_core_isolation
+        Catch2::Catch2
+        juce::juce_gui_basics
+    )
+
+    # Warnings are errors in the test TUs too, mirroring the
+    # TCS_OWN_CXX_SOURCES rule (MSVC gets /WX target-wide via
+    # TCS_PLATFORM_COMPILE_OPTIONS; GCC/Clang get -Werror per file).
+    if(NOT MSVC)
+        set_source_files_properties(
+            tests/TcsTestMain.cpp tests/TcsTests.cpp tests/TcsDspTests.cpp
+            PROPERTIES COMPILE_OPTIONS -Werror)
+    endif()
+
+    list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+    include(Catch)
+    catch_discover_tests(tcs_tests)
 endif()
