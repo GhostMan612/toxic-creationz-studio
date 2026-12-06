@@ -4326,7 +4326,14 @@ int MainComponent::runHeadlessSmokeTest()
     // WO-024: Game Audio & Asset Forge Suite
     //===========================================================================
     {
-        const auto packDir = tempDir.getChildFile ("tcs_wo024_smoke");
+        // Recon6 Q-02: game.export_godot_pack is an RPC export, so its
+        // output_dir must stay under the project dir or the session Takes
+        // dir — the shared SmokeFixtures dir is outside both (the live
+        // project at this point is the WO-021/022 session in
+        // tcs_wo021_smoke). Nest the pack under the current project dir,
+        // an allowed root; the guard is unchanged. Same class of fix as
+        // WO-023 (round 3), which dropped its caller-chosen temp dir.
+        const auto packDir = app.currentEditFile.getParentDirectory().getChildFile ("tcs_wo024_smoke");
         packDir.deleteRecursively();
         packDir.createDirectory();
         app.edit->ensureNumberOfAudioTracks (3);
