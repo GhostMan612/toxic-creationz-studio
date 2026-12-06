@@ -2899,7 +2899,7 @@ class Recon6PyHardATests(unittest.TestCase):
             patch.dict(srv.RPC_BUDGETS, {"ghost.ask": 0.05}),
             patch.object(asyncio, "open_connection", new=_fake_open_slow),
         ):
-            with self.assertRaises(TimeoutError):
+            with self.assertRaises(asyncio.TimeoutError):
                 asyncio.run(srv.send_daw_rpc("ghost.ask", {"question": "hi"}))
         self.assertLess(time.monotonic() - started, 5.0)
 
@@ -2916,7 +2916,7 @@ class Recon6PyHardATests(unittest.TestCase):
             patch.object(asyncio, "open_connection", new=_blackhole),
             patch.object(srv, "RPC_CONNECT_TIMEOUT", 0.05),
         ):
-            with self.assertRaises(TimeoutError):
+            with self.assertRaises(asyncio.TimeoutError):
                 asyncio.run(srv.send_daw_rpc("daw.get_state"))
         self.assertLess(time.monotonic() - started, 5.0)
 
@@ -2926,7 +2926,7 @@ class Recon6PyHardATests(unittest.TestCase):
         srv = _load_daw_mcp_server()
         holder: list = []
         started = time.monotonic()
-        with self.assertRaises(TimeoutError):
+        with self.assertRaises(asyncio.TimeoutError):
             # 0.5 s of "work" against a 0.2 s budget: the wait times out
             # promptly. (asyncio.run still waits for the worker thread to
             # finish at loop shutdown, so the bound allows for that.)
