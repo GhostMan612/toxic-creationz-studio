@@ -2779,7 +2779,11 @@ class _FakePopen:
         self.pid = 4242
         self._poll_index = 0
         self.wait_calls: list[float | None] = []
+        self.kill_calls: list[bool] = []
         type(self).instances.append(self)
+
+    def kill(self) -> None:
+        self.kill_calls.append(True)
 
     def poll(self) -> int | None:
         results = type(self).poll_results
@@ -2875,10 +2879,14 @@ class Recon6PyHardATests(unittest.TestCase):
         async def _fake_open(host: str, port: int):
             return (_FakeRpcReader(line), writer)
 
-        with patch.object(asyncio, "open_connection", new=_fake_open):
+        with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_TOKEN": "test-token-123"}),
+            patch.object(asyncio, "open_connection", new=_fake_open),
+        ):
             res = asyncio.run(srv.send_daw_rpc("ghost.ask", {"question": "hi"}))
         self.assertEqual(res, {"answer": "hi"})
-        sent = json.loads(writer.written[0].decode("utf-8"))
+        # written[0] is the Q-01 auth frame; the RPC payload is the last frame.
+        sent = json.loads(writer.written[-1].decode("utf-8"))
         self.assertEqual(sent["method"], "ghost.ask")
 
         # A slow reply is cut off by the table budget for the method.
@@ -2887,6 +2895,7 @@ class Recon6PyHardATests(unittest.TestCase):
 
         started = time.monotonic()
         with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_TOKEN": "test-token-123"}),
             patch.dict(srv.RPC_BUDGETS, {"ghost.ask": 0.05}),
             patch.object(asyncio, "open_connection", new=_fake_open_slow),
         ):
@@ -2903,6 +2912,7 @@ class Recon6PyHardATests(unittest.TestCase):
 
         started = time.monotonic()
         with (
+            patch.dict(os.environ, {"TCS_DAW_IPC_TOKEN": "test-token-123"}),
             patch.object(asyncio, "open_connection", new=_blackhole),
             patch.object(srv, "RPC_CONNECT_TIMEOUT", 0.05),
         ):
@@ -2944,6 +2954,7 @@ class Recon6PyHardATests(unittest.TestCase):
 
     # -- P-09 / M-B3: Demucs child kill ----------------------------------
 
+    @unittest.skipUnless(os.name == "posix", "killpg exists only on POSIX")
     def test_demucs_cancel_kills_process_group_with_scrubbed_env(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "stems"
@@ -2987,6 +2998,7 @@ class Recon6PyHardATests(unittest.TestCase):
             self.assertEqual(set(stems), {"drums", "bass", "vocals", "other"})
             self.assertTrue(_FakePopen.instances[-1].kwargs["start_new_session"])
 
+    @unittest.skipUnless(os.name == "posix", "killpg exists only on POSIX")
     def test_demucs_timeout_kills_process_group(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "stems"
@@ -3001,6 +3013,20 @@ class Recon6PyHardATests(unittest.TestCase):
             self.assertIsNone(stems)
             self.assertIn("timed out", reason)
             mock_killpg.assert_called_once_with(777, signal.SIGKILL)
+
+    def test_kill_process_group_falls_back_to_proc_kill_without_killpg(self) -> None:
+        """M-B3: on a non-POSIX host the group kill degrades to proc.kill().
+
+        Runs everywhere by patching os.name to "nt" for one direct call, so
+        Windows CI covers the fallback branch the two POSIX tests skip.
+        """
+        import ai_audio_worker
+
+        proc = _FakePopen(["demucs"])
+        with patch("ai_audio_worker.os.name", "nt"):
+            ai_audio_worker._kill_process_group(proc)
+        self.assertEqual(proc.kill_calls, [True])
+        self.assertEqual(proc.wait_calls, [10])
 
     def test_offline_splitter_stops_on_stop_event(self) -> None:
         from ai_audio_worker import separate_stems
