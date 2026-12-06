@@ -93,8 +93,7 @@ MixdownExporter::EditEpoch MixdownExporter::captureEditEpoch (te::Edit& edit)
 {
     auto& um = edit.getUndoManager();
     return { um.getTimeOfUndoTransaction(),
-             um.getNumActionsInCurrentTransaction(),
-             um.getCurrentTransactionName() };
+             um.getNumActionsInCurrentTransaction() };
 }
 
 MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
@@ -176,7 +175,10 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
         pollProgress();
 
         // A-02: an edit landing during this slice invalidates the render.
-        if (hasEpoch && ! editChanged && options.getEditEpoch() != epochBefore)
+        // movedSince() is directional: a count that dropped to 0 is the
+        // Tracktion coalescing timer's bare beginNewTransaction(), not an
+        // edit (see EditEpoch in MixdownExporter.h).
+        if (hasEpoch && ! editChanged && options.getEditEpoch().movedSince (epochBefore))
         {
             editChanged = true;
             cancelRequested.store (true, std::memory_order_relaxed);
@@ -198,7 +200,7 @@ MixdownExporter::RenderOutcome MixdownExporter::waitForPoolJob (LambdaJob& job,
     // in-loop check, or as the job finished) still invalidates the output,
     // and takes precedence over `cancelled` — an edit move means the output
     // is stale no matter why the wait stopped.
-    if (hasEpoch && (editChanged || options.getEditEpoch() != epochBefore))
+    if (hasEpoch && (editChanged || options.getEditEpoch().movedSince (epochBefore)))
         return RenderOutcome::editedDuringRender;
 
     if (cancelRequested.load (std::memory_order_relaxed))

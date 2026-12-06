@@ -35,11 +35,22 @@ public:
     };
 
     /** Edit-generation epoch (A-02): a fingerprint of the Edit's undo state.
-        Two fingerprints are equal only if no undoable mutation, undo or redo
-        landed between the readings. It is a composite because JUCE's
-        UndoManager exposes no transaction counter: the undo time alone
-        could collide within one millisecond, so the open transaction's
-        action count and name disambiguate it. Residual hole (accepted): an
+        Two readings are compared with movedSince(), not with ==: the
+        comparison is DIRECTIONAL on purpose. JUCE's
+        getNumActionsInCurrentTransaction() returns 0 while a new transaction
+        is pending (pinned JUCE d60b7a7, juce_UndoManager.cpp:369-376 — the
+        count is the current set's size only when !newTransaction), and
+        Tracktion's Edit arms a 350 ms coalescing timer on every Edit change
+        that calls a bare beginNewTransaction() with no following action
+        (pinned Tracktion c629312, tracktion_Edit.cpp:40-60). A bare begin
+        therefore flips the action count N -> 0 with the undo time unchanged
+        — it is not an edit, and must not read as one. A real mutation always
+        either creates a new transaction set (the undo time moves) or appends
+        an action to the open one (the count grows); only those two moves
+        count. The transaction name is deliberately NOT part of the epoch:
+        with an empty undo history a bare begin also flips the name (JUCE
+        returns the pending name when no set exists), so comparing it would
+        re-introduce the same false positive. Residual hole (accepted): an
         edit that is undone again inside the same render restores the exact
         fingerprint — but it also restores the exact Edit state, so the
         render's input is unchanged in the end. */
@@ -47,20 +58,21 @@ public:
     {
         juce::Time undoTime;
         int numActionsInCurrentTransaction = 0;
-        juce::String currentTransactionName;
 
-        bool operator== (const EditEpoch& other) const
+        /** True if an undoable Edit mutation landed between `earlier`
+            (captured first) and this reading. Only a moved undo time or a
+            grown action count counts; a count that DROPPED to 0 is the
+            Tracktion coalescing timer's bare beginNewTransaction(), not an
+            edit (see the struct comment). */
+        bool movedSince (const EditEpoch& earlier) const
         {
-            return undoTime == other.undoTime
-                && numActionsInCurrentTransaction == other.numActionsInCurrentTransaction
-                && currentTransactionName == other.currentTransactionName;
+            return undoTime != earlier.undoTime
+                || numActionsInCurrentTransaction > earlier.numActionsInCurrentTransaction;
         }
-
-        bool operator!= (const EditEpoch& other) const { return ! (*this == other); }
     };
 
     /** Captures the current EditEpoch for an Edit (undo time + open
-        transaction action count + name). Cheap and message-thread-only. */
+        transaction action count). Cheap and message-thread-only. */
     static EditEpoch captureEditEpoch (te::Edit& edit);
     enum class RenderOutcome
     {
