@@ -67,7 +67,12 @@ _PER_OP_TIMEOUT_SECONDS = 8.0
 # in-process per MCP server process. No breaker was built in C++ GhostBrain
 # in this PR; if Glenn wants the breaker in GhostBrain instead (or as well),
 # that is a separate, C++-side change.
-OLLAMA_MAX_ATTEMPTS = 3
+# Glenn's rule of 2 (M-D10): at most 2 network attempts per route_chat
+# operation, total. A standalone Ollama leg therefore gets 2 attempts
+# (initial + 1 retry); when the Ollama leg runs as the fallback after a
+# cloud attempt, it gets 1 — the cloud leg already spent the other one
+# (see route_chat below, which passes max_attempts=1 on that path).
+OLLAMA_MAX_ATTEMPTS = 2
 _RETRY_BASE_SECONDS = 0.25
 OLLAMA_BREAKER_FAILURES = 5
 OLLAMA_BREAKER_OPEN_SECONDS = 30.0
@@ -448,22 +453,24 @@ def _retry_delay(attempt: int) -> float:
     return random.uniform(0.0, _RETRY_BASE_SECONDS * (2 ** attempt))
 
 
-def _ollama_chat_with_retry(url: str, model: str, prompt: str, opener: Any) -> str:
+def _ollama_chat_with_retry(url: str, model: str, prompt: str, opener: Any,
+                            max_attempts: int = OLLAMA_MAX_ATTEMPTS) -> str:
     """Ollama leg with retry (P-17). Transport errors only (OSError/URLError).
 
-    Retry budget vs the overall ladder (M-D10): the Ollama leg retries up to
-    OLLAMA_MAX_ATTEMPTS times TOTAL including the first attempt (3), and the
-    cloud->Ollama ladder does not re-enter it — a cloud failure falls back to
-    the Ollama leg once, and that leg's own 3-attempt budget is the whole
-    budget. There is no second ladder pass and no cloud-leg retry.
+    Retry budget vs the overall ladder (M-D10, Glenn's rule of 2): at most
+    2 network attempts per route_chat operation, TOTAL. max_attempts is the
+    Ollama leg's own cap: 2 for a standalone Ollama call, 1 when the leg
+    runs as the fallback after a cloud attempt (route_chat passes 1 there —
+    the cloud leg already spent one attempt). There is no second ladder
+    pass and no cloud-leg retry.
     """
     last_exc: Exception | None = None
-    for attempt in range(OLLAMA_MAX_ATTEMPTS):
+    for attempt in range(max_attempts):
         try:
             text = _chat(url, model, "", prompt, opener, OLLAMA_TOTAL_TIMEOUT_SECONDS)
         except (OSError, urllib.error.URLError) as exc:
             last_exc = exc
-            if attempt + 1 < OLLAMA_MAX_ATTEMPTS:
+            if attempt + 1 < max_attempts:
                 time.sleep(_retry_delay(attempt))
                 continue
             raise
@@ -478,6 +485,7 @@ def _route_ollama_or_local(
     cfg: dict[str, Any],
     opener: Any,
     cloud_reason: str | None = None,
+    max_attempts: int = OLLAMA_MAX_ATTEMPTS,
 ) -> dict[str, str | None]:
     """Ollama leg (retry + breaker), then the deterministic local fallback."""
     url, model = _endpoint(cfg, "ollama")
@@ -486,7 +494,7 @@ def _route_ollama_or_local(
                 "model_used": "deterministic",
                 "fallback_reason": cloud_reason or "ollama_circuit_open"}
     try:
-        text = _ollama_chat_with_retry(url, model, prompt, opener)
+        text = _ollama_chat_with_retry(url, model, prompt, opener, max_attempts)
     except (OSError, urllib.error.URLError, ValueError, KeyError) as exc:
         _record_ollama_failure()
         return {"text": local_answer(prompt), "provider_used": "local-fallback",
@@ -537,5 +545,10 @@ def route_chat(
         return {"text": text, "provider_used": provider, "model_used": model,
                 "fallback_reason": None}
     except (OSError, urllib.error.URLError, ValueError, KeyError) as exc:
+        # M-D10: the cloud leg already spent 1 of the 2-attempt budget, so
+        # the Ollama fallback gets exactly 1 attempt here. (The unsafe-URL
+        # and no-key paths above made no cloud attempt, so they keep the
+        # default 2.)
         return _route_ollama_or_local(prompt, cfg, opener,
-                                      cloud_reason=type(exc).__name__)
+                                      cloud_reason=type(exc).__name__,
+                                      max_attempts=1)

@@ -2317,7 +2317,7 @@ class McpWorkerTests(unittest.TestCase):
         finally:
             llm_router.reset_ollama_breaker()
 
-    def test_recon6_ollama_retries_three_attempts(self) -> None:
+    def test_recon6_ollama_retries_two_attempts(self) -> None:
         import llm_router
         import urllib.error
 
@@ -2325,9 +2325,9 @@ class McpWorkerTests(unittest.TestCase):
 
         def _opener(request, timeout):
             calls.append(request.full_url)
-            if len(calls) < 3:
+            if len(calls) < 2:
                 raise urllib.error.URLError("flaky")
-            return self._recon6_json_response("third try wins")
+            return self._recon6_json_response("second try wins")
 
         try:
             with patch.object(llm_router, "_RETRY_BASE_SECONDS", 0.0):
@@ -2337,8 +2337,8 @@ class McpWorkerTests(unittest.TestCase):
                         {"routing_mode": "local_only", "provider": "ollama"},
                         str(Path(tmp) / "none.json"), _opener)
             self.assertEqual(result["provider_used"], "ollama")
-            self.assertEqual(result["text"], "third try wins")
-            self.assertEqual(len(calls), 3)
+            self.assertEqual(result["text"], "second try wins")
+            self.assertEqual(len(calls), 2)
         finally:
             llm_router.reset_ollama_breaker()
 
@@ -2362,12 +2362,12 @@ class McpWorkerTests(unittest.TestCase):
                         result = llm_router.route_chat(
                             "hello", "fast", settings, cfg_file, _opener)
                         self.assertEqual(result["provider_used"], "local-fallback")
-                    self.assertEqual(len(calls), 5 * 3)  # 3 attempts per failure
+                    self.assertEqual(len(calls), 5 * 2)  # 2 attempts per failure
                     result = llm_router.route_chat(
                         "hello", "fast", settings, cfg_file, _opener)
                     self.assertEqual(result["provider_used"], "local-fallback")
                     self.assertEqual(result["fallback_reason"], "ollama_circuit_open")
-                    self.assertEqual(len(calls), 5 * 3)  # short-circuited: no new calls
+                    self.assertEqual(len(calls), 5 * 2)  # short-circuited: no new calls
         finally:
             llm_router.reset_ollama_breaker()
 
