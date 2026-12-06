@@ -6321,7 +6321,10 @@ public:
         {
             if (auto* mc = dynamic_cast<MainComponent*> (mainWindow->getContentComponent()))
             {
-                mc->guardUnsavedChanges ([this] (bool proceed)
+                // NOTE: no `this` capture — quit() is JUCEApplication::quit(),
+                // a static, so a [this] capture trips Clang
+                // -Wunused-lambda-capture under -Werror (macOS CI).
+                mc->guardUnsavedChanges ([] (bool proceed)
                 {
                     if (proceed)
                         quit();
