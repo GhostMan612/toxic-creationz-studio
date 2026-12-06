@@ -1152,9 +1152,15 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
     {
         const juce::String action = params.getProperty ("action", "").toString().toLowerCase();
 
+        // T-13: tempo is Edit content, so a bpm change gets its own undo
+        // transaction (this is the `tempo` handler — there is no separate
+        // tempo method; tempo arrives here via transport.control). Position,
+        // loop, click and count-in below are transient live/transport state,
+        // not undoable content, and stay transaction-free on purpose.
         if (params.hasProperty ("bpm"))
         {
             const double newBpm = juce::jlimit (40.0, 240.0, static_cast<double> (params["bpm"]));
+            edit->getUndoManager().beginNewTransaction ("MCP Set Tempo");
             edit->tempoSequence.getTempo (0)->setBpm (newBpm);
         }
 
@@ -1348,6 +1354,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         MixdownExporter::RenderOptions ipcBounceOptions;
         ipcBounceOptions.timeoutMs = 30000;
 
+        // T-13: the undo transaction lives inside applyBounceToTakeDsp
+        // ("Bounce Audio Take"); the render itself mutates no Edit state.
         if (! WaveformEditorComponent::applyBounceToTakeDsp (
                 *edit, target->itemID, op, n0, n1,
                 takesDir,
@@ -1594,6 +1602,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         // Audit A-m3: the mixdown renders on the shared pool with a 30 s
         // wait while the message loop pumps (UI stays live). On timeout or
         // job failure the same -32603 error shape is returned as before.
+        // T-13: intentionally transaction-free — render/file output only, no
+        // Edit mutation.
         MixdownExporter::RenderOptions ipcRenderOptions;
         ipcRenderOptions.timeoutMs = 30000;
         ipcRenderOptions.protectedFile = projectFile;
@@ -1642,6 +1652,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const bool importStem = static_cast<bool> (params.getProperty ("import_track", true));
 
         // Audit A-m3: see audio.export_wav above.
+        // T-13: the stem import transacts inside renderTrackStem ("Bounce
+        // Track to Stem"); the render itself mutates no Edit state.
         MixdownExporter::RenderOptions ipcStemOptions;
         ipcStemOptions.timeoutMs = 30000;
         ipcStemOptions.protectedFile = projectFile;
@@ -1834,6 +1846,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const juce::String fx  = params.getProperty ("effect", "reverb").toString().trim().toLowerCase();
         const float wetLevel   = static_cast<float> (static_cast<double> (params.getProperty ("wet_level", 0.35)));
 
+        // T-13: the undo transaction lives inside
+        // AutomationManager::configureFxSend ("Configure FX Send Bus").
         const auto fxRes = AutomationManager::configureFxSend (
             *edit, *tracks[trackIdx], busIdx, sendDb, fx, wetLevel);
 
@@ -1897,6 +1911,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const int maxVoices = juce::jlimit (1, 8,
             static_cast<int> (params.getProperty ("max_voices", 4)));
 
+        // T-13: the undo transaction lives inside the transcriber
+        // ("Transcribe Audio to MIDI" / "Transcribe Polyphonic Audio to MIDI").
         const auto res = polyphonic
             ? AudioToMidiTranscriber::transcribePolyphonicClipToMidi (
                   *edit, waveClipID, targetTrackIdx, maxVoices)
@@ -1964,6 +1980,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
 
         if (presetName.isNotEmpty())
         {
+            // T-13: the undo transaction lives inside
+            // PluginPresetManager::applyFactoryPreset ("Load Preset: ...").
             if (! PluginPresetManager::applyFactoryPreset (*targetPlugin, presetName))
                 return makeErrorResponse (id, -32602, "Unknown preset_name for plugin: " + presetName);
 
@@ -2489,15 +2507,18 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             const float desiredGain  = targetLufs - measuredLufsDb;
             const float peakCapGain  = headroomDb - measuredPeakDb;
             const float safeApplied  = juce::jlimit (minGainDb, maxGainDb, std::min (desiredGain, peakCapGain));
-            juce::ignoreUnused (curVolDb);
 
-            vol->setVolumeDb (safeApplied);
+            // F-01: safeApplied is a gain DELTA, not an absolute volume: the
+            // track keeps its current level and moves by the delta.
+            vol->setVolumeDb (curVolDb + safeApplied);
 
             auto* tObj = new juce::DynamicObject();
             tObj->setProperty ("track_index", i);
             tObj->setProperty ("name", track->getName());
             tObj->setProperty ("measured_db", measuredLufsDb);
             tObj->setProperty ("applied_db", safeApplied);
+            tObj->setProperty ("previous_db", curVolDb);
+            tObj->setProperty ("new_db", curVolDb + safeApplied);
             adjustedArr.add (juce::var (tObj));
         }
 
@@ -2761,6 +2782,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         {
             const int laneIdx = static_cast<int> (params.getProperty ("lane_index", 0));
             const int takeIdx = static_cast<int> (params.getProperty ("take_index", -1));
+            // T-13: the undo transaction lives inside
+            // RecordingManager::selectActiveTake ("Select Active Take").
             if (! RecordingManager::selectActiveTake (*edit, *track, laneIdx, takeIdx))
                 return makeErrorResponse (id, -32602, "Invalid lane_index/take_index");
 
@@ -2787,6 +2810,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             if (! std::isfinite (startBeat) || ! std::isfinite (endBeat) || endBeat <= startBeat)
                 return makeErrorResponse (id, -32602, "Invalid start_beat/end_beat range");
 
+            // T-13: the undo transaction lives inside
+            // RecordingManager::flattenCompToClip ("Flatten Take Comp").
             const juce::File compFile = RecordingManager::flattenCompToClip (
                 *edit, *track, startBeat, endBeat, xfadeMs, laneIdx);
             if (! compFile.existsAsFile())
@@ -2949,6 +2974,9 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             outWav = dir.getNonexistentChildFile ("PunchRoll", ".wav", false);
         }
 
+        // T-13: the take import transacts inside
+        // RecordingManager::executePunchAndRollSplice via addRecordedTake
+        // ("Add Recorded Take"); the splice itself writes files only.
         const juce::File result = RecordingManager::executePunchAndRollSplice (
             *edit, *tracks[trackIdx], priorWav, newWav, punchSeconds, xfadeMs, outWav);
         if (! result.existsAsFile())
@@ -3148,6 +3176,9 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             {
                 const double endBeat = edit->tempoSequence
                     .toBeats (tracktion::TimePosition::fromSeconds (durationSec)).inBeats();
+                // T-13: the optional import transacts inside
+                // RecordingManager::addRecordedTake ("Add Recorded Take");
+                // the pure-render path touches no Edit state.
                 RecordingManager::addRecordedTake (*edit, *tracks[importTrack], files.getFirst(),
                                                    0.0, endBeat);
                 if (onEditMutatedByRpc)
@@ -3194,6 +3225,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             static_cast<double> (params.getProperty ("target_lufs", -14.0)));
 
         // Audit A-m3: see audio.export_wav above (30 s pooled wait).
+        // T-13: intentionally transaction-free — render/file output only, no
+        // Edit mutation.
         MixdownExporter::RenderOptions ipcLoopOptions;
         ipcLoopOptions.timeoutMs = 30000;
         ipcLoopOptions.protectedFile = projectFile;
@@ -3237,6 +3270,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const double targetLufs = juce::jlimit (-40.0, -3.0,
             static_cast<double> (params.getProperty ("target_lufs", -14.0)));
 
+        // T-13: intentionally transaction-free — render/file output only, no
+        // Edit mutation.
         juce::Array<tcs::game::StemLayer> layers;
         const auto layersVar = params.getProperty ("layers", juce::var());
         if (auto* object = layersVar.getDynamicObject())
@@ -3326,6 +3361,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         if (inputs.isEmpty())
             return makeErrorResponse (id, -32602, "Missing input_files");
 
+        // T-13: intentionally transaction-free — render/file output only, no
+        // Edit mutation.
         juce::Array<juce::File> files;
         const int written = tcs::game::GameAssetExporter::processVoxBarkBatch (
             inputs, outDir, actor, action, targetLufs, &files);
@@ -3362,6 +3399,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const juce::File rootDir = safeDir.file;
         rootDir.createDirectory();
 
+        // T-13: intentionally transaction-free — reads WAVs on disk and
+        // writes a JSON manifest; no Edit mutation.
         juce::Array<tcs::game::ManifestAsset> assets;
         for (const auto* category : { "bgm", "sfx", "ambient", "vox" })
         {
@@ -3542,6 +3581,11 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             const auto biome = params.getProperty ("biome", "drowned_stars").toString().trim().toLowerCase();
             if (RpgSoundboardPlugin::parseBiome (biome) < 0)
                 return makeErrorResponse (id, -32602, "Unknown biome: " + biome);
+            // T-13: the scene change is Edit content (biome + automatable
+            // parameters). The board-creation path above already opened its
+            // own "Create RPG Soundboard" transaction; this one covers the
+            // scene mutation on an existing board.
+            edit->getUndoManager().beginNewTransaction ("MCP Set RPG Scene");
             board->setBiome (biome);
             const float mood = juce::jlimit (0.0f, 1.0f,
                 static_cast<float> (params.getProperty ("mood_intensity", 0.35)));
@@ -3569,6 +3613,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const int pad = RpgSoundboardPlugin::parseSfx (sfxName);
         const float velocity = juce::jlimit (0.0f, 1.0f,
             static_cast<float> (params.getProperty ("velocity", 0.9)));
+        // T-13: intentionally transaction-free — triggerPad writes lock-free
+        // atomics only, no Edit state.
         board->triggerPad (pad, velocity);
         auto* res = new juce::DynamicObject();
         res->setProperty ("sfx_name", RpgSoundboardPlugin::sfxNames()[pad]);
@@ -3600,6 +3646,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         auto* vocal = tracks[trackIdx]->pluginList.findFirstPluginOfType<VocalChannelPlugin>();
         if (vocal == nullptr)
             return makeErrorResponse (id, -32602, "No VocalChannelPlugin on track");
+        // T-13: the undo transaction lives inside
+        // PluginPresetManager::applyFactoryPreset ("Load Preset: ...").
         if (! PluginPresetManager::applyFactoryPreset (*vocal, preset))
             return makeErrorResponse (id, -32602, "Unknown vocal preset: " + preset);
 
@@ -3640,6 +3688,9 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         if (board == nullptr)
             return makeErrorResponse (id, -32002, "No RPG Soundboard on the Edit");
 
+        // T-13: the biome/mood change is Edit content (the optional voice
+        // preset below opens its own transaction inside applyFactoryPreset).
+        edit->getUndoManager().beginNewTransaction ("MCP Apply Encounter Cue");
         board->setBiome (biome);
         if (auto p = board->getAutomatableParameterByID ("moodIntensity"))
             p->setParameter (mood, juce::sendNotification);
@@ -3695,6 +3746,9 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         if (method == "ghost.set_proactive")
         {
             const bool enabled = static_cast<bool> (params.getProperty ("enabled", false));
+            // T-13: intentionally transaction-free — the flag is written with
+            // an explicit nullptr undo manager: it is UI preference state,
+            // not undoable Edit content, so there is no transaction to open.
             ghostState.setProperty ("proactive", enabled, nullptr);
             auto* res = new juce::DynamicObject();
             res->setProperty ("proactive_enabled", enabled);
@@ -3903,6 +3957,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             const bool enabled = static_cast<bool> (params.getProperty ("enabled", true));
             const double volumeDb = juce::jlimit (-60.0, 0.0,
                 static_cast<double> (params.getProperty ("volume_db", -18.0)));
+            // T-13: intentionally transaction-free — UiSoundService settings,
+            // not Edit state.
             service->setEnabled (enabled);
             service->setVolumeDb (volumeDb);
             auto* res = new juce::DynamicObject();
@@ -4185,6 +4241,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         }
         const double xfade = static_cast<double> (params.getProperty ("crossfade_sec", 4.0));
         const bool reorder = static_cast<bool> (params.getProperty ("harmonic_reorder", true));
+        // T-13: intentionally transaction-free — renders a WAV on disk; no
+        // Edit mutation.
         const auto blended = tcs::MixCdBlender::renderSeamlessMixCd (
             tracksIn, safeOut.file, xfade, reorder);
         if (! blended.success)
@@ -4261,6 +4319,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
     if (method == "recording.capture_retrospective")
     {
         const int trackIdx = static_cast<int> (params.getProperty ("track_index", -1));
+        // T-13: the undo transaction lives inside
+        // RecordingManager::commitRetrospectiveMidi ("Capture Retrospective MIDI").
         const int written = recordingManager.commitRetrospectiveMidi (*edit, trackIdx);
         if (written > 0 && onEditMutatedByRpc)
             onEditMutatedByRpc ("Captured " + juce::String (written) + " retrospective MIDI notes");
@@ -4273,6 +4333,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
     if (method == "mixer.apply_mastering")
     {
         const juce::String preset = params.getProperty ("preset", "Streaming -14 LUFS").toString();
+        // T-13: the undo transaction lives inside
+        // MixerComponent::applyMasteringPreset ("Apply Mastering Preset: ...").
         if (! MixerComponent::applyMasteringPreset (*edit, preset))
             return makeErrorResponse (id, -32602, "Unsupported mastering preset: " + preset);
 

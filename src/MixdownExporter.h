@@ -34,14 +34,43 @@ public:
         oggVorbis
     };
 
-    /** Outcome of a pooled render / bounce. */
+    /** Edit-generation epoch (A-02): a fingerprint of the Edit's undo state.
+        Two fingerprints are equal only if no undoable mutation, undo or redo
+        landed between the readings. It is a composite because JUCE's
+        UndoManager exposes no transaction counter: the undo time alone
+        could collide within one millisecond, so the open transaction's
+        action count and name disambiguate it. Residual hole (accepted): an
+        edit that is undone again inside the same render restores the exact
+        fingerprint — but it also restores the exact Edit state, so the
+        render's input is unchanged in the end. */
+    struct EditEpoch
+    {
+        juce::Time undoTime;
+        int numActionsInCurrentTransaction = 0;
+        juce::String currentTransactionName;
+
+        bool operator== (const EditEpoch& other) const
+        {
+            return undoTime == other.undoTime
+                && numActionsInCurrentTransaction == other.numActionsInCurrentTransaction
+                && currentTransactionName == other.currentTransactionName;
+        }
+
+        bool operator!= (const EditEpoch& other) const { return ! (*this == other); }
+    };
+
+    /** Captures the current EditEpoch for an Edit (undo time + open
+        transaction action count + name). Cheap and message-thread-only. */
+    static EditEpoch captureEditEpoch (te::Edit& edit);
     enum class RenderOutcome
     {
         succeeded,  ///< Job finished and the output is valid.
         failed,     ///< Job finished but the render itself failed.
         cancelled,  ///< Cancel was requested (progress callback or Cancel button).
         timedOut,   ///< The wait budget elapsed; the job was cancelled and awaited.
-        busy        ///< Another render or bounce is already running on this process.
+        busy,       ///< Another render or bounce is already running on this process.
+        editedDuringRender ///< The Edit changed underneath the render (the epoch
+                           ///< moved); the output was discarded, not trusted.
     };
 
     /** Options for a pooled render / bounce. All fields are optional. */
@@ -75,6 +104,17 @@ public:
         // test, direct API use) and disables the check. DawIpcServer and
         // MainComponent both set this; see ExportPathGuard.h.
         juce::File protectedFile;
+
+        // Optional edit-generation epoch source (A-02 guard, option (a)):
+        // normally a lambda returning captureEditEpoch() for the Edit being
+        // rendered. When set, waitForPoolJob() captures it before posting
+        // the job and cancels / refuses the render if it moves while the
+        // pool job runs. Option (a) was chosen over (b) a modal block — the
+        // IPC render path has no window and a modal window cannot block
+        // non-UI IPC edits anyway — and (c) refusing loads during a render,
+        // which only covers loads, not edits landing mid-render. When unset,
+        // no epoch check runs.
+        std::function<EditEpoch()> getEditEpoch;
 
         // NOTE: no progress-window field lives here on purpose. This header
         // is compiled into tcs_core, which must stay GUI-free (audit D1

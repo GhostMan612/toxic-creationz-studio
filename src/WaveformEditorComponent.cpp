@@ -730,7 +730,14 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
             return juce::ThreadPoolJob::jobHasFinished;
         });
 
-    const auto outcome = MixdownExporter::waitForPoolJob (job, options, progress, cancelRequested);
+    // A-02: arm the epoch guard — the commit step below swaps the clip's
+    // source from a pointer resolved before the wait, so an edit landing
+    // mid-bounce must refuse the take instead of committing against a
+    // possibly-deleted clip.
+    MixdownExporter::RenderOptions waitOptions = options;
+    waitOptions.getEditEpoch = [&edit] { return MixdownExporter::captureEditEpoch (edit); };
+
+    const auto outcome = MixdownExporter::waitForPoolJob (job, waitOptions, progress, cancelRequested);
 
     if (outcome != MixdownExporter::RenderOutcome::succeeded || bouncedFile == juce::File())
     {

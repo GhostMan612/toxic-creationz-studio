@@ -1267,6 +1267,12 @@ MainComponent::MainComponent()
     setSize (1280, 840);
     startTimerHz (30);
     updateWindowTitle();
+
+    // T-02: the autosave clock starts now (not at epoch — an uninitialised
+    // lastAutosaveAt would fire an autosave on the first timer tick), and a
+    // recovery from a previous run is offered once the UI exists.
+    lastAutosaveAt = juce::Time::getCurrentTime();
+    maybeOfferAutosaveRecovery();
 }
 
 void MainComponent::setWorkspaceMode (WorkspaceMode mode)
@@ -2180,6 +2186,10 @@ void MainComponent::guardUnsavedChanges (std::function<void (bool)> onProceed)
             }
             else if (result == 2)  // Discard
             {
+                // Discarding throws the unsaved work away — its autosave
+                // goes with it, or the next launch would offer to restore
+                // work the user explicitly discarded.
+                safeThis->deleteAutosaveFor (safeThis->currentEditFile);
                 onProceed (true);
             }
             // 0 == Cancel: abort the pending action.
@@ -2388,6 +2398,9 @@ void MainComponent::saveSession (std::function<void (bool)> completion)
         sessionDirty = false;
         snapshotSavedState();
 
+        // T-02: a real save supersedes any autosave of this session.
+        deleteAutosaveFor (currentEditFile);
+
         statusLabel.setText ("Saved: " + currentEditFile.getFileName(), juce::dontSendNotification);
         updateWindowTitle();
     }
@@ -2447,6 +2460,183 @@ void MainComponent::saveSessionAsDialog (std::function<void (bool)> completion)
             if (safeThis->edit != nullptr)
                 safeThis->installEditFilePathResolver (*safeThis->edit);
             safeThis->saveSession (completion);
+        });
+}
+
+//==============================================================================
+// T-02: periodic autosave + crash recovery
+//==============================================================================
+juce::File MainComponent::getAutosaveFileFor (const juce::File& sessionFile) const
+{
+    // The parent-path hash keeps two same-named sessions in different
+    // folders from sharing (and silently overwriting) one recovery file.
+    const auto tag = sessionFile.getFileNameWithoutExtension() + "_"
+                     + juce::String::toHexString (sessionFile.getParentDirectory().getFullPathName().hashCode());
+    return getProjectsDir().getChildFile (".autosave")
+        .getChildFile (tag + ".recovery.tracktionedit");
+}
+
+juce::File MainComponent::getAutosaveSidecarFor (const juce::File& sessionFile) const
+{
+    const auto tag = sessionFile.getFileNameWithoutExtension() + "_"
+                     + juce::String::toHexString (sessionFile.getParentDirectory().getFullPathName().hashCode());
+    return getProjectsDir().getChildFile (".autosave")
+        .getChildFile (tag + ".recovery.txt");
+}
+
+void MainComponent::writeAutosave()
+{
+    if (edit == nullptr || currentEditFile == juce::File())
+        return;
+
+    const auto recoveryFile = getAutosaveFileFor (currentEditFile);
+    recoveryFile.getParentDirectory().createDirectory();
+
+    // Same snapshot as saveSession (flushState stamps version metadata),
+    // but a recovery copy only: dirty state, the saved snapshot and the
+    // status line are all untouched, and a failed write is silent — the
+    // next interval retries and the real session file is never at risk.
+    // Deliberately a direct write, not the atomic save path: T-11 owns
+    // atomic saves for the real session file, and this is best-effort data.
+    suppressDirtyTracking = true;
+    edit->flushState();
+
+    bool written = false;
+    if (auto xml = edit->state.createXml())
+        written = xml->writeTo (recoveryFile);
+
+    suppressDirtyTracking = false;
+
+    if (written)
+    {
+        // One-line sidecar: the session file this recovery was taken from.
+        getAutosaveSidecarFor (currentEditFile).replaceWithText (currentEditFile.getFullPathName());
+    }
+    else
+    {
+        recoveryFile.deleteFile();
+    }
+}
+
+void MainComponent::deleteAutosaveFor (const juce::File& sessionFile)
+{
+    if (sessionFile == juce::File())
+        return;
+
+    getAutosaveFileFor (sessionFile).deleteFile();
+    getAutosaveSidecarFor (sessionFile).deleteFile();
+}
+
+void MainComponent::maybeOfferAutosaveRecovery()
+{
+    if (headlessSmokeTest)
+        return;
+
+    const auto recoveryDir = getProjectsDir().getChildFile (".autosave");
+    if (! recoveryDir.isDirectory())
+        return;
+
+    // Offer the newest recovery only; an older one for another project
+    // stays on disk for a later launch.
+    juce::File newestRecovery;
+    juce::Time newestTime;
+    for (const auto& candidate : recoveryDir.findChildFiles (juce::File::findFiles, false, "*.recovery.tracktionedit"))
+    {
+        const auto modified = candidate.getLastModificationTime();
+        if (newestRecovery == juce::File() || modified > newestTime)
+        {
+            newestRecovery = candidate;
+            newestTime = modified;
+        }
+    }
+
+    if (newestRecovery == juce::File())
+        return;
+
+    // The sidecar names the session this recovery was taken from. A
+    // recovery without one is unattributable — it could belong to any
+    // same-named session — so it is skipped rather than risk restoring the
+    // wrong project. (writeAutosave always writes the sidecar alongside.)
+    const auto sidecar = newestRecovery.getSiblingFile (
+        newestRecovery.getFileNameWithoutExtension() + ".recovery.txt");
+    if (! sidecar.existsAsFile())
+        return;
+
+    const auto recorded = sidecar.loadFileAsString().trim();
+    if (recorded.isEmpty())
+        return;
+
+    const juce::File sessionFile (recorded);
+
+    // A recovery older than its session file is superseded: the session was
+    // saved after the autosave was taken, so it already contains everything
+    // the recovery has. Drop it silently instead of offering a stale restore.
+    if (sessionFile.existsAsFile() && sessionFile.getLastModificationTime() >= newestTime)
+    {
+        newestRecovery.deleteFile();
+        sidecar.deleteFile();
+        return;
+    }
+
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+
+    auto options = juce::MessageBoxOptions()
+                       .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                       .withTitle ("Recover Autosave?")
+                       .withMessage ("An autosave of \"" + sessionFile.getFileName()
+                                     + "\" from " + newestTime.toString (true, true)
+                                     + " is newer than the last save. Restore it?")
+                       .withButton (juce::MessageBoxButtonOptions ("Restore", 1).withPreferredAction())
+                       .withButton (juce::MessageBoxButtonOptions ("Discard", 2)
+                                        .withRole (juce::MessageBoxButtonRole::destroy))
+                       .withAssociatedComponent (this);
+
+    alertBox = juce::AlertWindow::showScopedAsync (options,
+        [safeThis, newestRecovery, sessionFile] (int result)
+        {
+            if (safeThis == nullptr)
+                return;
+
+            if (result == 2)  // Discard
+            {
+                newestRecovery.deleteFile();
+                safeThis->deleteAutosaveFor (sessionFile);
+                return;
+            }
+
+            if (result != 1)  // dismissed: keep the recovery for next launch
+                return;
+
+            // The startup session is freshly loaded and clean, but the user
+            // may have started editing before answering — route through the
+            // same guard as every other session switch.
+            safeThis->guardUnsavedChanges ([safeThis, newestRecovery, sessionFile] (bool proceed)
+            {
+                if (safeThis == nullptr || ! proceed)
+                    return;
+
+                juce::String error;
+                if (! safeThis->loadSessionFromFileSafely (newestRecovery, &error))
+                {
+                    safeThis->statusLabel.setText (error, juce::dontSendNotification);
+                    return;
+                }
+
+                // The recovery is the session's content, not its file: keep
+                // saving to the real session file. The saved snapshot is
+                // invalidated (not re-pointed at the recovery) so undo/redo
+                // can never mistake restored content for saved content —
+                // refreshDirtyFromSavedState() treats an invalid snapshot
+                // as dirty, which is exactly right until the next save.
+                safeThis->currentEditFile = sessionFile;
+                safeThis->sessionUntitled = false;
+                safeThis->installEditFilePathResolver (*safeThis->edit);
+                safeThis->savedEditState = juce::ValueTree();
+                safeThis->sessionDirty = true;
+                safeThis->updateWindowTitle();
+                safeThis->statusLabel.setText ("Recovered autosave: " + sessionFile.getFileName(),
+                                              juce::dontSendNotification);
+            });
         });
 }
 
@@ -2560,6 +2750,8 @@ void MainComponent::exportMixdownDialog()
                 status = "Export cancelled: " + target.getFileName();
             else if (outcome == MixdownExporter::RenderOutcome::timedOut)
                 status = "Export timed out: " + target.getFileName();
+            else if (outcome == MixdownExporter::RenderOutcome::editedDuringRender)
+                status = "Export failed: the session changed during the render — try again";
             else if (outcome == MixdownExporter::RenderOutcome::busy)
                 status = "Export failed: another render is already running";
             else
@@ -2604,6 +2796,20 @@ void MainComponent::timerCallback()
             (recordingManager.isRecording() ? "Recording: " : "Playing: ") + juce::String (posSec, 2) + "s",
             juce::dontSendNotification);
         arrangementView.repaint();
+    }
+
+    // T-02: periodic autosave — best-effort crash recovery, never a save.
+    // Fires on the existing 30 Hz timer when the session is dirty and the
+    // interval has elapsed. Skipped while recording (never snapshot a live
+    // take) and in headless smoke-test runs. The dirty flag, the saved
+    // snapshot and the status line are untouched: only a manual save clears
+    // them, so an autosave can never masquerade as a save.
+    if (! headlessSmokeTest && edit != nullptr && sessionDirty
+        && ! recordingManager.isRecording()
+        && juce::Time::getCurrentTime() > lastAutosaveAt + juce::RelativeTime::seconds (autosaveIntervalSeconds))
+    {
+        lastAutosaveAt = juce::Time::getCurrentTime();
+        writeAutosave();
     }
 }
 

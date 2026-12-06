@@ -4636,7 +4636,10 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
         board->setBiome ("drowned_stars");
-        if (board->getBiomeIndex() != RpgSoundboardPlugin::parseBiome ("drowned_stars"))
+        // B-03: pin the literal index from biomeNames() order
+        // (RpgSoundboardPlugin.h: drowned_stars is index 0). The oracle must
+        // not be parseBiome() itself — that is the function under test.
+        if (board->getBiomeIndex() != 0)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-025/A-M2 biome index was not parsed on the message thread" << std::endl;
             return 1;
@@ -4652,7 +4655,10 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         board->setBiome ("boss_altar");
-        if (board->getBiomeIndex() != RpgSoundboardPlugin::parseBiome ("boss_altar"))
+        // B-03: pinned literal — boss_altar is index 5 in biomeNames() order
+        // (see the drowned_stars assertion above); do not re-derive it via
+        // parseBiome(), which is the code under test.
+        if (board->getBiomeIndex() != 5)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-025/A-M2 biome index did not follow setBiome (\"boss_altar\")" << std::endl;
             return 1;
@@ -4734,7 +4740,9 @@ int MainComponent::runHeadlessSmokeTest()
         // rpg.set_scene RPC above, so the reloaded plugin's message-thread
         // parsed index must match it (constructor sync from the saved state:
         // the engine never calls restorePluginStateFromValueTree() on load).
-        if (reloadedBiomeIndex != RpgSoundboardPlugin::parseBiome ("haunted_crypt"))
+        // B-03: pinned literal — haunted_crypt is index 2 in biomeNames()
+        // order; do not re-derive it via parseBiome(), the code under test.
+        if (reloadedBiomeIndex != 2)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-025/A-M2 reloaded biome index did not follow the saved state" << std::endl;
             return 1;
@@ -6302,6 +6310,26 @@ public:
 
     void systemRequestedQuit() override
     {
+        // T-02: an OS-level quit used to bypass the unsaved-changes guard
+        // entirely (bare quit()). Route it through the same shared
+        // guardUnsavedChanges as the window close button and New/Open;
+        // quit() only runs if the user saves, discards, or there was
+        // nothing unsaved. (The close button keeps its own guard and now
+        // calls quit() directly — routing it back through here would
+        // prompt twice.)
+        if (mainWindow != nullptr)
+        {
+            if (auto* mc = dynamic_cast<MainComponent*> (mainWindow->getContentComponent()))
+            {
+                mc->guardUnsavedChanges ([this] (bool proceed)
+                {
+                    if (proceed)
+                        quit();
+                });
+                return;
+            }
+        }
+
         quit();
     }
 
@@ -6390,7 +6418,7 @@ public:
                 mc->guardUnsavedChanges ([] (bool proceed)
                 {
                     if (proceed)
-                        JUCEApplication::getInstance()->systemRequestedQuit();
+                        JUCEApplication::getInstance()->quit();
                 });
                 return;
             }
