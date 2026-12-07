@@ -93,3 +93,38 @@ Fit here: Pack 9 (TCS is the highest-value .gitattributes adoption — Windows/W
 Corrections: Pack 8 §2 names the token-scope limit IN THE BOOK ITSELF (first handbook to state it: standard fine-grained PATs without the workflows scope cannot push edits to .github/workflows/*.yml — agents draft workflow patches for human review and local push). Pack 8's draft-PR lifecycle command VIOLATES Glenn's Rule 11 (gh pr ready && gh pr merge --squash --delete-branch chains the branch delete after the merge — the && does not save it — ready → verify the merge commit on main → delete as a separate step). All three SHAs printed in Packs 5–7 are REAL (verified live via gh api). Template 2's hostile audit was run against current heads — headline items clean. Glenn's Rules 9–12 still need appending (the 10-pack absorbed only one — the token limit).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/git-cicd-master-handbook-notes.md` (595 → 1,320 lines) on Phoenix's side.
+
+# Testing / QA Master Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set handed over by Glenn, 4 Dec 2026. Keep in repo so any agent working the DAW can read the same source.
+
+- `testing_qa_master_complete_masterbook_4_u7fo.pdf` — Testing / QA Master Complete 10-Pack Masterbook, all 10 packs, 21 pp (Test Pyramid, Unit Tests & Doubles; Integration, Contract, DB/API & Flow Testing; E2E, Compose UI, ADB Device QA & CI Gates; Property-Based Testing, Fuzzing & Mutation Testing; Snapshot, Visual Regression & Golden-File Testing; Async, Concurrency, Race-Condition & Stress Testing; AI, RAG & Agent Evaluation: Golden Sets & Recall@K; Performance, Load & Soak Testing; Flaky-Test Triage, Coverage Strategy & Quality CI; QA Strategy Gallery & Master Index). This is the 10-pack EXPANSION of the original 4-pack (Packs 1–3 reproduced verbatim; Packs 4–9 new; Pack 10 revised — 20-row superset decoder, all 13 original rows preserved + 7 new; the 4-pack's Top 8 Golden Rules and Templates A–C are NOT reprinted — retained in the notes §10.5/§10.6, still valid).
+
+Fit here: Pack 8 (C++ row: callback < 50% buffer, 0 heap allocs), Pack 6 (TSan row — still not A-M2), Pack 4 (adoption — zero PBT/mutation tooling anywhere), Pack 9 (flake triage + SHA CI).
+
+Corrections: TSan does NOT catch A-M2, and Pack 6 §3 does not change that (TSan catches data races/mutex inversions; A-M2 is heap allocations on the audio thread). The only detection method remains the TCS 10-pack's Pack 6 §6.4 dummy-buffer drive test. No ASAN CI job exists (zero ASAN hits in TCS .github/workflows/). Internal contradiction resolved in favor of Pack 9 (Pack 3 §4 CI starter is tag-pinned @v4 while Pack 9 §2 template is SHA-pinned — both Pack 9 pins VERIFIED real: checkout v4.2.2, upload-artifact v4.6.2 19 Mar 2025; first CI template in any handbook SHA-pinned as printed). Decoder is a strict superset — no regression.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/qa-master-handbook-notes.md` (627 → 1,611 lines) on Phoenix's side.
+
+## v1.1 (5 Dec 2026) — Patched
+
+PDF swapped to `testing_qa_complete_masterbook_v1_1.pdf` (21 pp, same page count as v1 — a patch revision, not an expansion; the whole diff is 43 lines with one real content change). Title metadata now reads "Testing & QA Master — Complete 10-Pack Masterbook (v1.1 Patched: QA-M14 & QA-M15)".
+
+- **QA-M14 callout ADDED (Pack 9 p.1): gap CLOSED in-book.** Assert `ActivityScenario.recreate()` + `StateRestorationTester` survive rotation, dark-mode flips, process death via `SavedStateHandle`/`rememberSaveable`, zero duplicate collectors. All four APIs are real. Caveats: a callout, not a section — no example test body, no CI placement; sits on Pack 9 rather than Pack 3; decoder gains no row for it.
+- **QA-M15 callout ADDED (Pack 9 p.1): gap PARTIALLY CLOSED in-book.** Versioned table/JSON: `device_model`, `android_api`, `git_sha`, `cold_start_ms`, `peak_rss_mb`, pass/fail evidence. Caveats: no storage location, no example JSON, **no timestamp and no test/suite name** in the field list.
+- **REGRESSIONS (dropped from the book, carried as workspace rules):** the 24-hour flake-quarantine SLA ("fix flakes within 24 hours or quarantine") is gone — "quarantine" survives only in Pack 3 §3.2 with no number; the test-data-builders pattern (`make_user(role="admin")`) was dropped entirely, no replacement.
+- **UNCHANGED:** Pack 3 §4 still pins `actions/checkout@v4` / `actions/upload-artifact@v4` (internal contradiction with Pack 9 §2 stands, resolved in favor of Pack 9 as before); `--cov-fail-under=80` still printed as a hard gate in Pack 3 §3.3, §4, and Pack 9 §2 — ratchet rule stands; TQ-M1, TQ-M12, TQ-M13, TQ-M15 reproduced verbatim.
+- **Lens:** delta track, not a full re-audit — one content change site; everything else byte-identical including decoder, index, and both CI templates.
+
+## v1.2 (6 Dec 2026) — Patched (Full QA-M14/QA-M15)
+
+PDF swapped to `testing_qa_complete_masterbook_v1_2.pdf` (21 pp, same page count as v1/v1.1 — a patch revision, not an expansion; the whole diff is 26 lines with exactly ONE content change site plus one typographic re-flow). Title metadata now reads "Testing & QA Master — Complete 10-Pack Masterbook (v1.2 Patched: Full QA-M14/QA-M15)".
+
+- **QA-M15 callout REVISED (Pack 9 p.1): C2 FIXED — the v1.1 caveats are closed.** The callout now reads "QA-M15: Physical-Device Result Format **(24h Flake SLA)**" and specifies: store runs in `docs/qa/device_results.json`: {`timestamp_utc`, `suite_name`, `device_model`, `android_api`, `git_sha`, `cold_start_ms`, `peak_rss_mb`, `status`}. Storage location, timestamp, and suite name are all specified, and the field list IS the example JSON. Two notes: "pass/fail evidence" is now a `"status"` field (no enum given — pass/fail/flaky/quarantined is the obvious reading); "versioned table/JSON" is now a **single accumulating file**, not one file per run — that cuts against D11's recommended shape (see D15).
+- **QA-M14 callout: UNCHANGED in v1.2.** Byte-identical to v1.1 — all v1.1 caveats stand (callout, not a section; no example test body; no CI placement; no decoder row).
+- **C4 PARTIALLY RESTORED:** the 24h number is back in the book — "Fix or quarantine flakes within 24 h." — but only for flakes, inside the device-result context. The standalone "Quarantine Policy (Zero Broken Windows)" callout is **NOT** restored; D13 remains the authority for red builds generally (see D16).
+- **C5 STILL DROPPED:** test-data builders — zero hits in the v1.2 extraction; D14 (keep as standing practice) still stands.
+- **STILL WRONG:** Pack 3 §4 still pins `actions/checkout@v4` / `actions/upload-artifact@v4` (C6, second patch revision in a row untouched); `--cov-fail-under=80` still printed as a hard gate in three places (C7) — ratchet rule stands.
+- **C10 NEW — the title overstates the patch:** "Full QA-M14/QA-M15" implies both callouts were completed, but only M15 changed; QA-M14 is byte-identical to v1.1. The "Full" applies to M15 only.
+- **New decisions D15–D17:** D15 — adopt the v1.2 field list verbatim, decide the file shape per repo (single file fine for the LexiForge smoke cadence; one-file-per-run if the hub/vault ever record device results); recommended `status` enum `pass | fail | flaky | quarantined`. D16 — cite the book for the 24h **flake** SLA only; D13 stays the authority generally; do not claim the book restored the Quarantine Policy — it did not. D17 — delta track for the v1.2 lens.
+- **Lens:** delta track, not a full re-audit — one content change site; everything else byte-identical including decoder, index, and both CI templates.
