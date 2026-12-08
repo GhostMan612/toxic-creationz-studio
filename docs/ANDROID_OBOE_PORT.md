@@ -23,14 +23,23 @@ desktop window headers.
   The source scan proves the core's *includes* are GUI-free; it cannot prove
   link closure, because static libs archive without resolving symbols.
 - `tcs_core_link_check` (SHARED, same option) — whole-archive-links
-  `tcs_core` (`--whole-archive` / `-force_load` / `/WHOLEARCHIVE`, see
-  `CMakeLists.txt`), so a core TU referencing a symbol outside the core fails
-  the link HERE, in CI, instead of at the Android shell's first `.so` link.
+  `tcs_core_own` (the TCS-owned core objects ONLY, same TU list as
+  `tcs_core` — see `CMakeLists.txt`), so a core TU referencing a symbol
+  outside the core fails the link HERE, in CI, instead of at the Android
+  shell's first `.so` link. It whole-archives `tcs_core_own`, NOT
+  `tcs_core`: a JUCE/Tracktion module's `.cpp` compiles into every target
+  that links it, so whole-archiving `tcs_core` duplicated every module
+  symbol — Windows LNK2005 x17,894 (PR #72). The check target links the
+  JUCE/Tracktion modules normally for their symbols and never links
+  `tcs_core` itself. The anchor TU is `src/CoreLinkCheck.cpp`; it
+  references only symbols defined in `tcs_core_own` (it must NOT call
+  `tcs::core::getCoreTypeIds()` — that TU lives in `tcs_core_isolation`
+  and AIDAW, not in the core, and the call failed the link with LNK2019).
   This is the O-M1 fix: `AudioToMidiTranscriber.cpp` calls
   `AutomationManager::getInsertIndexBeforeTerminalPlugins()`, and
   `AutomationManager.cpp` was not in `tcs_core` at all — the failure would
   only have surfaced at the shell's first `.so` link, which does not exist
-  yet. The anchor TU is `src/CoreLinkCheck.cpp`. `tcs::core::getAudioBackendName()`
+  yet. `tcs::core::getAudioBackendName()`
   (O-m6, `CoreIsolationCheck.{h,cpp}`) returns the `TCS_AUDIO_BACKEND_NAME`
   value (`"Oboe"` on Android) core-side, so the shell can read the backend
   name without a desktop-only TU.
