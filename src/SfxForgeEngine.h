@@ -188,17 +188,27 @@ public:
         const float peak = buffer.getMagnitude (0, frames);
         const float target = static_cast<float> (std::pow (10.0, juce::jlimit (-60.0, 0.0, params.peakDb) / 20.0));
         if (peak > 1.0e-6f)
+        {
+            // P-06 wave 1 (12th path): one write pointer per block instead
+            // of getSample/setSample per sample.
+            const float gain = target / peak;
+            float* data = buffer.getWritePointer (0);
             for (int i = 0; i < frames; ++i)
-                buffer.setSample (0, i, juce::jlimit (-1.0f, 1.0f,
-                    buffer.getSample (0, i) * target / peak));
+                data[i] = juce::jlimit (-1.0f, 1.0f, data[i] * gain);
+        }
 
         return buffer;
     }
 
+    // P5-02: `format` is "wav" by default; "opus" writes `.opus` via
+    // tcs::writeOpusAtomic (lossy, opt-in only — default stays WAV).
+    // Anything else falls back to "wav". The Opus writer resamples the
+    // 44100 Hz render buffer to its native 48 kHz internally.
     static int generateSfxVariations (SfxCategory category, const juce::File& outputDir,
                                       const juce::String& prefix, int count,
                                       std::uint64_t baseSeed, double durationSec,
-                                      double peakDb, juce::Array<juce::File>* outFiles = nullptr)
+                                      double peakDb, juce::Array<juce::File>* outFiles = nullptr,
+                                      const juce::String& format = "wav")
     {
         // Recon6 Q-03: a caller-chosen prefix is a filename fragment, never
         // a path — `..` / `/` / `\` in it must not escape `outputDir`.
@@ -222,8 +232,9 @@ public:
             params.suppressed = false;
 
             const auto buffer = renderSfx (category, params);
+            const bool wantOpus = format.trim().toLowerCase() == "opus";
             const auto file = outputDir.getChildFile (safePrefix + "_"
-                + juce::String (take + 1).paddedLeft ('0', 2) + ".wav");
+                + juce::String (take + 1).paddedLeft ('0', 2) + (wantOpus ? ".opus" : ".wav"));
 
             // The sanitised prefix above is the only reason this is safe:
             // assert the built file really is a child of the output dir.
@@ -233,7 +244,13 @@ public:
 
             // Atomic write (recon6 Q-02/F-02): `.tmp` sibling + rename, so
             // a failed take never truncates a previous good take in place.
-            if (! tcs::writeWavAtomic (buffer, file, 44100.0, 1))
+            // (Named writeOk, not `written`: the take-count counter for
+            // this function is already called `written`, and shadowing
+            // it broke the `++written` count below.)
+            const bool writeOk = wantOpus
+                ? tcs::writeOpusAtomic (buffer, file, 44100.0, 1)
+                : tcs::writeWavAtomic (buffer, file, 44100.0, 1);
+            if (! writeOk)
                 continue;
 
             if (outFiles != nullptr)

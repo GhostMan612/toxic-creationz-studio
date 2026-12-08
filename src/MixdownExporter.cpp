@@ -54,6 +54,16 @@ struct RenderBusyGuard
     ~RenderBusyGuard() { if (claimed) renderBusy.store (false, std::memory_order_release); }
     bool claimed = false;
 };
+
+// F-06: the session rate is the device rate (which falls back to 44100
+// when no device is open — Tracktion pin c629312,
+// tracktion_DeviceManager.cpp:980-986). Export paths must render at the
+// session rate, never a hardcoded 44100, or a 48 kHz device session gets
+// a 44.1 kHz stem that drifts against the edit.
+double sessionSampleRate (te::Edit& edit) noexcept
+{
+    return std::max (8000.0, edit.engine.getDeviceManager().getSampleRate());
+}
 } // namespace
 
 //==============================================================================
@@ -521,7 +531,7 @@ MixdownExporter::RenderOutcome MixdownExporter::renderTrackStem (te::Edit& edit,
     params.destFile           = tmpFile;
     params.audioFormat        = wavFormat;
     params.bitDepth           = 24;
-    params.sampleRateForAudio = 44100.0;
+    params.sampleRateForAudio = sessionSampleRate (edit); // F-06: was a 44100.0 literal
     params.blockSizeForAudio  = 512;
     params.time               = range;
     params.tracksToDo         = tracksToDo;
@@ -617,12 +627,21 @@ bool MixdownExporter::bounceTrackToStem (te::Edit& edit,
 bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, double endBeat,
                                              const juce::File& outputWavFile,
                                              double targetLufs, double tailSeconds,
-                                             const RenderOptions& options)
+                                             const RenderOptions& options,
+                                             double sampleRate, const juce::String& format)
 {
     if (! std::isfinite (startBeat) || ! std::isfinite (endBeat) || endBeat <= startBeat
         || outputWavFile == juce::File() || outputWavFile.isDirectory())
         return false;
 
+    // F-06: the render rate is the caller's rate, or the session (device)
+    // rate when 0 is passed — never a hardcoded 44100.0. O-m16: callers
+    // that render a sibling file (the silent adaptive stem) must use this
+    // same rate; see GameAssetExporter::exportAdaptiveBgmStems.
+    // P5-02: `format` "opus" writes `.opus` (lossy, opt-in); anything else
+    // writes WAV. The caller is responsible for the file extension.
+    const double sr = sampleRate > 0.0 ? std::max (8000.0, sampleRate) : sessionSampleRate (edit);
+    const bool wantOpus = format.trim().toLowerCase() == "opus";
     // Recon6 Q-02: never render a loop over the open project file itself.
     if (options.protectedFile != juce::File()
         && tcs::sameCanonicalFile (outputWavFile, options.protectedFile))
@@ -637,7 +656,6 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
     // that owns the thread, not inside the primitive.
     juce::ScopedNoDenormals noDenormals;
 
-    const double sr = 44100.0;
     const double tail = juce::jlimit (0.1, 5.0, tailSeconds);
     const auto start = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (startBeat));
     const auto end = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (endBeat));
@@ -698,6 +716,9 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
     const double target = juce::jlimit (-40.0, -3.0, targetLufs);
     const double gainDb = target - lufs;
     double gain = std::pow (10.0, gainDb / 20.0);
+    // F-04: this is a SAMPLE-peak ceiling (-1 dBFS), NOT a true-peak
+    // ceiling — see docs/LOUDNESS_TARGETS.md. True peak is unmeasured
+    // here; the pinned target is -1.0 dBTP for streaming masters.
     const double ceiling = std::pow (10.0, -1.0 / 20.0);
     if (peak > 1.0e-6f && peak * gain > ceiling)
         gain = ceiling / static_cast<double> (peak);
@@ -709,5 +730,8 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
 
     // Atomic final write (recon6 Q-02/F-02): the loop buffer goes to a
     // `.tmp` sibling and is renamed into place, never truncated in place.
+    // P5-02: Opus is opt-in (see the `format` parameter above).
+    if (wantOpus)
+        return tcs::writeOpusAtomic (loop, outputWavFile, sr, numCh);
     return tcs::writeWavAtomic (loop, outputWavFile, sr, numCh);
 }

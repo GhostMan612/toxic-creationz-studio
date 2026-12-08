@@ -154,13 +154,26 @@ public:
         const float ceiling = std::pow (10.0f, ceilingDb / 20.0f);
         const float makeup = std::pow (10.0f, outGainDb / 20.0f);
         const float floorAtten = std::abs (breathDb);
-        float maxGrDb = 0.0f;
+        // P-06 wave 1: channel pointers once per block instead of
+        // getSample/setSample per sample.
+        float* outL = buf->getWritePointer (0, base);
+        float* outR = buf->getWritePointer (1, base);
+
+        // P-05: the dB-domain detectors (gainToDecibels, pow) are decimated
+        // to every 8th sample and held — the envelopes and the gate/de-esser
+        // smoothing still run per sample, so the hold only lags the target
+        // values by up to 8 samples (0.17 ms at 48 kHz). The limiter
+        // gain-reduction meter is exact: the per-sample branch that called
+        // gainToDecibels is replaced by a linear-domain block maximum
+        // (maxRatio), converted once after the loop.
+        float heldTargetGate = 1.0f;
+        float heldHighBandGain = 1.0f;
+        float maxRatio = 1.0f;
 
         for (int i = 0; i < n; ++i)
         {
-            const int pos = base + i;
-            float l = buf->getSample (0, pos);
-            float r = buf->getSample (1, pos);
+            float l = outL[i];
+            float r = outR[i];
 
             // 1. Plosive / rumble guard.
             l = hpfFilter.processSample (0, l);
@@ -169,14 +182,17 @@ public:
             // 2. Hysteresis downward expander with a soft breath floor.
             const float framePeak = std::max (std::abs (l), std::abs (r));
             gateEnvelope += gateCoeff * (framePeak - gateEnvelope);
-            const float envDb = juce::Decibels::gainToDecibels (std::max (1.0e-5f, gateEnvelope));
-            float targetGate = 1.0f;
-            if (envDb < gateDb)
+            if ((i & 7) == 0)
             {
-                const float depth = juce::jlimit (0.0f, 1.0f, (gateDb - envDb) / 36.0f);
-                targetGate = std::pow (10.0f, -depth * floorAtten / 20.0f);
+                const float envDb = juce::Decibels::gainToDecibels (std::max (1.0e-5f, gateEnvelope));
+                heldTargetGate = 1.0f;
+                if (envDb < gateDb)
+                {
+                    const float depth = juce::jlimit (0.0f, 1.0f, (gateDb - envDb) / 36.0f);
+                    heldTargetGate = std::pow (10.0f, -depth * floorAtten / 20.0f);
+                }
             }
-            gateSmooth += gateCoeff * (targetGate - gateSmooth);
+            gateSmooth += gateCoeff * (heldTargetGate - gateSmooth);
             l *= gateSmooth;
             r *= gateSmooth;
 
@@ -184,16 +200,19 @@ public:
             const float detectorIn = std::max (std::abs (l), std::abs (r));
             const float detectorOut = std::abs (deEssDetector.processSample (0, detectorIn));
             deEssEnvelope += deEssCoeff * (detectorOut - deEssEnvelope);
-            const float detectorDb = juce::Decibels::gainToDecibels (std::max (1.0e-5f, deEssEnvelope));
-            const float essDepth = juce::jlimit (0.0f, 1.0f, (detectorDb + 30.0f) / 30.0f);
-            const float highBandGain = 1.0f - deEssAmt * essDepth;
+            if ((i & 7) == 0)
+            {
+                const float detectorDb = juce::Decibels::gainToDecibels (std::max (1.0e-5f, deEssEnvelope));
+                const float essDepth = juce::jlimit (0.0f, 1.0f, (detectorDb + 30.0f) / 30.0f);
+                heldHighBandGain = 1.0f - deEssAmt * essDepth;
+            }
 
             for (int ch = 0; ch < 2; ++ch)
             {
                 const float x = ch == 0 ? l : r;
                 lowpassState[ch] += lpCoeff * (x - lowpassState[ch]);
                 const float highBand = x - lowpassState[ch];
-                const float shaped = lowpassState[ch] + highBand * highBandGain;
+                const float shaped = lowpassState[ch] + highBand * heldHighBandGain;
                 if (ch == 0) l = shaped; else r = shaped;
             }
 
@@ -203,14 +222,16 @@ public:
             const float processedR = r * makeup;
             const float limitedL = ceiling * std::tanh (processedL / ceiling);
             const float limitedR = ceiling * std::tanh (processedR / ceiling);
-            buf->setSample (0, pos, juce::jlimit (-ceiling, ceiling, limitedL));
-            buf->setSample (1, pos, juce::jlimit (-ceiling, ceiling, limitedR));
+            outL[i] = juce::jlimit (-ceiling, ceiling, limitedL);
+            outR[i] = juce::jlimit (-ceiling, ceiling, limitedR);
 
             if (preLimitPeak > ceiling)
-                maxGrDb = std::max (maxGrDb, juce::Decibels::gainToDecibels (preLimitPeak / ceiling));
+                maxRatio = std::max (maxRatio, preLimitPeak / ceiling);
         }
 
-        currentLimiterGrDb.store (maxGrDb);
+        // P-05: one gainToDecibels for the whole block, exact — the same
+        // value the per-sample branch computed (the max of the same ratios).
+        currentLimiterGrDb.store (juce::Decibels::gainToDecibels (maxRatio));
     }
 
     void restorePluginStateFromValueTree (const juce::ValueTree& v) override

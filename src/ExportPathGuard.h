@@ -316,4 +316,83 @@ inline bool writeWavAtomic (const juce::AudioBuffer<float>& buffer, const juce::
     return true;
 }
 
+// P5-02: the Vorbis-order channel set for 1-8 channels — the exact sets
+// juce::OpusAudioFormat::isChannelLayoutSupported accepts (JUCE 9, pinned
+// d60b7a7, getOpusChannels in juce_OpusAudioFormat.cpp).
+// juce::AudioChannelSet::canonicalChannelSet is NOT the same set for 7
+// channels (its 7.0 has no LFE; Opus 7ch is 6.1 with LFE), so the set is
+// built explicitly. Out-of-range counts fall back to the canonical set,
+// which the layout check in writeOpusAtomic refuses.
+inline juce::AudioChannelSet opusChannelSet (int channels)
+{
+    using CT = juce::AudioChannelSet::ChannelType;
+
+    switch (channels)
+    {
+        case 1:  return juce::AudioChannelSet::channelSetWithChannels ({ CT::centre });
+        case 2:  return juce::AudioChannelSet::channelSetWithChannels ({ CT::left, CT::right });
+        case 3:  return juce::AudioChannelSet::channelSetWithChannels ({ CT::left, CT::centre, CT::right });
+        case 4:  return juce::AudioChannelSet::channelSetWithChannels ({ CT::left, CT::right, CT::leftSurround, CT::rightSurround });
+        case 5:  return juce::AudioChannelSet::channelSetWithChannels ({ CT::left, CT::centre, CT::right, CT::leftSurround, CT::rightSurround });
+        case 6:  return juce::AudioChannelSet::channelSetWithChannels ({ CT::left, CT::centre, CT::right, CT::leftSurround, CT::rightSurround, CT::LFE });
+        case 7:  return juce::AudioChannelSet::channelSetWithChannels ({ CT::left, CT::centre, CT::right, CT::leftSurround, CT::rightSurround, CT::centreSurround, CT::LFE });
+        case 8:  return juce::AudioChannelSet::channelSetWithChannels ({ CT::left, CT::centre, CT::right, CT::leftSurroundSide, CT::rightSurroundSide, CT::leftSurroundRear, CT::rightSurroundRear, CT::LFE });
+        default: return juce::AudioChannelSet::canonicalChannelSet (channels);
+    }
+}
+
+// P5-02: atomic Opus write, same `.tmp` sibling + rename contract as
+// writeWavAtomic. Opus is lossy and opt-in only (SFX Forge variations
+// and Game Forge stems); mixdown/master stays WAV. The writer is
+// juce::OpusAudioFormat (JUCE 9, pinned d60b7a7): createWriterFor exists,
+// getPossibleSampleRates includes 44100/48000, and isChannelLayoutSupported
+// accepts 1-8 channels in Vorbis order. The encoder always runs at
+// 48 kHz internally (libopusenc resamples from the buffer's rate), so the
+// sampleRate argument is the buffer's rate, not 48000 — the decoded file
+// reports 48000. Returns false when the writer cannot be created (e.g. an
+// unsupported channel layout) without touching the destination.
+inline bool writeOpusAtomic (const juce::AudioBuffer<float>& buffer, const juce::File& file,
+                             double sampleRate = 44100.0, int channels = 1)
+{
+    file.getParentDirectory().createDirectory();
+
+    const auto tmpFile = tempSiblingFor (file);
+    tmpFile.deleteFile(); // stale .tmp from a crashed write is ours to remove
+
+    // Same scoping rule as writeWavAtomic: the writer (and with it the
+    // stream) must be destroyed — flushing and closing the file — before
+    // the rename below; Windows cannot rename an open file.
+    bool written = false;
+    {
+        juce::OpusAudioFormat opusFormat;
+        if (! opusFormat.isChannelLayoutSupported (opusChannelSet (channels)))
+            return false;
+
+        auto stream = std::make_unique<juce::FileOutputStream> (tmpFile);
+        if (stream->openedOk())
+        {
+            std::unique_ptr<juce::OutputStream> os (stream.release());
+            const auto options = juce::AudioFormatWriterOptions{}
+                                     .withSampleRate (sampleRate).withNumChannels (channels).withBitsPerSample (16);
+            auto writer = std::unique_ptr<juce::AudioFormatWriter> (opusFormat.createWriterFor (os, options));
+            written = writer != nullptr
+                && writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+        }
+    }
+
+    if (! written)
+    {
+        tmpFile.deleteFile();
+        return false;
+    }
+
+    if (! atomicReplaceFile (tmpFile, file))
+    {
+        tmpFile.deleteFile();
+        return false;
+    }
+
+    return true;
+}
+
 } // namespace tcs

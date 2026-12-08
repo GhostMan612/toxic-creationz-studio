@@ -176,21 +176,30 @@ void UiSoundService::renderCallbackBlock (float* const* outputs, int numChannels
         if (buffer.getNumSamples() <= 0 || buffer.getNumChannels() <= 0)
             continue;
 
+        // P-02: hoist the per-voice position/velocity atomics into locals
+        // and store the position back once per block (also on the
+        // end-of-sample early break below) instead of one atomic load +
+        // store per sample. The voice still stops at the same sample:
+        // `pos` is re-checked against the buffer length every iteration.
+        // P-06 wave 1 (same shape): one read pointer for the bank buffer.
+        int pos = voice.position.load (std::memory_order_relaxed);
+        const float velocity = voice.velocity.load (std::memory_order_relaxed);
+        const float* bankData = buffer.getReadPointer (0);
+
         for (int i = 0; i < numSamples; ++i)
         {
-            const int pos = voice.position.load (std::memory_order_relaxed);
             if (pos >= buffer.getNumSamples())
             {
                 voice.sound.store (-1, std::memory_order_release);
                 break;
             }
-            const float sample = buffer.getSample (0, pos) * gain
-                               * voice.velocity.load (std::memory_order_relaxed);
+            const float sample = bankData[pos] * gain * velocity;
             for (int ch = 0; ch < numChannels; ++ch)
                 if (outputs[ch] != nullptr)
                     outputs[ch][i] += sample;
-            voice.position.store (pos + 1, std::memory_order_relaxed);
+            ++pos;
         }
+        voice.position.store (pos, std::memory_order_relaxed);
     }
 }
 

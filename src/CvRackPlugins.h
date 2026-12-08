@@ -89,12 +89,13 @@ public:
         const float depth = static_cast<float> (depthParam->getCurrentValue());
         const float phaseInc = rate / static_cast<float> (std::max (1.0, lastSampleRate));
 
+        // P-06 wave 1: one write pointer per block instead of setSample.
+        float* out = buf->getWritePointer (0, base);
         for (int i = 0; i < n; ++i)
         {
             phase += phaseInc;
             if (phase >= 1.0f) phase -= 1.0f;
-            buf->setSample (0, base + i,
-                            static_cast<float> (std::sin (phase * juce::MathConstants<double>::twoPi)) * depth);
+            out[i] = static_cast<float> (std::sin (phase * juce::MathConstants<double>::twoPi)) * depth;
         }
     }
 
@@ -205,20 +206,24 @@ public:
 
         svfFilter.setResonance (juce::jlimit (0.5f, 6.0f, reso));
 
+        // P-06 wave 1: channel pointers once per block instead of
+        // getSample/setSample per sample.
+        const float* cvPtr = hasCvCh ? buf->getReadPointer (2, base) : nullptr;
+        float* outL = buf->getWritePointer (0, base);
+        float* outR = buf->getWritePointer (1, base);
+
         for (int i = 0; i < n; ++i)
         {
             if ((i & 7) == 0)
             {
-                const float cv = hasCvCh ? juce::jlimit (-1.0f, 1.0f, buf->getSample (2, base + i)) : 0.0f;
+                const float cv = hasCvCh ? juce::jlimit (-1.0f, 1.0f, cvPtr[i]) : 0.0f;
                 const float modCutoff = juce::jlimit (60.0f, maxSafeHz,
                                                       baseCutoff * std::pow (2.0f, cv * depth * 3.0f));
                 svfFilter.setCutoffFrequency (modCutoff);
             }
 
-            const float l = buf->getSample (0, base + i);
-            const float r = buf->getSample (1, base + i);
-            buf->setSample (0, base + i, svfFilter.processSample (0, l));
-            buf->setSample (1, base + i, svfFilter.processSample (1, r));
+            outL[i] = svfFilter.processSample (0, outL[i]);
+            outR[i] = svfFilter.processSample (1, outR[i]);
         }
 
         if (hasCvCh)
@@ -341,15 +346,22 @@ public:
             offsets[idx] = static_cast<float> (offsetParams[idx]->getCurrentValue());
         }
 
+        // P-06 wave 1: channel pointers once per block instead of
+        // getSample/setSample per sample. Channel 0 is read before any
+        // write, so outputs 1..3 never read modified output 0.
+        const float* inPtr = buf->getReadPointer (0, base);
+        std::array<float*, numOutputs> outPtrs {};
+        for (int c = 0; c < outChans; ++c)
+            outPtrs[static_cast<size_t> (c)] = buf->getWritePointer (c, base);
+
         for (int i = 0; i < n; ++i)
         {
-            // Capture channel 0 before writing so out 1..3 never read modified out 0.
-            const float inSample = buf->getSample (0, base + i);
+            const float inSample = inPtr[i];
 
             for (int c = 0; c < outChans; ++c)
             {
                 const auto idx = static_cast<size_t> (c);
-                buf->setSample (c, base + i, juce::jlimit (-1.0f, 1.0f, inSample * gains[idx] + offsets[idx]));
+                outPtrs[idx][i] = juce::jlimit (-1.0f, 1.0f, inSample * gains[idx] + offsets[idx]);
             }
         }
     }
@@ -486,13 +498,16 @@ public:
         const float upCoeff = 1.0f - std::exp (-1.0f / (std::max (1.0f, rateMs) * 0.001f * sr));
         const float dnCoeff = 1.0f - std::exp (-1.0f / (std::max (1.0f, fallMs) * 0.001f * sr));
 
+        // P-06 wave 1: one write pointer per block instead of
+        // getSample/setSample per sample (read before write, same sample).
+        float* out = buf->getWritePointer (0, fc.bufferStartSample);
+
         for (int i = 0; i < fc.bufferNumSamples; ++i)
         {
-            const float target = std::abs (buf->getSample (0, fc.bufferStartSample + i));
+            const float target = std::abs (out[i]);
             const float coeff  = target > envelope ? upCoeff : dnCoeff;
             envelope += coeff * (target - envelope);
-            buf->setSample (0, fc.bufferStartSample + i,
-                            juce::jlimit (-1.0f, 1.0f, envelope * depth));
+            out[i] = juce::jlimit (-1.0f, 1.0f, envelope * depth);
         }
     }
 
@@ -599,6 +614,15 @@ public:
         const float depth = static_cast<float> (depthParam->getCurrentValue());
         const float inc   = rate / static_cast<float> (lastSampleRate);
 
+        // P-02: cache the current step's parameter value when the step
+        // changes instead of reading the automatable parameter per sample.
+        // (A mid-block automation move to the current step is picked up at
+        // the next step change, not within the step — the step value is a
+        // held constant by design.)
+        // P-06 wave 1: one write pointer per block instead of setSample.
+        float* out = fc.destBuffer->getWritePointer (0, fc.bufferStartSample);
+        float currentStepValue = static_cast<float> (stepParams[static_cast<size_t> (stepIndex)]->getCurrentValue()) * depth;
+
         for (int i = 0; i < fc.bufferNumSamples; ++i)
         {
             phase += inc;
@@ -606,10 +630,10 @@ public:
             {
                 phase -= 1.0f;
                 stepIndex = (stepIndex + 1) % numSteps;
+                currentStepValue = static_cast<float> (stepParams[static_cast<size_t> (stepIndex)]->getCurrentValue()) * depth;
             }
 
-            const float value = static_cast<float> (stepParams[static_cast<size_t> (stepIndex)]->getCurrentValue()) * depth;
-            fc.destBuffer->setSample (0, fc.bufferStartSample + i, juce::jlimit (-1.0f, 1.0f, value));
+            out[i] = juce::jlimit (-1.0f, 1.0f, currentStepValue);
         }
     }
 

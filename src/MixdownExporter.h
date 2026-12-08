@@ -224,10 +224,15 @@ public:
                                           bool importOntoNewTrack,
                                           const RenderOptions& options);
 
-    /** Render a beat range with an overhang tail folded back for a click-free loop. */
+    /** Render a beat range with an overhang tail folded back for a click-free loop.
+        `sampleRate` <= 0 renders at the session (device) rate; `format`
+        "opus" writes `.opus` (lossy, opt-in — the caller supplies the
+        extension), anything else writes WAV. */
     static bool exportSeamlessLoopWav (te::Edit& edit, double startBeat, double endBeat,
                                        const juce::File& outputWavFile,
                                        double targetLufs = -14.0,
                                        double tailSeconds = 2.0,
-                                       const RenderOptions& options = {});
+                                       const RenderOptions& options = {},
+                                       double sampleRate = 0.0,
+                                       const juce::String& format = "wav");
 };

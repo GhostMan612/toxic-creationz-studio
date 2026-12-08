@@ -488,6 +488,7 @@ bool ArrangementView::buildWaveformSummary (const juce::File& file, WaveformSumm
         return false;
 
     const auto mod = file.getLastModificationTime().toMilliseconds();
+    const auto size = file.getSize();
 
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
@@ -496,6 +497,8 @@ bool ArrangementView::buildWaveformSummary (const juce::File& file, WaveformSumm
         return false;
 
     summary.modTimeMs = mod;
+    summary.fileSizeBytes = size;
+    summary.sampleRate = reader->sampleRate;
     constexpr int numBuckets = 96;
     const juce::int64 total = reader->lengthInSamples;
     const int block = static_cast<int> (std::max<juce::int64> (1, std::min<juce::int64> (512, total / numBuckets + 1)));
@@ -520,8 +523,19 @@ bool ArrangementView::buildWaveformSummary (const juce::File& file, WaveformSumm
 void ArrangementView::requestWaveformSummary (const juce::File& file)
 {
     const auto key = file.getFullPathName();
-    if (waveformCache.find (key) != waveformCache.end()
-        || pendingWaveformBuilds.find (key) != pendingWaveformBuilds.end())
+    // F-14: a cached summary is only fresh when the file still has the
+    // mod time AND size it was built from — a stale entry is rebuilt
+    // below instead of kept. (The sample rate is recorded on the
+    // summary by buildWaveformSummary but is only known after opening
+    // the file, so it is not part of this pre-open check; the old
+    // post-open rate check cannot move to the worker-thread build,
+    // which must not read the message-thread cache.)
+    const auto cached = waveformCache.find (key);
+    if (cached != waveformCache.end()
+        && cached->second.modTimeMs == file.getLastModificationTime().toMilliseconds()
+        && cached->second.fileSizeBytes == file.getSize())
+        return;
+    if (pendingWaveformBuilds.find (key) != pendingWaveformBuilds.end())
         return;
 
     pendingWaveformBuilds.insert (key);

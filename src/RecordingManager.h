@@ -82,10 +82,15 @@ public:
                                                  const juce::File& outWav);
     static bool tagTakeSlate (te::Edit& edit, te::AudioTrack& track,
                               int takeIndex, const juce::String& slate);
+    // T-09: the audition WAV is written at the takes' own sample rate,
+    // not a hardcoded 44100.0 — takes recorded at 48 kHz were mislabelled
+    // as 44.1 kHz. `outSampleRate` (when non-null) receives the rate the
+    // file was actually written at, so the RPC can report it.
     static bool exportAbcAuditionString (te::AudioTrack& track,
                                          const std::vector<int>& takeIndices,
                                          double gapSeconds, const juce::File& outWav,
-                                         bool monoMixdown = true);
+                                         bool monoMixdown = true,
+                                         double* outSampleRate = nullptr);
 
     static juce::Array<TakeInfo> getTrackTakes (const te::AudioTrack& track);
     static bool addRecordedTake (te::Edit& edit, te::AudioTrack& track,

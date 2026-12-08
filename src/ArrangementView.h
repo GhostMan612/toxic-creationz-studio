@@ -114,9 +114,22 @@ private:
         fadeOut
     };
 
+    // T-10: the cache key used to be path + mtime only, so a file
+    // re-rendered at a different sample rate (or re-written with the same
+    // size and a preserved mtime) served a stale waveform. The key is now
+    // path + mtime + size, checked in requestWaveformSummary before a
+    // rebuild is scheduled. The sample rate is stored in the summary too
+    // (it is only known after the file is opened); the old post-open rate
+    // comparison cannot move to the worker-thread buildWaveformSummary,
+    // which must not read the message-thread cache. (te::SmartThumbnail
+    // was evaluated as a replacement and deliberately NOT adopted: it is
+    // a thumbnail renderer tied to the Edit's thumbnail cache, not a
+    // drop-in for this path-keyed summary.)
     struct WaveformSummary
     {
         juce::int64 modTimeMs = 0;
+        juce::int64 fileSizeBytes = 0;
+        double sampleRate = 0.0;
         std::array<float, 96> peaks {};
     };
 

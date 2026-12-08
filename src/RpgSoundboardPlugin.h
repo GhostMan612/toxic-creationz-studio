@@ -285,6 +285,11 @@ public:
             voice.phase = 0.0;
         }
 
+        // P-06 wave 1: channel pointers once per block instead of
+        // setSample per sample.
+        float* outL = buffer->getWritePointer (0, fc.bufferStartSample);
+        float* outR = buffer->getWritePointer (1, fc.bufferStartSample);
+
         for (int i = 0; i < n; ++i)
         {
             fadePos = juce::jmin (1.0, fadePos + fadeStep);
@@ -313,9 +318,8 @@ public:
             sample += static_cast<float> (std::sin (phase)) * 0.015f * mood;
             const float limited = juce::jlimit (-ceiling, ceiling,
                 ceiling * std::tanh (sample / std::max (0.05f, ceiling)));
-            const int pos = fc.bufferStartSample + i;
-            buffer->setSample (0, pos, limited);
-            buffer->setSample (1, pos, limited * 0.94f);
+            outL[i] = limited;
+            outR[i] = limited * 0.94f;
         }
         activeBiome = targetBiome;
     }
@@ -349,9 +353,16 @@ private:
         return rng;
     }
 
+    // P-04: the old `nextRandom() % 2000001u` was one integer division per
+    // call (two calls per sample for ambience alone, plus one per active
+    // voice per sample). The xorshift output is scaled branch-free to
+    // uniform [-1, 1) — same generator, same RMS (~0.5774); the output
+    // range narrows from [-1, 1.000001] to [-1, 1), an inaudible change
+    // (1 LSB at the top of the range). pitchVariation()'s `% 2001u` is
+    // left alone: it runs per trigger, not per sample.
     float noise() noexcept
     {
-        return static_cast<float> (static_cast<double> (nextRandom() % 2000001u) / 1000000.0 - 1.0);
+        return static_cast<float> (nextRandom()) * (2.0f / 4294967296.0f) - 1.0f;
     }
 
     float pitchVariation() noexcept

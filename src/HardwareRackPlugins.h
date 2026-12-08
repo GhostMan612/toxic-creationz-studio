@@ -201,11 +201,21 @@ public:
         else if (auditionNote == 45)   trigger (voiceLowTom, 0.9f);
         else if (auditionNote == 48)   trigger (voiceMidTom, 0.9f);
 
+        // P-06 wave 1: channel pointers once per block instead of
+        // getSample/setSample per sample. Channel 0 is read into a scalar
+        // before any output channel is written (same as before).
+        const float* cvPtr = buf->getReadPointer (0, base);
+        float* outL = buf->getWritePointer (0, base);
+        float* outR = buf->getWritePointer (1, base);
+        float* outKick = numCh > 2 ? buf->getWritePointer (2, base) : nullptr;
+        float* outSnare = numCh > 3 ? buf->getWritePointer (3, base) : nullptr;
+        float* outHatTom = numCh > 4 ? buf->getWritePointer (4, base) : nullptr;
+
         for (int i = 0; i < n; ++i)
         {
             // Pin 1 / channel 0 is both "CV Accent In" and "Master L": read it
             // into a scalar before any output channel (including 0) is written.
-            const float cv = juce::jlimit (-1.0f, 1.0f, buf->getSample (0, base + i));
+            const float cv = juce::jlimit (-1.0f, 1.0f, cvPtr[i]);
             const float accent = juce::jlimit (0.25f, 2.0f,
                                                1.0f + cv * accentDepth * 0.8f);
 
@@ -230,11 +240,11 @@ public:
             const float master = (kick * kickLevel * 0.95f + snare * snareLevel * 0.62f
                                   + hat * hatLevel * 0.40f + tom * 0.55f) * accent;
 
-            buf->setSample (0, base + i, master);
-            buf->setSample (1, base + i, master);
-            if (numCh > 2) buf->setSample (2, base + i, kick  * kickLevel * accent);
-            if (numCh > 3) buf->setSample (3, base + i, snare * snareLevel * accent);
-            if (numCh > 4) buf->setSample (4, base + i, (hat * hatLevel * 0.6f + tom) * accent);
+            outL[i] = master;
+            outR[i] = master;
+            if (outKick != nullptr) outKick[i] = kick * kickLevel * accent;
+            if (outSnare != nullptr) outSnare[i] = snare * snareLevel * accent;
+            if (outHatTom != nullptr) outHatTom[i] = (hat * hatLevel * 0.6f + tom) * accent;
         }
     }
 
@@ -564,10 +574,17 @@ public:
             }
         }
 
+        // P-06 wave 1: channel pointers once per block instead of
+        // getSample/setSample per sample. Channel 0 is read into a scalar
+        // before any output channel is written (same as before).
+        const float* cvPtr = buf->getReadPointer (0, base);
+        float* outL = buf->getWritePointer (0, base);
+        float* outR = buf->getWritePointer (1, base);
+
         for (int i = 0; i < n; ++i)
         {
             // Pin 1 / channel 0 is "CV Pitch In" and also "Audio Out L".
-            const float cv = juce::jlimit (-1.0f, 1.0f, buf->getSample (0, base + i));
+            const float cv = juce::jlimit (-1.0f, 1.0f, cvPtr[i]);
 
             float mixedL = 0.0f, mixedR = 0.0f;
 
@@ -576,10 +593,20 @@ public:
                 if (! v.active)
                     continue;
 
-                const double semitones = static_cast<double> (v.note - 60)
-                                       + static_cast<double> (cv * cvDepth);
-                const double step = std::pow (2.0, semitones / 12.0) * rateScale;
-                v.pos += step;
+                // P-04: pow(2, semitones/12) ran once per sample per active
+                // voice. The step depends only on the note and the CV, so
+                // recompute it only when the CV moves beyond 1e-4 — cvDepth
+                // is clamped to 0..12 semitones, so a 1e-4 CV change is
+                // inaudible (1.2e-3 semitones). Bit-identical when the CV is
+                // static; within 1e-4 of the old value while it moves.
+                if (std::abs (static_cast<double> (cv) - v.stepCv) > 1.0e-4)
+                {
+                    const double semitones = static_cast<double> (v.note - 60)
+                                           + static_cast<double> (cv * cvDepth);
+                    v.step = std::pow (2.0, semitones / 12.0) * rateScale;
+                    v.stepCv = cv;
+                }
+                v.pos += v.step;
 
                 if (v.pos >= static_cast<double> (numFrames))
                 {
@@ -612,8 +639,8 @@ public:
 
             const float ql = std::round (juce::jlimit (-1.0f, 1.0f, mixedL * gain) * quantSteps) / quantSteps;
             const float qr = std::round (juce::jlimit (-1.0f, 1.0f, mixedR * gain) * quantSteps) / quantSteps;
-            buf->setSample (0, base + i, juce::jlimit (-1.0f, 1.0f, ql));
-            buf->setSample (1, base + i, juce::jlimit (-1.0f, 1.0f, qr));
+            outL[i] = juce::jlimit (-1.0f, 1.0f, ql);
+            outR[i] = juce::jlimit (-1.0f, 1.0f, qr);
         }
     }
 
@@ -685,6 +712,13 @@ private:
         int holdFrame = 0;
         double pos = 0.0;
         double decimPhase = 0.0;
+        // P-04: cached per-voice playback step (pow(2, semitones/12) *
+        // rateScale) plus the CV it was computed for. stepCv starts at a
+        // sentinel (1.0e9, outside the clamped CV range) so the first
+        // block always computes the step; `*targetVoice = Voice {}` in
+        // spawnSamplerVoice resets it on every retrigger.
+        double step = 0.0;
+        double stepCv = 1.0e9;
         bool active = false;
     };
 
@@ -965,6 +999,16 @@ public:
         const float baseDelay = 0.005f * sr;
         const float wowDepth = wow * 0.0045f * sr;
         const float flutterDepth = flutter * 0.0012f * sr;
+        // P-06 wave 1: channel pointers once per block instead of
+        // getSample/setSample per sample. All inputs are read into scalars
+        // before any output channel is written (same as before).
+        const float* inLPtr = buf->getReadPointer (0, base);
+        const float* inRPtr = buf->getReadPointer (1, base);
+        const float* cvPtr = hasCvCh ? buf->getReadPointer (2, base) : nullptr;
+        float* outLPtr = buf->getWritePointer (0, base);
+        float* outRPtr = buf->getWritePointer (1, base);
+        // M-03: track per-channel peaks — the editor used to draw a
+        // fabricated second needle (R = L - 0.5 dB) from one mono peak.
         float outPeakL = 0.0f;
         float outPeakR = 0.0f;
 
@@ -972,9 +1016,9 @@ public:
         {
             // Pin 1/2/3 = channels 0/1/2 are also Audio Out L/R: read all
             // inputs into scalars before writing any output channel.
-            const float inL = buf->getSample (0, base + i);
-            const float inR = buf->getSample (1, base + i);
-            const float cv  = hasCvCh ? juce::jlimit (-1.0f, 1.0f, buf->getSample (2, base + i)) : 0.0f;
+            const float inL = inLPtr[i];
+            const float inR = inRPtr[i];
+            const float cv  = hasCvCh ? juce::jlimit (-1.0f, 1.0f, cvPtr[i]) : 0.0f;
 
             ringL[static_cast<size_t> (writeIndex)] = inL;
             ringR[static_cast<size_t> (writeIndex)] = inR;
@@ -1017,8 +1061,8 @@ public:
             // fabricated second needle (R = L - 0.5 dB) from one mono peak.
             outPeakL = std::max (outPeakL, std::abs (outL));
             outPeakR = std::max (outPeakR, std::abs (outR));
-            buf->setSample (0, base + i, outL);
-            buf->setSample (1, base + i, outR);
+            outLPtr[i] = outL;
+            outRPtr[i] = outR;
         }
 
         currentLevelDbL.store (juce::jlimit (-60.0f, 0.0f,
