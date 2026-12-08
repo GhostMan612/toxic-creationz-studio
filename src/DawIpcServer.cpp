@@ -1152,6 +1152,13 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
     {
         const juce::String action = params.getProperty ("action", "").toString().toLowerCase();
 
+        // Q-06: an unknown action used to silently return success (and still
+        // fire the mutation hook below). Reject it before any mutation;
+        // empty means "no transport action, other params only".
+        if (action.isNotEmpty() && action != "play" && action != "record" && action != "stop")
+            return makeErrorResponse (id, -32602, "Unknown transport action: " + action
+                                          + " (expected play, record, or stop)");
+
         // T-13: tempo is Edit content, so a bpm change gets its own undo
         // transaction (this is the `tempo` handler — there is no separate
         // tempo method; tempo arrives here via transport.control). Position,
@@ -3547,11 +3554,24 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                 biomes.add (RpgSoundboardPlugin::biomeNames()[i]);
             for (int i = 0; i < RpgSoundboardPlugin::numSfx; ++i)
                 effects.add (RpgSoundboardPlugin::sfxNames()[i]);
+            // Q-05: report the LIVE levels from the board, not the request
+            // params — the caller sends no levels, so the params defaults
+            // (0.75 / 0.85) used to be reported regardless of the real
+            // levels. The params defaults are only the no-board fallback.
+            float ambientLevel = static_cast<float> (params.getProperty ("ambient_level", 0.75));
+            float sfxLevel = static_cast<float> (params.getProperty ("sfx_level", 0.85));
+            if (board != nullptr)
+            {
+                if (auto p = board->getAutomatableParameterByID ("ambientLevel"))
+                    ambientLevel = p->getCurrentValue();
+                if (auto p = board->getAutomatableParameterByID ("sfxLevel"))
+                    sfxLevel = p->getCurrentValue();
+            }
             auto* res = new juce::DynamicObject();
             res->setProperty ("active_biome", board != nullptr ? board->getActiveBiome() : "none");
             res->setProperty ("mood_intensity", board != nullptr ? board->getMoodIntensity() : 0.0f);
-            res->setProperty ("ambient_level", static_cast<double> (params.getProperty ("ambient_level", 0.75)));
-            res->setProperty ("sfx_level", static_cast<double> (params.getProperty ("sfx_level", 0.85)));
+            res->setProperty ("ambient_level", static_cast<double> (ambientLevel));
+            res->setProperty ("sfx_level", static_cast<double> (sfxLevel));
             res->setProperty ("available_biomes", juce::var (biomes));
             res->setProperty ("available_sfx", juce::var (effects));
             return makeResultResponse (id, juce::var (res));
@@ -3595,12 +3615,17 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                 static_cast<float> (params.getProperty ("crossfade_sec", 2.0)));
             if (auto p = board->getAutomatableParameterByID ("crossfadeSec"))
                 p->setParameter (crossfade, juce::sendNotification);
-            if (auto p = board->getAutomatableParameterByID ("ambientLevel"))
-                p->setParameter (juce::jlimit (0.0f, 1.0f,
-                    static_cast<float> (params.getProperty ("ambient_level", 0.75))), juce::sendNotification);
-            if (auto p = board->getAutomatableParameterByID ("sfxLevel"))
-                p->setParameter (juce::jlimit (0.0f, 1.0f,
-                    static_cast<float> (params.getProperty ("sfx_level", 0.85))), juce::sendNotification);
+            // Q-05: only touch the levels when the caller sent them — an
+            // omitted level used to silently reset to 0.75 / 0.85 on every
+            // scene change, whatever the user had set.
+            if (params.hasProperty ("ambient_level"))
+                if (auto p = board->getAutomatableParameterByID ("ambientLevel"))
+                    p->setParameter (juce::jlimit (0.0f, 1.0f,
+                        static_cast<float> (params.getProperty ("ambient_level", 0.75))), juce::sendNotification);
+            if (params.hasProperty ("sfx_level"))
+                if (auto p = board->getAutomatableParameterByID ("sfxLevel"))
+                    p->setParameter (juce::jlimit (0.0f, 1.0f,
+                        static_cast<float> (params.getProperty ("sfx_level", 0.85))), juce::sendNotification);
 
             auto* res = new juce::DynamicObject();
             res->setProperty ("active_biome", board->getActiveBiome());
@@ -3611,6 +3636,9 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
 
         const auto sfxName = params.getProperty ("sfx_name", "sword_clash").toString().trim().toLowerCase();
         const int pad = RpgSoundboardPlugin::parseSfx (sfxName);
+        // P-20: an unknown SFX name is an error, not a silent trigger of pad 0.
+        if (pad < 0)
+            return makeErrorResponse (id, -32602, "Unknown sfx: " + sfxName);
         const float velocity = juce::jlimit (0.0f, 1.0f,
             static_cast<float> (params.getProperty ("velocity", 0.9)));
         // T-13: intentionally transaction-free — triggerPad writes lock-free
@@ -3677,6 +3705,14 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         else if (event == "critical_hit") { mood = 0.85f; sfxName = "critical_hit"; }
         else if (event == "spell_cast")   { mood = 0.6f; sfxName = "fireball_cast"; }
         else if (biome.isEmpty())         { biome = "stormy_sea"; }
+
+        // P-20: the event table above only ever assigns valid names, so
+        // these fire only on a caller-supplied biome/sfx — same shape as
+        // rpg.set_scene / rpg.trigger_sfx, rejected the same way.
+        if (RpgSoundboardPlugin::parseBiome (biome) < 0)
+            return makeErrorResponse (id, -32602, "Unknown biome: " + biome);
+        if (sfxName.isNotEmpty() && RpgSoundboardPlugin::parseSfx (sfxName) < 0)
+            return makeErrorResponse (id, -32602, "Unknown sfx: " + sfxName);
 
         auto* board = [&] () -> RpgSoundboardPlugin*
         {
@@ -4048,7 +4084,11 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         };
 
         int count[5] = { 1, 0, 1, 1, 1 }; // default: vintage_crunch
-        if (preset == "clean_ambient")
+        if (preset == "vintage_crunch")
+        {
+            // keep the defaults above
+        }
+        else if (preset == "clean_ambient")
         {
             count[0] = 0; count[1] = 1; count[2] = 1; count[3] = 1; count[4] = 1;
         }
@@ -4059,6 +4099,13 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         else if (preset == "full_board")
         {
             count[0] = 1; count[1] = 1; count[2] = 1; count[3] = 1; count[4] = 1;
+        }
+        // Q-06: an unknown preset used to silently fall through to the
+        // vintage_crunch counts. Reject it before the undo transaction.
+        else
+        {
+            return makeErrorResponse (id, -32602, "Unknown pedalboard preset: " + preset
+                                          + " (expected vintage_crunch, clean_ambient, metal_high_gain, or full_board)");
         }
 
         auto* track = tracks[trackIdx];

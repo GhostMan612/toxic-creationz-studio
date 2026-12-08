@@ -39,13 +39,18 @@ public:
     static constexpr int numBiomes = 6;
     static constexpr int numSfx = 10;
 
+    // P-20: -1 on unknown — the name is not a biome. Callers that index
+    // with the result MUST check first: the RPC handlers return -32602,
+    // while the plugin-internal callers (setBiome, constructor, restore,
+    // initialise) clamp to 0 so a stale persisted name can never index
+    // out of range. The old silent fallback to 0 is gone at the boundary.
     static int parseBiome (const juce::String& raw)
     {
         const auto name = raw.trim().toLowerCase();
         for (int i = 0; i < numBiomes; ++i)
             if (name == biomeNames()[i])
                 return i;
-        return 0;
+        return -1;
     }
 
     static int parseSfx (const juce::String& raw)
@@ -54,7 +59,7 @@ public:
         for (int i = 0; i < numSfx; ++i)
             if (name == sfxNames()[i])
                 return i;
-        return 0;
+        return -1;
     }
 
     explicit RpgSoundboardPlugin (te::PluginCreationInfo info) : te::Plugin (info)
@@ -72,7 +77,8 @@ public:
         // restorePluginStateFromValueTree() on load, and initialise() only
         // runs once playback starts — so without this the atomic would stay
         // at its default 0 and getBiomeIndex() would lie until then.
-        biomeIndex.store (parseBiome (biomeValue.get()), std::memory_order_relaxed);
+        // P-20: clamp — a stale persisted name parses to -1, never an index.
+        biomeIndex.store (juce::jmax (0, parseBiome (biomeValue.get())), std::memory_order_relaxed);
 
         ambientParam = addParam ("ambientLevel", TRANS("Ambient Level"), { 0.0f, 1.0f });
         sfxParam     = addParam ("sfxLevel", TRANS("SFX Level"), { 0.0f, 1.0f });
@@ -132,7 +138,8 @@ public:
                                           crossfadeValue, ceilingValue, biomeValue);
         // A-M2: the biome index is parsed once on the message thread; the audio
         // thread reads the atomic only, never the CachedValue<String>.
-        biomeIndex.store (parseBiome (biomeValue.get()), std::memory_order_relaxed);
+        // P-20: clamp — a stale persisted name parses to -1, never an index.
+        biomeIndex.store (juce::jmax (0, parseBiome (biomeValue.get())), std::memory_order_relaxed);
         for (auto* p : getAutomatableParameters())
             p->updateFromAttachedValue();
     }
@@ -143,7 +150,8 @@ public:
         phase = 0.0;
         rng = 0x9e3779b9u ^ static_cast<std::uint32_t> (static_cast<std::int64_t> (clampedSampleRate));
         fadePos = 1.0;
-        activeBiome = parseBiome (biomeValue.get());
+        // P-20: clamp — a stale persisted name parses to -1, never an index.
+        activeBiome = juce::jmax (0, parseBiome (biomeValue.get()));
         biomeIndex.store (activeBiome, std::memory_order_relaxed);
         previousBiome = activeBiome;
         for (auto& voice : voices)
@@ -175,11 +183,14 @@ public:
 
     /** Message-thread biome setter: parses the name once and publishes the
         index to the audio thread via the atomic. Never call parseBiome() from
-        applyToBuffer() — trim()/toLowerCase() allocate on the heap. */
+        applyToBuffer() — trim()/toLowerCase() allocate on the heap.
+        P-20: an unknown name falls back to biome 0 here (pinned by the
+        WO-025 smoke block); the RPC handlers reject unknown names with
+        -32602 before ever calling setBiome(). */
     void setBiome (const juce::String& biome)
     {
         const auto normalised = biome.trim().toLowerCase();
-        biomeIndex.store (parseBiome (normalised), std::memory_order_relaxed);
+        biomeIndex.store (juce::jmax (0, parseBiome (normalised)), std::memory_order_relaxed);
         biomeValue = normalised;
     }
 
