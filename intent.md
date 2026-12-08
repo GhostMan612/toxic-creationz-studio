@@ -45,21 +45,22 @@ owning what this VM cannot run.
 
 ## Where the product stands (verified live 8 Dec 2026 ~02:10 CST)
 
-- Main: `59b5e1f` — "docs(handbooks): GGUF shared store is Documents,
-  not root (Glenn reversal 6 Dec ~22:13 CST) (#52)". All 3 CI legs
-  green on main. Python suite: **162 tests OK** (baseline).
-- WO-001–WO-039 merged; tag `v2.3.0`. 13 handbook sets on main
+- Main: `5d679c19` — "docs(handbooks): place Godot 4 Cheat Sheets
+  (4-Pack) v1.1 (#55)", squash-merged 8 Dec 2026 ~02:12 CST. Main
+  CI was still running on the new head at the time this file was
+  written; the previous head `59b5e1f` was all green. Python suite:
+  **162 tests OK** (baseline).
+- WO-001–WO-039 merged; tag `v2.3.0`. 14 handbook sets on main
   (Windows Packaging, TCS Tracktion, C++/JUCE Expanded, Performance
   Profiling, MCP Servers, Android Audio/Oboe/Whisper, Python API,
   Git/CI-CD, Testing/QA v1.2, C++/JUCE Audio, OSS Licensing/SBOM
-  v1.1, MCP Tool Bridges & Multi-Agent, On-Device AI & Local LLMs).
-- Open PRs: **#53** state handoff (`docs/state/`, ready, clean —
-  Glenn's review pending; do NOT merge on auto-merge, it carries an
-  explicit hold), **#54** JUCE splash screen (draft), **#55–#58**
-  handbook placements (drafts: Godot 4 v1.1, TypeScript MCP v1.1,
-  Media/FFmpeg v1.1, OSS Licensing v1.2). All six touch nothing in
-  `mcp/ai_audio_worker.py`, `mcp/daw_mcp_server.py`,
-  `mcp/test_mcp_server.py` outside their own scope.
+  v1.1, MCP Tool Bridges & Multi-Agent, On-Device AI & Local LLMs,
+  Godot 4).
+- Open PRs: **#53** state handoff MERGED 8 Dec 2026 as `97bf8eff`
+  — `docs/state/` is on main now. **#54** JUCE splash screen
+  (draft). **#56–#58** handbook placements (drafts: TypeScript MCP
+  v1.1, Media/FFmpeg v1.1, OSS Licensing v1.2). This PR (#59) is the
+  cognitive root itself.
 - 0 open issues (7 Dec 2026 check-in). `docs/qa/runs/` empty — no
   QA run attests main yet.
 
@@ -121,11 +122,11 @@ merged). What remains:
 - **REPO_STATE refresh:** `docs/REPO_STATE.md` on main is stale
   (6 Dec, `f60e30e`); refresh via a small PR after the handbook
   merges land. The fresh snapshot is `docs/state/REPO_STATE-2026-12-07.md`
-  (PR #53, pending Glenn's review).
-- **Handbook queue:** #55 → #56 → #57 → #58 in order (all four
+  (merged by PR #53, 8 Dec 2026).
+- **Handbook queue:** #56 → #57 → #58 in order (all three
   touch `docs/handbooks/README.md` — merge one, rebase the rest,
-  same as the #36–#42 queue). #53 state handoff and #54 splash
-  are separate tracks; do not conflate them with the handbook
+  same as the #36–#42 queue). #54 splash
+  is a separate track; do not conflate it with the handbook
   queue.
 - **REA program:** pass 1 (top 10) + pass 2 (top 12) DONE,
   read-only research, reports in `docs/state/rea/` (PR #53).

@@ -6,7 +6,8 @@
 > word → the standing merge rule (Glenn, 7 Dec 2026 ~17:17 CST:
 > CI green on the PR head AND MERGEABLE/CLEAN, drafts ready first,
 > squash-merge, prune only after confirming) → `docs/SHARED_BRIEF.md`
-> → `docs/REPO_STATE.md` (fresh snapshot in `docs/state/`, PR #53)
+> → `docs/REPO_STATE.md` (fresh snapshot in `docs/state/`, merged
+> by PR #53, 8 Dec 2026)
 > → `docs/LOOP_RULES.md` (Rules 9–12) → these four root files →
 > the handbooks. See `soul.md` for the full ladder. TCS has no
 > `RULES.md` — do not invent one or import another repo's.
@@ -62,8 +63,8 @@ python tools/leak_scan.py
 
 ## Where the live state is
 
-- `docs/state/README.md` — live-state index (PR #53, not on main
-  yet). `docs/REPO_STATE.md` on main is stale (6 Dec, `f60e30e`).
+- `docs/state/README.md` — live-state index (merged by PR #53,
+  8 Dec 2026). `docs/REPO_STATE.md` on main is stale (6 Dec, `f60e30e`).
 - Reconciliation log (VM-side, live):
   `~/workspace/toxic-creationz-reconciliation-2026-12-06.md`.
 - `docs/SHARED_BRIEF.md` — the governing brief.

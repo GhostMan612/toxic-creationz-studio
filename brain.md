@@ -6,7 +6,7 @@ under the 4-file Cognitive Root Protocol. A map, not an encyclopedia:
 directory / module topology, entry points, commands, and typed links
 to external knowledge. Pointers only — never inline full docs. Every
 path in the on-main sections below was verified against main's tree
-(`59b5e1f`, 8 Dec 2026). Paths in open PRs are marked as such and are
+(`5d679c19`, 8 Dec 2026). Paths in open PRs are marked as such and are
 NOT on main yet. Distinct from the Codex Brain skill and from the
 Drive/SQLite Codex store. If this file disagrees with
 `docs/SHARED_BRIEF.md`, `docs/REPO_STATE.md`, or the standing merge
@@ -144,7 +144,8 @@ code. (`AGENTS.md` carries the same instruction.)
   (`third_party/JUCE`, `third_party/tracktion_engine`). Never cite
   "GPLv3" for JUCE.
 - **TCS has NO license.** GitHub API `license` is `null`,
-  `/license` 404s, no LICENSE file at main `59b5e1f`. D7
+  `/license` 404s, no LICENSE file at main `5d679c19` (verified live
+  8 Dec 2026). D7
   (Glenn's license election) is open; REA auto-copy is BLOCKED.
 - **GGUF canonical:** `/storage/emulated/0/Documents/.Sovereign_GGUFs`
   via SAF, never storage root. TCS is Windows desktop — zero
@@ -170,20 +171,21 @@ code. (`AGENTS.md` carries the same instruction.)
   rule), `docs/REPO_STATE.md` (stale — 6 Dec, `f60e30e`),
   `docs/LOOP_RULES.md` (Rules 9–12 + merge-shape/revert table),
   `docs/decisions/masterbook-closeout-2026-12-06.md`.
-- **Live state (PR #53, not on main yet):** `docs/state/` —
+- **Live state:** `docs/state/` — merged by PR #53 (8 Dec 2026,
+  `97bf8eff`):
   `REPO_STATE-2026-12-07.md` (fresh snapshot),
   `README.md` (index + SHA-256 table), `audits/` (11 root audit
   files), `rea/` (REA pass-1 + pass-2 reports),
   `reconciliation-2026-12-04.md` + `reconciliation-2026-12-06.md`
   (snapshots), `local-model-specs-2026-12-04.md` (spec pack),
   `sweep-2026-12-07.md`.
-- **Handbooks on main** (`docs/handbooks/`, 13 books +
+- **Handbooks on main** (`docs/handbooks/`, 14 books +
   `README.md`): Windows Desktop Packaging; TCS Tracktion Engine
   AI DAW; C++/JUCE Expanded 6-pack; Performance Profiling; MCP
   Servers & Agent Orchestration; Android Audio / Oboe / Whisper;
   Python API; Git / CI-CD; Testing / QA v1.2; C++/JUCE Audio; OSS
   Licensing / SBOM v1.1; MCP Tool Bridges & Multi-Agent;
-  On-Device AI & Local LLMs. 4 more in open draft PRs (#55–#58).
+  On-Device AI & Local LLMs; Godot 4. 3 more in open draft PRs (#56–#58).
   Known staleness (flagged, not fixed here): #31's "TCS itself is
   C++ JUCE 9 with no MCP server inside the DAW" line (FastMCP is
   real in `mcp/daw_mcp_server.py`); #42's killpg "new ground"
@@ -204,15 +206,11 @@ code. (`AGENTS.md` carries the same instruction.)
 
 ## Pending — in open PRs, NOT on main (do not cite as on-main paths)
 
-- `docs/state/` — VM state handoff snapshot (README index,
-  audits, findings, specs, REA reports, triaged notes). PR #53
-  (ready, MERGEABLE/CLEAN, Glenn's review pending — explicit hold).
 - `src/SplashScreenComponent.h/.cpp` + Main.cpp wiring + 4 Catch2
   timing tests — JUCE startup splash (700 ms minimum display,
   5 s animation-motion cap, dismiss on init-complete; logo seam
   is `SplashScreenComponent::drawLogoMark()`, draws nothing today).
   PR #54 (draft). Untested: no Windows runtime run from this VM.
-- `docs/handbooks/` additions — 4 books in PRs #55–#58 (Godot 4
-  v1.1, TypeScript MCP v1.1, Media/FFmpeg v1.1, OSS Licensing v1.2;
+- `docs/handbooks/` additions — 3 books in PRs #56–#58 (TypeScript MCP v1.1, Media/FFmpeg v1.1, OSS Licensing v1.2;
   all drafts, all touch `docs/handbooks/README.md` — merge in
   order, rebase the rest).

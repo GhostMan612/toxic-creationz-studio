@@ -10,31 +10,32 @@ disagrees with `docs/SHARED_BRIEF.md`, `docs/REPO_STATE.md`, or the
 standing merge rule, those win — see `soul.md` for the precedence
 ladder.
 
-**Snapshot date:** 8 Dec 2026. Main verified live ~02:10 CST.
+**Snapshot date:** 8 Dec 2026. Main verified live ~02:25 CST.
 
 **For changing state, read `docs/state/README.md`** — the live-state
-index. It is placed by PR #53 (branch `docs/state-2026-12-07`, head
-`e7e7fd7c1d95d88edd233df1af698b0fb8e1065b`; open and marked ready at
-the time this file was written, MERGEABLE/CLEAN, awaiting Glenn's
-review — **not on main yet**). Open-PR states, CI results, and the
-decision list go stale within hours; they live there, not here. This
-file carries only the slow-moving facts. Until #53 merges, the
-on-main state snapshot is the stale `docs/REPO_STATE.md` (6 Dec,
-main `f60e30e`) — do not cite it as current.
+index. It landed on main with PR #53 (merged 8 Dec 2026 as
+`97bf8eff`, branch `docs/state-2026-12-07`, head
+`e7e7fd7c1d95d88edd233df1af698b0fb8e1065b`). Open-PR states, CI
+results, and the decision list go stale within hours; they live
+there, not here. This file carries only the slow-moving facts.
+The on-main `docs/REPO_STATE.md` is still the stale 6 Dec snapshot
+(main `f60e30e`) — do not cite it as current; the fresh snapshot is
+`docs/state/REPO_STATE-2026-12-07.md`.
 
 ## Verified main
 
-- Main: `59b5e1fb0a7e7ba869d589f308e54728d3a65616` —
-  "docs(handbooks): GGUF shared store is Documents, not root
-  (Glenn reversal 6 Dec ~22:13 CST) (#52)", squash-merged
-  7 Dec 2026 ~01:57 CST. All 3 CI legs green on main
-  (build-and-smoke-test, linux-release, macos-release).
-- WO-001–WO-039 merged; tag `v2.3.0`. 13 handbook sets on main.
-- Open PRs (verified live 8 Dec ~02:10 CST): **#53** state handoff
-  (ready, clean, Glenn's review pending — explicit hold, do NOT
-  merge on auto-merge); **#54** JUCE splash (draft); **#55–#58**
-  handbook placements (drafts: Godot 4 v1.1, TypeScript MCP v1.1,
-  Media/FFmpeg v1.1, OSS Licensing v1.2). 0 open issues.
+- Main: `5d679c19d48e11bd3c38e979fa5180e1e08f93e5` —
+  "docs(handbooks): place Godot 4 Cheat Sheets (4-Pack) v1.1 (#55)",
+  squash-merged 8 Dec 2026 ~02:12 CST. Main CI was still running on
+  the new head at the time this file was written; the previous head
+  `59b5e1f` was all green (build-and-smoke-test, linux-release,
+  macos-release).
+- WO-001–WO-039 merged; tag `v2.3.0`. 14 handbook sets on main.
+- Open PRs (verified live 8 Dec ~02:25 CST): **#53** state handoff
+  MERGED 8 Dec 2026 as `97bf8eff` — `docs/state/` is on main.
+  **#54** JUCE splash (draft). **#56–#58** handbook placements
+  (drafts: TypeScript MCP v1.1, Media/FFmpeg v1.1, OSS Licensing
+  v1.2). This PR (#59) is the cognitive root itself. 0 open issues.
 
 ## Test counts (verified)
 

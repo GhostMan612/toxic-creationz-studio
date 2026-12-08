@@ -24,9 +24,9 @@ following, the following wins, in this order:
 3. `docs/SHARED_BRIEF.md` — the repo's governing brief (pipeline
    state, worktree rule, auditor discipline, loop-rule pointers).
 4. `docs/REPO_STATE.md` — the repo-state snapshot on main (stale:
-   6 Dec 2026, main `f60e30e`; the fresh snapshot lives in
-   `docs/state/REPO_STATE-2026-12-07.md`, placed by PR #53 — draft at
-   the time this file was written, not on main yet).
+   6 Dec 2026, main `f60e30e`; the fresh snapshot is
+   `docs/state/REPO_STATE-2026-12-07.md`, merged by PR #53 on
+   8 Dec 2026 as `97bf8eff`).
 5. `docs/LOOP_RULES.md` — Glenn's Rules 9–12 (token scope, draft PRs,
    never chain a branch delete, minutes cap) + the merge-shape/revert
    table. Note: the standing merge rule above supersedes this file's
@@ -87,7 +87,7 @@ another repo's `RULES.md` revision here — Vision-Engine's
 
 1. **No license on file — do not invent one.** TCS has NO repo
    license (GitHub API `license` is `null`, `/license` 404s, no
-   LICENSE file at main `59b5e1f` — verified live 7 Dec 2026).
+   LICENSE file at main `5d679c19` — verified live 8 Dec 2026).
    The license election (D7) is Glenn's call alone: two separate
    elections, JUCE AGPL-3.0-only vs commercial and Tracktion
    GPL-3.0-or-later vs commercial. Until D7 lands, **no code from
