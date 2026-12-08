@@ -1420,7 +1420,13 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
     if (method == "bgm.generate")
     {
         if (riffLibrary.getRiffs().empty())
-            riffLibrary.ensureStarterPack (RiffLibrary::getDefaultLibraryDirectory());
+        {
+            const auto libraryDir = RiffLibrary::getDefaultLibraryDirectory();
+
+            if (! riffLibrary.ensureStarterPack (libraryDir))
+                std::cerr << "[DAW_IPC] WARNING: could not create starter pack directory "
+                          << libraryDir.getFullPathName() << std::endl;
+        }
 
         BgmRequest req;
 

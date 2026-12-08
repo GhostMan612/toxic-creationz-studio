@@ -1,7 +1,11 @@
 #include "PluginPresetManager.h"
 
+#include "TcsStorageRoot.h"
+
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <iostream>
 #include <vector>
 
 namespace
@@ -204,28 +208,122 @@ bool writeStarterWav (const juce::File& wavFile, double durationSec, int kind)
 
 juce::File PluginPresetManager::getStudioPresetsRootDir()
 {
-    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                   .getChildFile ("Toxic Creationz Studio")
-                   .getChildFile ("Presets");
-    dir.createDirectory();
+    // O-M3: under the injectable studio root (tcs::getStudioRoot), which the
+    // Android shell sets from getExternalFilesDir() / a SAF tree. The
+    // Documents default is unchanged on desktop.
+    auto dir = tcs::getStudioRoot().getChildFile ("Presets");
+
+    // O-M3: creation is checked, not ignored — an unwritable root used to
+    // fail silently and every later preset write vanished with it.
+    if (! tcs::ensureDirectory (dir))
+        std::cerr << "[PRESETS] WARNING: could not create presets directory "
+                  << dir.getFullPathName() << std::endl;
+
     return dir;
 }
 
 juce::File PluginPresetManager::getUserPresetsDirectory (const juce::String& pluginType)
 {
     auto dir = getStudioPresetsRootDir().getChildFile (sanitizeTypeFolderName (pluginType));
-    dir.createDirectory();
+
+    if (! tcs::ensureDirectory (dir))
+        std::cerr << "[PRESETS] WARNING: could not create user presets directory "
+                  << dir.getFullPathName() << std::endl;
+
     return dir;
 }
 
 juce::File PluginPresetManager::getDefaultSamplerKitDirectory()
 {
-    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                   .getChildFile ("Toxic Creationz Studio")
+    auto dir = tcs::getStudioRoot()
                    .getChildFile ("SamplerKits")
                    .getChildFile ("Neon808Kit");
-    dir.createDirectory();
+
+    if (! tcs::ensureDirectory (dir))
+        std::cerr << "[PRESETS] WARNING: could not create sampler kit directory "
+                  << dir.getFullPathName() << std::endl;
+
     return dir;
+}
+
+juce::StringArray PluginPresetManager::findDroppedPluginTypes (const juce::ValueTree& editState,
+                                                              te::Edit& loadedEdit)
+{
+    // File side: every distinct PLUGIN type name in the saved state.
+    // Tracktion stores each plugin as a ValueTree of type "PLUGIN" with its
+    // xmlTypeName in the "type" property (te::IDs::type). Walk the whole
+    // tree — track lists and rack lists alike — so a type used only inside
+    // a rack is still counted as named.
+    juce::StringArray namedTypes;
+
+    std::function<void (const juce::ValueTree&)> collectNamed = [&] (const juce::ValueTree& node)
+    {
+        if (node.getType() == juce::Identifier ("PLUGIN"))
+        {
+            const auto typeName = node.getProperty (te::IDs::type).toString().trim();
+
+            if (typeName.isNotEmpty() && ! namedTypes.contains (typeName))
+                namedTypes.add (typeName);
+        }
+
+        // ValueTree is a cheap reference-counted handle: iterate by value,
+        // not const&, so no -Wdangling-reference trip on the iterator's
+        // by-value dereference.
+        for (auto child : node)
+            collectNamed (child);
+    };
+
+    collectNamed (editState);
+
+    if (namedTypes.isEmpty())
+        return {};
+
+    // Loaded side: every plugin type actually instantiated, from audio-track
+    // plugin lists and rack plugin lists.
+    juce::StringArray loadedTypes;
+
+    for (auto* track : te::getAudioTracks (loadedEdit))
+    {
+        if (track == nullptr)
+            continue;
+
+        for (auto* p : track->pluginList)
+        {
+            if (p == nullptr)
+                continue;
+
+            const auto typeName = p->getPluginType();
+
+            if (typeName.isNotEmpty() && ! loadedTypes.contains (typeName))
+                loadedTypes.add (typeName);
+        }
+    }
+
+    for (auto* rack : loadedEdit.getRackList().getTypes())
+    {
+        if (rack == nullptr)
+            continue;
+
+        for (auto* p : rack->getPlugins())
+        {
+            if (p == nullptr)
+                continue;
+
+            const auto typeName = p->getPluginType();
+
+            if (typeName.isNotEmpty() && ! loadedTypes.contains (typeName))
+                loadedTypes.add (typeName);
+        }
+    }
+
+    juce::StringArray dropped;
+
+    for (const auto& typeName : namedTypes)
+        if (! loadedTypes.contains (typeName))
+            dropped.add (typeName);
+
+    dropped.sort (true);
+    return dropped;
 }
 
 juce::StringArray PluginPresetManager::getFactoryPresetNames (te::Plugin& plugin)

@@ -42,5 +42,10 @@ namespace core
         ids.autoPitch      = AutoPitchPlugin::xmlTypeName;
         return ids;
     }
+
+    juce::String getAudioBackendName()
+    {
+        return juce::String (TCS_AUDIO_BACKEND_NAME);
+    }
 }
 }

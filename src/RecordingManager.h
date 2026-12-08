@@ -50,7 +50,13 @@ public:
     int commitRetrospectiveMidi (te::Edit& targetEdit, int trackIndex = -1);
     int getRetrospectiveNoteCount() const noexcept { return static_cast<int> (retrospectiveNotes.size()); }
 
-    // Non-destructive audio take writer & WaveAudioClip committer
+    // Non-destructive audio take writer & WaveAudioClip committer.
+    // The buffer overload keeps the WHOLE take in RAM: a 10-minute stereo
+    // take at 48 kHz is ~115 MB before the WAV write. Long / streamed takes
+    // must use commitRecordedAudioTakeFromFile instead — it reads only the
+    // WAV header (length + sample rate) and never loads audio bytes, so the
+    // max in-RAM window is one drain chunk (4096 frames) on the streaming
+    // side. The buffer overload stays for short smoke-test takes only.
     static bool commitRecordedAudioTake (te::Edit& edit,
                                          te::AudioTrack& track,
                                          const juce::AudioBuffer<float>& recordedBuffer,
@@ -58,6 +64,19 @@ public:
                                          double startBeat,
                                          const juce::File& takesDirectory,
                                          juce::File* outTakeFile = nullptr);
+
+    // File-path commit (O-M5): inserts the wave clip + take-lane entry for a
+    // WAV the caller already streamed to disk (Oboe input -> SPSC -> worker
+    // accumulator). Validates the file exists and is a readable WAV, reads
+    // only its header for the length, and shares the clip-insertion tail
+    // with commitRecordedAudioTake. No audio bytes are loaded into RAM.
+    // Returns false (and leaves the Edit untouched) when the file is
+    // missing, unreadable, or has zero length.
+    static bool commitRecordedAudioTakeFromFile (te::Edit& edit,
+                                                 te::AudioTrack& track,
+                                                 const juce::File& wavFile,
+                                                 double startBeat,
+                                                 juce::File* outTakeFile = nullptr);
 
     // Multi-take loop comping. Take lanes live in a TCS_TAKE_LANES child tree
     // on the track's ValueTree so they persist with the .tracktionedit file.
