@@ -1,0 +1,7 @@
+# Dev-only test tooling (B-01). Installed by CI, never by the app.
+# Pins verified by a live install on 2026-12-08 (isolated venv):
+# hypothesis 6.170.33, mutmut 3.10.0, syrupy 7.0.4.
+# (The audit's syrupy>=4.0,<5 pin is stale — syrupy is at 7.x now.)
+hypothesis>=6.170.33,<7
+mutmut>=3.10.0,<4
+syrupy>=7.0.4,<8
