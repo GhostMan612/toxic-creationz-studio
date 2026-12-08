@@ -87,7 +87,7 @@ static std::string sha256Hex (const void* data, std::size_t size)
     for (std::size_t off = 0; off < msg.size(); off += 64)
     {
         std::uint32_t w[64];
-        for (int i = 0; i < 16; ++i)
+        for (std::size_t i = 0; i < 16; ++i)
             w[i] = (static_cast<std::uint32_t> (msg[off + i * 4]) << 24)
                  | (static_cast<std::uint32_t> (msg[off + i * 4 + 1]) << 16)
                  | (static_cast<std::uint32_t> (msg[off + i * 4 + 2]) << 8)
