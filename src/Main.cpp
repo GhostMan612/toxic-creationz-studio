@@ -22,6 +22,7 @@
 #include "SfxForgeEngine.h"
 #include "SplashScreenComponent.h"
 #include "StudioPluginWindow.h"
+#include "TcsProcessMemory.h"
 #include "VocalChannelPlugin.h"
 #include "VocalPitchTunerPlugins.h"
 #include "VocalSpecAnalyzer.h"
@@ -31,12 +32,111 @@
 #include <bitset>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <future>
 #include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
 
 //==============================================================================
 // Headless regression harness (AI DAW.exe --smoke-test)
 //==============================================================================
+
+// SHA-256 hex of a file's bytes (A-06: replaces the WO-002 mtime-equality
+// assertion — filesystem timestamp granularity can make "unmodified" read
+// as "modified"). Empty string when the file cannot be read.
+// SHA-256 (FIPS 180-4), implemented here because the vendored JUCE has no
+// juce::SHA256 — all three CI legs fail on it. Self-contained, used only by
+// the A-06 file-identity check (change detection, not a crypto boundary).
+static std::string sha256Hex (const void* data, std::size_t size)
+{
+    static constexpr std::uint32_t k[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+
+    auto rotr = [] (std::uint32_t x, std::uint32_t n) { return (x >> n) | (x << (32u - n)); };
+
+    std::uint32_t h[8] = {
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+
+    // Padded message: data + 0x80 + zeroes + 64-bit big-endian bit length.
+    std::vector<std::uint8_t> msg;
+    if (size > 0)
+    {
+        const auto* bytes = static_cast<const std::uint8_t*> (data);
+        msg.assign (bytes, bytes + size);
+    }
+    const std::uint64_t bitLen = static_cast<std::uint64_t> (size) * 8u;
+    msg.push_back (0x80u);
+    while ((msg.size() % 64u) != 56u)
+        msg.push_back (0u);
+    for (int i = 7; i >= 0; --i)
+        msg.push_back (static_cast<std::uint8_t> ((bitLen >> (i * 8)) & 0xffu));
+
+    for (std::size_t off = 0; off < msg.size(); off += 64)
+    {
+        std::uint32_t w[64];
+        for (std::size_t i = 0; i < 16; ++i)
+            w[i] = (static_cast<std::uint32_t> (msg[off + i * 4]) << 24)
+                 | (static_cast<std::uint32_t> (msg[off + i * 4 + 1]) << 16)
+                 | (static_cast<std::uint32_t> (msg[off + i * 4 + 2]) << 8)
+                 | static_cast<std::uint32_t> (msg[off + i * 4 + 3]);
+        for (int i = 16; i < 64; ++i)
+        {
+            const std::uint32_t s0 = rotr (w[i - 15], 7) ^ rotr (w[i - 15], 18) ^ (w[i - 15] >> 3);
+            const std::uint32_t s1 = rotr (w[i - 2], 17) ^ rotr (w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+
+        std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        std::uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; ++i)
+        {
+            const std::uint32_t s1 = rotr (e, 6) ^ rotr (e, 11) ^ rotr (e, 25);
+            const std::uint32_t ch = (e & f) ^ ((~e) & g);
+            const std::uint32_t t1 = hh + s1 + ch + k[i] + w[i];
+            const std::uint32_t s0 = rotr (a, 2) ^ rotr (a, 13) ^ rotr (a, 22);
+            const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            const std::uint32_t t2 = s0 + maj;
+            hh = g; g = f; f = e; e = d + t1;
+            d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+
+    static constexpr char hexDigits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve (64);
+    for (int i = 0; i < 8; ++i)
+        for (int s = 28; s >= 0; s -= 4)
+            out.push_back (hexDigits[(h[i] >> s) & 0xfu]);
+    return out;
+}
+
+static juce::String fileSha256 (const juce::File& file)
+{
+    juce::FileInputStream in (file);
+
+    if (! in.openedOk())
+        return {};
+
+    juce::MemoryBlock block;
+    in.readIntoMemoryBlock (block);
+    return juce::String (sha256Hex (block.getData(), block.getSize()));
+}
+
 int MainComponent::runHeadlessSmokeTest()
 {
     GhostBrain::setHeadless (true);
@@ -134,7 +234,10 @@ int MainComponent::runHeadlessSmokeTest()
     app.saveSession();
 
     const auto savedSize = savedFile.getSize();
-    const auto savedModified = savedFile.getLastModificationTime();
+    // A-06: size + content hash, not mtime equality — filesystem timestamp
+    // granularity (notably FAT/exFAT or coarse CI filesystems) can make an
+    // unmodified file read as modified.
+    const auto savedHash = fileSha256 (savedFile);
 
     const auto otherFile = tempDir.getChildFile ("aidaw_wo002_other.tracktionedit");
     otherFile.deleteFile();
@@ -143,7 +246,7 @@ int MainComponent::runHeadlessSmokeTest()
 
     if (! savedFile.existsAsFile()
         || savedFile.getSize() != savedSize
-        || savedFile.getLastModificationTime() != savedModified)
+        || fileSha256 (savedFile) != savedHash)
     {
         std::cerr << "[SMOKE_TEST] FAIL: createNewSession modified an existing saved .tracktionedit" << std::endl;
         return 1;
@@ -849,8 +952,14 @@ int MainComponent::runHeadlessSmokeTest()
     {
         int boundTestPort = 0;
 
-        for (int candidatePort = 19450; candidatePort <= 19465; ++candidatePort)
+        for (int candidatePort = 19450; candidatePort <= 19499; ++candidatePort)
         {
+            // A-06: widened from 19450–19465. The 16-port ranges were a
+            // deterministic-failure cliff, not a flake: if every port in the
+            // range is occupied the smoke run fails 5/5 with "could not bind
+            // a loopback test port". 50 ports does not remove the cliff, it
+            // only makes it 3x harder to hit — a truly free port still has
+            // to come from the loopback range, not from a fixed list.
             // Recon6-AUTH: the smoke test drives mutating RPCs, so it issues
             // itself a destructive-scoped token; the auth frame below uses it.
             if (app.ipcServer.startListening (candidatePort, DawIpcServer::Scope::Destructive))
@@ -1364,8 +1473,10 @@ int MainComponent::runHeadlessSmokeTest()
 
             int boundTestPort = 0;
 
-            for (int candidatePort = 19466; candidatePort <= 19485; ++candidatePort)
+            for (int candidatePort = 19500; candidatePort <= 19549; ++candidatePort)
             {
+                // A-06: widened from 19466–19485 (same deterministic-fail
+                // cliff note as the WO-007 range above).
                 // Recon6-AUTH: see the WO-007 block — destructive-scoped token.
                 if (app.ipcServer.startListening (candidatePort, DawIpcServer::Scope::Destructive))
                 {
@@ -1553,6 +1664,221 @@ int MainComponent::runHeadlessSmokeTest()
         wo009TempDir.deleteRecursively();
 
         std::cout << "[SMOKE_TEST] WO-009 filePathResolver, MCP rack.patch/import_file & Master Mixdown WAV PASS" << std::endl;
+    }
+
+    //===========================================================================
+    // QA-J A-05: DawIpcServer flag lifecycle stress — rapid start/stop cycles,
+    // stop during a posted callback, shutdown drain returns -32001.
+    //===========================================================================
+    {
+        // Distinct range (A-06 widened WO-007 to 19450–19499 and WO-009 to
+        // 19500–19549); no overlap with either, and no new fixed port.
+        int boundTestPort = 0;
+
+        for (int candidatePort = 19550; candidatePort <= 19599; ++candidatePort)
+        {
+            if (app.ipcServer.startListening (candidatePort, DawIpcServer::Scope::Destructive))
+            {
+                boundTestPort = candidatePort;
+                break;
+            }
+        }
+
+        if (boundTestPort == 0 || ! app.ipcServer.isListening())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-05 DawIpcServer could not bind loopback test port" << std::endl;
+            return 1;
+        }
+
+        struct A05ListenGuard
+        {
+            DawIpcServer& server;
+            ~A05ListenGuard() { server.stopListening(); }
+        } a05Guard { app.ipcServer };
+
+        // (1) Rapid cycle: startListening -> stopListening x20. isListening()
+        // must flip each time and the port must rebind.
+        for (int cycle = 0; cycle < 20; ++cycle)
+        {
+            app.ipcServer.stopListening();
+
+            if (app.ipcServer.isListening())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 stopListening left isListening() true on cycle "
+                          << cycle << std::endl;
+                return 1;
+            }
+
+            if (! app.ipcServer.startListening (boundTestPort, DawIpcServer::Scope::Destructive)
+                || ! app.ipcServer.isListening()
+                || app.ipcServer.getBoundPort() != boundTestPort)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 startListening did not rebind port "
+                          << boundTestPort << " on cycle " << cycle << std::endl;
+                return 1;
+            }
+        }
+
+        // (2) Stop during a posted callback: drive one request onto the queue
+        // from a worker thread (its enqueueAndWaitForMessageThread posts the
+        // callAsync drain and then waits), call stopListening() immediately
+        // WITHOUT pumping the queue, then pump the message loop. The posted
+        // lambda must observe the cleared aliveFlag and touch nothing — no
+        // crash — and isListening() must read false.
+        {
+            auto workerFuture = std::async (std::launch::async, [&app]()
+            {
+                return app.ipcServer.enqueueAndWaitForMessageThread (
+                    R"({"jsonrpc":"2.0","id":501,"method":"daw.ping","params":{}})",
+                    DawIpcServer::Scope::Destructive);
+            });
+
+            // Bounded condition poll (not a blind sleep): wait until the
+            // request is provably queued, so the stop below is guaranteed
+            // to land while a callback is posted but unrun.
+            const auto queuedDeadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+            while (app.ipcServer.getPendingRequestCount() == 0
+                   && std::chrono::steady_clock::now() < queuedDeadline)
+                std::this_thread::sleep_for (std::chrono::milliseconds (5));
+
+            if (app.ipcServer.getPendingRequestCount() == 0)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 request was never queued" << std::endl;
+                return 1;
+            }
+
+            app.ipcServer.stopListening();
+
+            if (app.ipcServer.isListening())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 stopListening left isListening() true" << std::endl;
+                return 1;
+            }
+
+            // Pump the message loop so the posted callAsync drain actually
+            // runs against the cleared flag.
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+
+            if (workerFuture.wait_for (std::chrono::seconds (5)) != std::future_status::ready)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 worker call did not return after stopListening" << std::endl;
+                return 1;
+            }
+
+            const auto stoppedResp = juce::JSON::parse (workerFuture.get());
+            const auto stoppedCode = static_cast<int> (stoppedResp["error"]["code"]);
+
+            if (stoppedCode != -32001)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 stop-during-posted-callback returned error "
+                          << stoppedCode << " instead of -32001" << std::endl;
+                return 1;
+            }
+
+            // Rebind for the shutdown-drain half below.
+            if (! app.ipcServer.startListening (boundTestPort, DawIpcServer::Scope::Destructive)
+                || ! app.ipcServer.isListening())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 could not rebind after stop-during-callback" << std::endl;
+                return 1;
+            }
+        }
+
+        // (3) Shutdown drain: open a real TCP client, send a request, call
+        // stopListening() before the message thread drains, and assert the
+        // client receives -32001 — not a hang (client read with a 5 s bound).
+        // NOTE: the request must NOT be daw.ping — the Q-10 fast path in
+        // handleClient answers ping on the socket thread and it never enters
+        // the queue, so the bounded poll below would expire ("request was
+        // never queued", as the first CI run of this PR showed). daw.get_state
+        // is a cheap read-only method that takes the normal queue path.
+        {
+            const juce::String a05AuthFrame = [&app]()
+            {
+                auto* authObj = new juce::DynamicObject();
+                authObj->setProperty ("auth", app.ipcServer.getSessionToken());
+                authObj->setProperty ("scope", "destructive");
+                return juce::JSON::toString (juce::var (authObj), true);
+            }();
+
+            auto clientFuture = std::async (std::launch::async, [boundTestPort, a05AuthFrame]() -> juce::String
+            {
+                juce::StreamingSocket sock;
+
+                if (! sock.connect ("127.0.0.1", boundTestPort, 5000))
+                    return {};
+
+                const juce::String payload = a05AuthFrame
+                    + "\n"
+                    + R"({"jsonrpc":"2.0","id":502,"method":"daw.get_state","params":{}})"
+                    + "\n";
+
+                if (sock.write (payload.toRawUTF8(),
+                                static_cast<int> (payload.getNumBytesAsUTF8())) <= 0)
+                    return {};
+
+                juce::MemoryBlock respBuf;
+                char ch = 0;
+
+                while (sock.waitUntilReady (true, 5000) == 1 && sock.read (&ch, 1, false) == 1)
+                {
+                    if (ch == '\n')
+                        break;
+
+                    if (ch != '\r')
+                        respBuf.append (&ch, 1);
+                }
+
+                return juce::String::fromUTF8 (static_cast<const char*> (respBuf.getData()),
+                                              static_cast<int> (respBuf.getSize()));
+            });
+
+            // Same bounded poll: the request must be queued before the stop.
+            const auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+            while (app.ipcServer.getPendingRequestCount() == 0
+                   && std::chrono::steady_clock::now() < drainDeadline)
+                std::this_thread::sleep_for (std::chrono::milliseconds (5));
+
+            if (app.ipcServer.getPendingRequestCount() == 0)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 shutdown-drain request was never queued" << std::endl;
+                return 1;
+            }
+
+            app.ipcServer.stopListening();
+
+            if (app.ipcServer.isListening())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 stopListening left isListening() true on shutdown drain" << std::endl;
+                return 1;
+            }
+
+            if (clientFuture.wait_for (std::chrono::seconds (5)) != std::future_status::ready)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 shutdown-drain client hung (no -32001 within 5 s)" << std::endl;
+                return 1;
+            }
+
+            const auto drainResp = juce::JSON::parse (clientFuture.get());
+            const auto drainCode = static_cast<int> (drainResp["error"]["code"]);
+
+            if (drainCode != -32001)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 shutdown drain returned error "
+                          << drainCode << " instead of -32001" << std::endl;
+                return 1;
+            }
+
+            // Rebind so the guard's stopListening() at scope exit is a no-op
+            // on a listening server, matching the WO-007/WO-009 shape.
+            if (! app.ipcServer.startListening (boundTestPort, DawIpcServer::Scope::Destructive))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-05 could not rebind after shutdown drain" << std::endl;
+                return 1;
+            }
+        }
+
+        std::cout << "[SMOKE_TEST] QA-J A-05 DawIpcServer flag lifecycle stress (20 rapid cycles, stop-during-posted-callback, shutdown drain -32001) PASS" << std::endl;
     }
 
     //===========================================================================
@@ -6313,6 +6639,343 @@ int MainComponent::runHeadlessSmokeTest()
         std::cout << "[SMOKE_TEST] WO-039 FL-Studio interface (fullscreen, layout.xml, splitters, detach, scroll/minimap, swipe, scaling) PASS" << std::endl;
     }
 
+    //===========================================================================
+    // QA-F A-01: Pack 8-conformant real-time gate — all 17 rack plugins at the
+    // live 128-sample block size, N=1000 blocks in series. Deterministic
+    // assertions ONLY (finite output + RMS sanity); wall-clock numbers are
+    // printed as [SMOKE_TEST] TIMING: lines and NEVER gated — a shared CI
+    // runner cannot hold a timing bound, and per Pack 8 §8.3's own rule no
+    // threshold number may be invented in advance. The first run IS the
+    // baseline; its numbers go in the PR body and docs/SHARED_BRIEF.md.
+    // The PR-blocking leg stays the A-02 allocation-count test in
+    // tests/TcsDspTests.cpp (same 17-plugin list, same 128-sample buffer).
+    //===========================================================================
+    {
+        static const char* const qaFPluginTypes[] = {
+            Tr808DrumPlugin::xmlTypeName,
+            VintageSamplerPlugin::xmlTypeName,
+            AnalogTapePlugin::xmlTypeName,
+            CvLfoPlugin::xmlTypeName,
+            CvWobbleFilterPlugin::xmlTypeName,
+            CvUtilityPlugin::xmlTypeName,
+            CvEnvelopeFollowerPlugin::xmlTypeName,
+            CvStepModulatorPlugin::xmlTypeName,
+            PedalOverdrivePlugin::xmlTypeName,
+            PedalChorusPlugin::xmlTypeName,
+            PedalDelayPlugin::xmlTypeName,
+            PedalReverbPlugin::xmlTypeName,
+            PedalCabSimPlugin::xmlTypeName,
+            RpgSoundboardPlugin::xmlTypeName,
+            SidechainCompressorPlugin::xmlTypeName,
+            VocalChannelPlugin::xmlTypeName,
+            AutoPitchPlugin::xmlTypeName,
+        };
+        static_assert (sizeof (qaFPluginTypes) / sizeof (qaFPluginTypes[0]) == 17,
+                       "QA-F covers exactly the 17 rack plugins");
+
+        constexpr int qaFNumBlocks = 1000;
+        constexpr int qaFBlockSize = 128;
+        constexpr double qaFSampleRate = 48000.0;
+        // 128 samples at 48 kHz: the live period. Printed for comparison
+        // only — a p95 above it is information, not a failure.
+        constexpr double qaFBlockPeriodUs = 1000000.0 * qaFBlockSize / qaFSampleRate;
+
+        auto timingStatsUs = [] (std::vector<double> samples)
+        {
+            std::sort (samples.begin(), samples.end());
+            double sum = 0.0;
+            for (const double v : samples)
+                sum += v;
+            const auto n = samples.size();
+            const auto p95 = samples[std::min (n - 1, (n * 95) / 100)];
+            return std::make_tuple (sum / static_cast<double> (n), p95, samples.back());
+        };
+
+        // 8 channels covers the widest plugin (TR-808: 5 outputs).
+        juce::AudioBuffer<float> qaFBuffer (8, qaFBlockSize);
+        te::MidiMessageArray qaFMidi;
+
+        std::vector<te::Plugin::Ptr> qaFPlugins;
+
+        for (const auto* type : qaFPluginTypes)
+        {
+            auto plugin = app.edit->getPluginCache().createNewPlugin (type, {});
+
+            if (plugin == nullptr)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: QA-F could not create plugin " << type << std::endl;
+                return 1;
+            }
+
+            plugin->initialise (te::PluginInitialisationInfo {
+                tracktion::TimePosition::fromSeconds (0.0), qaFSampleRate, qaFBlockSize });
+            qaFPlugins.push_back (std::move (plugin));
+        }
+
+        for (size_t p = 0; p < qaFPlugins.size(); ++p)
+        {
+            qaFBuffer.clear();
+
+            std::vector<double> blockUs;
+            blockUs.reserve (qaFNumBlocks);
+
+            for (int block = 0; block < qaFNumBlocks; ++block)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                qaFPlugins[p]->applyToBuffer (te::PluginRenderContext (
+                    &qaFBuffer, 0, qaFBlockSize, &qaFMidi, 0.0, {}, false, false, false, false));
+                const auto t1 = std::chrono::steady_clock::now();
+                blockUs.push_back (std::chrono::duration<double, std::micro> (t1 - t0).count());
+            }
+
+            // Finite output + RMS sanity only. Silent input, so a sane RMS
+            // is ~0; the bound only trips on a blow-up, never on real audio.
+            double sumSq = 0.0;
+            for (int ch = 0; ch < qaFBuffer.getNumChannels(); ++ch)
+            {
+                for (int i = 0; i < qaFBuffer.getNumSamples(); ++i)
+                {
+                    const float s = qaFBuffer.getSample (ch, i);
+                    if (! std::isfinite (s))
+                    {
+                        std::cerr << "[SMOKE_TEST] FAIL: QA-F plugin " << qaFPluginTypes[p]
+                                  << " produced non-finite output" << std::endl;
+                        return 1;
+                    }
+                    sumSq += static_cast<double> (s) * s;
+                }
+            }
+
+            const double rms = std::sqrt (sumSq
+                / (qaFBuffer.getNumChannels() * qaFBuffer.getNumSamples()));
+
+            if (! std::isfinite (rms) || rms > 1.0)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: QA-F plugin " << qaFPluginTypes[p]
+                          << " RMS sanity failed (rms=" << rms << ")" << std::endl;
+                return 1;
+            }
+
+            const auto [meanUs, p95Us, maxUs] = timingStatsUs (std::move (blockUs));
+            std::cout << "[SMOKE_TEST] TIMING: " << qaFPluginTypes[p]
+                      << " mean=" << meanUs << "us p95=" << p95Us << "us max=" << maxUs
+                      << "us (" << qaFNumBlocks << " blocks x " << qaFBlockSize
+                      << " samples @ " << qaFSampleRate << " Hz)" << std::endl;
+        }
+
+        // Full chain: all 17 in series per block, same N.
+        {
+            qaFBuffer.clear();
+
+            std::vector<double> chainUs;
+            chainUs.reserve (qaFNumBlocks);
+
+            for (int block = 0; block < qaFNumBlocks; ++block)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                for (const auto& plugin : qaFPlugins)
+                    plugin->applyToBuffer (te::PluginRenderContext (
+                        &qaFBuffer, 0, qaFBlockSize, &qaFMidi, 0.0, {}, false, false, false, false));
+                const auto t1 = std::chrono::steady_clock::now();
+                chainUs.push_back (std::chrono::duration<double, std::micro> (t1 - t0).count());
+            }
+
+            double sumSq = 0.0;
+            for (int ch = 0; ch < qaFBuffer.getNumChannels(); ++ch)
+                for (int i = 0; i < qaFBuffer.getNumSamples(); ++i)
+                    sumSq += static_cast<double> (qaFBuffer.getSample (ch, i))
+                           * qaFBuffer.getSample (ch, i);
+
+            const double chainRms = std::sqrt (sumSq
+                / (qaFBuffer.getNumChannels() * qaFBuffer.getNumSamples()));
+
+            if (! std::isfinite (chainRms) || chainRms > 1.0)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: QA-F full-chain RMS sanity failed (rms="
+                          << chainRms << ")" << std::endl;
+                return 1;
+            }
+
+            const auto [meanUs, p95Us, maxUs] = timingStatsUs (std::move (chainUs));
+            std::cout << "[SMOKE_TEST] TIMING: full-chain(17)"
+                      << " mean=" << meanUs << "us p95=" << p95Us << "us max=" << maxUs
+                      << "us (" << qaFNumBlocks << " blocks x " << qaFBlockSize
+                      << " samples @ " << qaFSampleRate << " Hz)"
+                      << " — block period " << qaFBlockPeriodUs << "us, NOT gated" << std::endl;
+        }
+
+        for (const auto& plugin : qaFPlugins)
+            plugin->deinitialise();
+
+        std::cout << "[SMOKE_TEST] QA-F A-01 17-plugin 128-sample timing (deterministic asserts only; timings informational) PASS" << std::endl;
+    }
+
+    //===========================================================================
+    // QA-J A-07: soak — repeated edit load/save, repeated ThreadPool renders,
+    // RSS growth bounded. Warmup (1x create/save/load + 1x render), snapshot
+    // RSS, then 10x (create new session -> save -> load -> export a 4-bar
+    // mixdown -> delete), snapshot RSS. The bound is a gross-leak tripwire
+    // (1 GiB), flagged PROVISIONAL in the PR body — the first run IS the
+    // baseline; the bound is tightened from the first CI numbers, not
+    // invented in advance. The Batch 6 half (PR #29's ThreadPool render
+    // path, already on main) is in the same loop: (a) renders complete,
+    // (b) no pool job outlives its render (pool empty after each export),
+    // (c) RSS flat per the tripwire, (d) a second render started while the
+    // first is in flight is REJECTED with RenderOutcome::busy — the landed
+    // design serialises nothing; the renderBusy guard fails fast.
+    //===========================================================================
+    {
+        const auto soakDir = tempDir.getChildFile ("tcs_soak");
+        soakDir.deleteRecursively();
+        soakDir.createDirectory();
+
+        const auto soakSession = soakDir.getChildFile ("SoakSession.tracktionedit");
+        const auto soakMix = soakDir.getChildFile ("SoakMixdown.wav");
+        const tracktion::TimeRange soakRange {
+            tracktion::TimePosition::fromSeconds (0.0),
+            app.edit->tempoSequence.toTime (tracktion::BeatPosition::fromBeats (16.0))
+        };
+
+        auto poolDrained = []() -> bool
+        {
+            // The pool removes a finished job a moment after runJob()
+            // returns; poll briefly so the assertion is not a race.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (2);
+            while (std::chrono::steady_clock::now() < deadline)
+            {
+                if (MixdownExporter::getRenderThreadPool().getNumJobs() == 0)
+                    return true;
+                std::this_thread::sleep_for (std::chrono::milliseconds (5));
+            }
+            return MixdownExporter::getRenderThreadPool().getNumJobs() == 0;
+        };
+
+        // Warmup: 1x create/save/load + 1x render.
+        app.createNewSession (soakSession, true, false);
+        app.saveSession();
+
+        if (! app.loadSessionFromFileSafely (soakSession))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 warmup load failed" << std::endl;
+            return 1;
+        }
+
+        if (! MixdownExporter::exportEditToWav (*app.edit, soakMix, soakRange, 44100.0, 16))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 warmup mixdown failed" << std::endl;
+            return 1;
+        }
+
+        if (! poolDrained())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 render job outlived its render (warmup)" << std::endl;
+            return 1;
+        }
+
+        const auto rssBefore = tcs::getCurrentRssBytes();
+
+        if (rssBefore == 0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 could not read RSS (no platform measurement)" << std::endl;
+            return 1;
+        }
+
+        const auto soakStarted = std::chrono::steady_clock::now();
+        constexpr int soakIterations = 10;
+        constexpr std::uint64_t soakGrowthTripwireBytes = 1ULL << 30; // 1 GiB, PROVISIONAL
+
+        for (int iter = 0; iter < soakIterations; ++iter)
+        {
+            app.createNewSession (soakSession, true, false);
+            app.saveSession();
+
+            if (! app.loadSessionFromFileSafely (soakSession))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-07 load failed on iteration " << iter << std::endl;
+                return 1;
+            }
+
+            // Iteration 0 also probes the Batch 6 (d) rule: a second render
+            // started while the first is in flight is rejected with `busy`.
+            // The probe runs inside the first render's onProgress callback —
+            // i.e. on the message thread, while the renderBusy guard is held.
+            MixdownExporter::RenderOutcome nestedOutcome = MixdownExporter::RenderOutcome::failed;
+            bool nestedAttempted = false;
+
+            MixdownExporter::RenderOptions options;
+            if (iter == 0)
+            {
+                options.onProgress = [&] (float) -> bool
+                {
+                    if (! nestedAttempted)
+                    {
+                        nestedAttempted = true;
+                        const auto nestedFile = soakDir.getChildFile ("NestedBusy.wav");
+                        nestedOutcome = MixdownExporter::renderEditToFile (
+                            *app.edit, nestedFile, soakRange,
+                            MixdownExporter::ExportFormat::wav16, 44100.0, {});
+                    }
+                    return true;
+                };
+            }
+
+            const auto outcome = MixdownExporter::renderEditToFile (
+                *app.edit, soakMix, soakRange,
+                MixdownExporter::ExportFormat::wav16, 44100.0, options);
+
+            if (outcome != MixdownExporter::RenderOutcome::succeeded)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-07 mixdown failed on iteration " << iter
+                          << " (outcome=" << static_cast<int> (outcome) << ")" << std::endl;
+                return 1;
+            }
+
+            if (iter == 0)
+            {
+                if (! nestedAttempted
+                    || nestedOutcome != MixdownExporter::RenderOutcome::busy)
+                {
+                    std::cerr << "[SMOKE_TEST] FAIL: A-07 second render in flight was not rejected busy"
+                              << " (attempted=" << nestedAttempted
+                              << " outcome=" << static_cast<int> (nestedOutcome) << ")" << std::endl;
+                    return 1;
+                }
+            }
+
+            if (! poolDrained())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: A-07 render job outlived its render (iteration "
+                          << iter << ")" << std::endl;
+                return 1;
+            }
+
+            soakSession.deleteFile();
+            soakMix.deleteFile();
+        }
+
+        const auto rssAfter = tcs::getCurrentRssBytes();
+        const auto soakElapsedSec = std::chrono::duration<double> (
+            std::chrono::steady_clock::now() - soakStarted).count();
+        const auto rssGrowth = (rssAfter >= rssBefore) ? (rssAfter - rssBefore) : 0;
+
+        std::cout << "[SMOKE_TEST] SOAK: rssBefore=" << (rssBefore / (1024 * 1024))
+                  << "MB rssAfter=" << (rssAfter / (1024 * 1024))
+                  << "MB growth=" << (rssGrowth / (1024 * 1024))
+                  << "MB over " << soakIterations << " iterations in "
+                  << soakElapsedSec << "s (tripwire 1024MB, PROVISIONAL)" << std::endl;
+
+        if (rssGrowth >= soakGrowthTripwireBytes)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 RSS grew " << (rssGrowth / (1024 * 1024))
+                      << "MB over " << soakIterations << " iterations (tripwire 1024MB)" << std::endl;
+            return 1;
+        }
+
+        soakDir.deleteRecursively();
+
+        std::cout << "[SMOKE_TEST] QA-J A-07 soak (10x edit/render loop, RSS bounded, in-flight render rejected busy) PASS" << std::endl;
+    }
+
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
     app.startVst3Scan();
     app.stopVst3Scan (10000);
@@ -6329,6 +6992,81 @@ int MainComponent::runHeadlessSmokeTest()
     {
         std::cerr << "[SMOKE_TEST] FAIL: repeated stopVst3Scan was not a no-op" << std::endl;
         return 1;
+    }
+
+    // A-07 scan half: cancel mid-scan + supersede. Cancelling used to leave
+    // the Scan button disabled forever (only the completion publish lambda
+    // re-enabled it, and a cancelled scan never publishes) — stopVst3Scan
+    // now re-enables it on both the joined and the quarantined paths.
+    // (a) Cancel: start, stop immediately, button must re-enable.
+    {
+        const int genBeforeCancel = app.getScanGeneration();
+        app.startVst3Scan();
+        app.stopVst3Scan (10000);
+
+        if (app.isVst3ScanRunning())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 scan cancel did not stop the scanner" << std::endl;
+            return 1;
+        }
+
+        if (! app.isScanButtonEnabled())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 scan button did not re-enable after cancel" << std::endl;
+            return 1;
+        }
+
+        if (app.getScanGeneration() != genBeforeCancel + 1)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 scan cancel did not bump the generation" << std::endl;
+            return 1;
+        }
+    }
+
+    // (b) Supersede: two rapid starts. The second start stops the first
+    // (gen bumps twice); after stopping, no scan runs, the button is
+    // enabled, and the superseded generation's publish — if it was ever
+    // posted — drops itself on the gen check instead of overwriting the
+    // newer scan's results or re-enabling its button. The gen-mismatch
+    // early return itself is verified by code inspection of the publish
+    // lambda (MainComponent.cpp): both scans cover the same directories,
+    // so their plugin lists are identical and no headless observation can
+    // distinguish which generation published.
+    {
+        const int genBeforeSupersede = app.getScanGeneration();
+        app.startVst3Scan();
+        app.startVst3Scan();
+        app.stopVst3Scan (10000);
+        app.reapRetiredScanThreads();
+
+        if (app.isVst3ScanRunning())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 superseded scan still running" << std::endl;
+            return 1;
+        }
+
+        if (! app.isScanButtonEnabled())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 scan button did not re-enable after supersede" << std::endl;
+            return 1;
+        }
+
+        if (app.getScanGeneration() != genBeforeSupersede + 2)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 two rapid starts did not bump the generation twice" << std::endl;
+            return 1;
+        }
+
+        // Pump the message loop so any posted publish lambda runs against
+        // the current generation (or drops itself on the gen check) — then
+        // the button must still be enabled and nothing may crash.
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+
+        if (! app.isScanButtonEnabled())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: A-07 scan button disabled after publish pump" << std::endl;
+            return 1;
+        }
     }
 
     //--- cleanup --------------------------------------------------------------

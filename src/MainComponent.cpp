@@ -2166,6 +2166,14 @@ void MainComponent::stopVst3Scan (int timeoutMs)
         // Never destroy a thread that may still be running: quarantine and reap later.
         retiredScanThreads.push_back (std::move (scanThread));
     }
+
+    // A-07: cancelling a scan used to leave the Scan button disabled
+    // forever — only the completion publish lambda re-enabled it, and a
+    // cancelled scan never publishes. Re-enable here, on both the joined
+    // and the quarantined paths: a new scan is always startable (its own
+    // startVst3Scan disables the button again), and the superseded
+    // generation's publish lambda still drops itself via the gen check.
+    scanPluginsButton.setEnabled (true);
 }
 
 void MainComponent::reapRetiredScanThreads()

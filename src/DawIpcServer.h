@@ -68,6 +68,16 @@ public:
     bool isListening() const noexcept { return listening.load (std::memory_order_acquire); }
     int getBoundPort() const noexcept { return boundPort.load (std::memory_order_acquire); }
 
+    // Smoke-test seam (A-05): number of TCP requests queued but not yet
+    // drained by the message thread. Lets the shutdown-drain test wait until
+    // the request is provably queued before calling stopListening(), instead
+    // of sleeping and hoping the listener thread got there.
+    int getPendingRequestCount()
+    {
+        std::lock_guard<std::mutex> lock (queueMutex);
+        return static_cast<int> (pendingQueue.size());
+    }
+
     // The per-launch loopback token (empty while not listening). The token
     // is generated in startListening and cleared in stopListening; it is
     // stable while the listener thread runs, so concurrent reads are safe.
@@ -82,6 +92,14 @@ public:
 
     // Drains queued TCP requests on the JUCE message thread.
     void servicePendingRequestsOnMessageThread();
+
+    // Smoke-test seam (A-05): enqueue a request from a worker thread and
+    // wait for the message-thread drain, exactly as a socket client does.
+    // Public so the --smoke-test can drive the stop-during-posted-callback
+    // case; trusted in-process callers only, like the unscoped
+    // executeJsonRpcOnMessageThread above — socket requests still go through
+    // handleClient and the scope check.
+    juce::String enqueueAndWaitForMessageThread (const juce::String& rawJson, Scope connectionScope);
 
     std::function<void (const juce::String& /*summary*/)> onEditMutatedByRpc;
 
@@ -126,7 +144,6 @@ private:
 
     void run() override;
     void handleClient (juce::StreamingSocket& client);
-    juce::String enqueueAndWaitForMessageThread (const juce::String& rawJson, Scope connectionScope);
 
     // Q-01: reads and validates the {"auth": ..., "scope": ...} first frame.
     // Returns the effective scope (lesser of issued and claimed) or

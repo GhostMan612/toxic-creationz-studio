@@ -164,6 +164,42 @@
   development of a specific module. LongCat 2.5 is the sole local writer for work orders.
 - Smoke convention: Release build + `--smoke-test`; all temp dirs under
   `%TEMP%`, never `%LOCALAPPDATA%\hermes`.
+- What the 5× smoke runs prove — and do not prove (QA-J A-06): each of the
+  five runs is a fresh process, serialised by a named mutex, so 5× proves
+  determinism across processes. It does not prove order-independence within
+  one process (the 39 `PASS` blocks run in fixed order every time; no
+  shuffled-order run exists), no repeated render, no repeated load/save
+  loop, and no concurrency. The A-07 soak block (10× edit/render loop in
+  one process) covers the repeated-loop half; the scan generation guard
+  covers the concurrency half. The WO-002 persistence check compares file
+  size + SHA-256 content hash, not `getLastModificationTime()` equality —
+  filesystem timestamp granularity can make "unmodified" read as modified.
+  The two IPC port-scan ranges are 50 ports each (19450–19499,
+  19500–19549, plus 19550–19599 for the A-05 stress block): a
+  deterministic-failure cliff, not a flake — if every port in a range is
+  occupied the smoke run fails 5/5 with "could not bind a loopback test
+  port". Wider ranges make the cliff harder to hit; they do not remove it.
+- QA run records (D15, Glenn 6 Dec 2026 — DECIDED, overrides the Wave 5
+  JSONL shape): one JSON file per smoke run at
+  `docs/qa/runs/<date>_<sha>.json` (UTC date + full 40-char SHA), status
+  `pass | fail | flaky | quarantined`, written by
+  `scripts/test-windows-smoke.ps1` in CI only (a local run writes nothing)
+  and in a `finally` block so a failing run still records `"fail"` and
+  still fails the job. Record contract: `docs/qa/README.md` (written by
+  PR #69); schema gate: `mcp/test_qa_runs_schema.py`. The record only
+  becomes versioned if the workflow commits it back to the PR branch
+  (commit-back, DRAFT-FOR-GLENN — Glenn's call); until then it dies with
+  the runner. Retention: records are per-run evidence, kept with the
+  branch they attest; reclassify a known flake by editing that run's file
+  on its branch (24-hour quarantine rule), never by rewriting history.
+- QA-F timing baseline (A-01, first run — informational, never gated):
+  the `--smoke-test` QA-F block renders all 17 rack plugins at 128 samples
+  / 48 kHz, N=1000 blocks in series, and prints per-plugin and full-chain
+  `steady_clock` mean/p95/max as `[SMOKE_TEST] TIMING:` lines. The numbers
+  below are the first CI run's baseline, recorded here so a later run can
+  be compared; wall-clock p95 trends nightly on a pinned machine with a
+  20–25% regression threshold. [BASELINE PENDING — fill from the first CI
+  run of the B-TESTS-B PR; do not invent numbers.]
 - Engine quirk surfaced by WO-008 (resolved in WO-009): `insertWaveClip` can
   store a clip source as a path relative to the edit file, which previously
   did not resolve without a project or `Edit::filePathResolver`. `WO-009`
