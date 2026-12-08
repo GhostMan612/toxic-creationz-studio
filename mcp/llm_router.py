@@ -45,6 +45,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "base_url": "",
     "model": "",
     "uvr5_models_dir": "",
+    "uvr5_default_model": "",
+    "uvr5_ensembles": {},
 }
 
 HEAVY_HINTS = (

@@ -46,6 +46,7 @@ if _MCP_DIR not in sys.path:
 from ai_audio_worker import (
     generate_stem,
     generate_vo_practice_script as generate_vo_practice_script_worker,
+    parse_uvr5_stem_name,
     separate_stems,
 )
 from mcp_guards import (
@@ -240,7 +241,7 @@ async def send_daw_rpc(
 # P-01: per-tool authorization. Every @mcp.tool() in this module MUST have
 # exactly one entry here, keyed by the tool function's name; require_scope
 # raises at import time for a tool with no entry, so an unmapped tool can
-# never run (fail closed). The count stays 75 — tools are not consolidated
+# never run (fail closed). The count stays 78 — tools are not consolidated
 # (M-D4 is Glenn's call).
 #
 #   READ_ONLY   — pure reads / local computation; no DAW, file, or settings
@@ -260,7 +261,7 @@ async def send_daw_rpc(
 #                 configured; they stay MUTATE because their default backends
 #                 are local and the spend needs an explicit backend choice.
 TOOL_SCOPES: dict[str, IpcScope] = {
-    # READ_ONLY (19)
+    # READ_ONLY (20)
     "get_session_state": IpcScope.READ_ONLY,
     "get_piano_roll_notes": IpcScope.READ_ONLY,
     "list_recording_inputs": IpcScope.READ_ONLY,
@@ -274,6 +275,7 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     "identify_audio_clip": IpcScope.READ_ONLY,
     "list_voices": IpcScope.READ_ONLY,
     "list_uvr5_models": IpcScope.READ_ONLY,
+    "list_uvr5_ensembles": IpcScope.READ_ONLY,
     "get_vo_academy_quiz": IpcScope.READ_ONLY,
     "grade_vo_academy_quiz": IpcScope.READ_ONLY,
     "get_vo_tryout_drill": IpcScope.READ_ONLY,
@@ -283,7 +285,7 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     # DESTRUCTIVE (2)
     "forget_voice": IpcScope.DESTRUCTIVE,
     "ask_hybrid_brain": IpcScope.DESTRUCTIVE,
-    # MUTATE (54)
+    # MUTATE (56)
     "create_instrument_track": IpcScope.MUTATE,
     "write_piano_roll_notes": IpcScope.MUTATE,
     "set_mixer_channel": IpcScope.MUTATE,
@@ -307,6 +309,8 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     "auto_balance_mix_lufs": IpcScope.MUTATE,
     "duplicate_arrangement_section": IpcScope.MUTATE,
     "separate_audio_stems": IpcScope.MUTATE,
+    "separate_audio_stems_batch": IpcScope.MUTATE,
+    "save_uvr5_ensemble": IpcScope.MUTATE,
     "export_abc_audition": IpcScope.MUTATE,
     "punch_and_roll_splice": IpcScope.MUTATE,
     "load_vo_script": IpcScope.MUTATE,
@@ -970,6 +974,59 @@ async def duplicate_arrangement_section(
     return await send_daw_rpc("arrangement.duplicate_section", params)
 
 
+def _normalize_separation_stems(stems: Any) -> list[tuple[str, str]]:
+    """Normalize separate_stems output to [(stem_name, path)].
+
+    Accepts the dict shape (name -> path) the Demucs/offline/uvr5 paths
+    return, and the legacy list-of-paths shape the uvr5 path returned
+    before Phase A.
+    """
+    if isinstance(stems, dict):
+        return [(str(name), str(path)) for name, path in stems.items() if path]
+    if isinstance(stems, (list, tuple)):
+        return [(parse_uvr5_stem_name(p), str(p)) for p in stems if p]
+    return []
+
+
+async def _import_separated_stems(
+    stems: Any, slug: str, start_beat: float
+) -> list[dict[str, Any]]:
+    """Create one track per stem and import it (shared by the stem tools)."""
+    imported: list[dict[str, Any]] = []
+    clamped_start = max(0.0, start_beat)
+    for stem_name, stem_path in _normalize_separation_stems(stems):
+        track_res = await send_daw_rpc(
+            "track.create",
+            {"name": f"{slug} ({stem_name.capitalize()})", "plugin_type": "none"},
+        )
+        imp_res = await send_daw_rpc(
+            "audio.import_file",
+            {
+                "track_index": track_res["track_index"],
+                "file_path": stem_path,
+                "start_beat": clamped_start,
+                "clip_name": f"{slug}_{stem_name}",
+            }
+        )
+        imported.append(imp_res)
+    return imported
+
+
+def _load_uvr5_brain_config() -> dict[str, Any]:
+    """Configured UVR5 defaults (default model + saved ensembles).
+
+    Best-effort: a missing or unreadable config is the same as no
+    configured defaults, so the tools keep working with explicit args.
+    """
+    try:
+        from llm_router import load_config
+
+        cfg = load_config()
+        return cfg if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
+
+
 @mcp.tool()
 @require_scope
 async def separate_audio_stems(
@@ -977,8 +1034,19 @@ async def separate_audio_stems(
     import_to_daw: bool = True,
     start_beat: float = 0.0,
     backend: str = "auto",
+    model_name: str | None = None,
+    model_params: dict[str, Any] | None = None,
+    ensemble: Any = None,
+    secondary_model: str | None = None,
+    uvr5_models_dir: str | None = None,
 ) -> dict[str, Any]:
-    """Separate an audio WAV into drums/bass/vocals/other stems via Demucs or offline splitter and optionally import into tracks."""
+    """Separate an audio WAV into stems via UVR5 / Demucs / offline splitter and optionally import into tracks.
+
+    Single-model default: pass model_name, or set a configured default
+    with configure_ai_brain(uvr5_default_model=...). Ensemble runs
+    several local models and averages each stem (CPU-only, so ensemble is
+    opt-in and slow — see the UVR5 Phase A notes in SHARED_BRIEF.md).
+    """
     # P-12 Step 1: identical params replay the stored result instead of
     # re-separating (and re-writing a new timestamped output directory).
     idem_params: dict[str, Any] = {
@@ -986,6 +1054,11 @@ async def separate_audio_stems(
         "import_to_daw": import_to_daw,
         "start_beat": start_beat,
         "backend": backend,
+        "model_name": model_name,
+        "model_params": model_params,
+        "ensemble": ensemble,
+        "secondary_model": secondary_model,
+        "uvr5_models_dir": uvr5_models_dir,
     }
     cached = IDEMPOTENCY_REGISTRY.lookup("separate_audio_stems", idem_params)
     if cached is not None:
@@ -994,36 +1067,91 @@ async def separate_audio_stems(
     src = Path(input_wav)
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", src.stem).strip("_")[:32] or "mix"
     out_dir = get_separated_stems_dir() / f"{slug}_{int(time.time() * 1000)}"
+    brain_cfg = _load_uvr5_brain_config()
 
     await emit_progress(0.0, 1.0, f"Separating stems: {src.name}", fastmcp=mcp)
     async with concurrency_slot("separation"):
-        sep_meta = await run_worker(separate_stems, src, out_dir, backend)
+        sep_meta = await run_worker(
+            separate_stems, src, out_dir, backend, model_name, uvr5_models_dir,
+            model_params=model_params, ensemble=ensemble,
+            secondary_model=secondary_model,
+            default_model=(brain_cfg.get("uvr5_default_model") or None),
+            saved_ensembles=(brain_cfg.get("uvr5_ensembles") or None),
+        )
     imported: list[dict[str, Any]] = []
-
     if import_to_daw:
-        clamped_start = max(0.0, start_beat)
-        for stem_name in ("drums", "bass", "vocals", "other"):
-            stem_path = sep_meta["stems"].get(stem_name)
-            if not stem_path:
-                continue
-            track_res = await send_daw_rpc(
-                "track.create",
-                {"name": f"{slug} ({stem_name.capitalize()})", "plugin_type": "none"},
-            )
-            imp_res = await send_daw_rpc(
-                "audio.import_file",
-                {
-                    "track_index": track_res["track_index"],
-                    "file_path": stem_path,
-                    "start_beat": clamped_start,
-                    "clip_name": f"{slug}_{stem_name}",
-                }
-            )
-            imported.append(imp_res)
+        imported = await _import_separated_stems(sep_meta.get("stems", {}), slug, start_beat)
 
     result = {"separation": sep_meta, "imported": imported}
     IDEMPOTENCY_REGISTRY.store("separate_audio_stems", idem_params, result)
     await emit_progress(1.0, 1.0, f"Stems ready: {src.name}", fastmcp=mcp)
+    return result
+
+
+@mcp.tool()
+@require_scope
+async def separate_audio_stems_batch(
+    input_wavs: list[str],
+    import_to_daw: bool = True,
+    start_beat: float = 0.0,
+    backend: str = "auto",
+    model_name: str | None = None,
+    model_params: dict[str, Any] | None = None,
+    ensemble: Any = None,
+    secondary_model: str | None = None,
+    uvr5_models_dir: str | None = None,
+) -> dict[str, Any]:
+    """Separate several WAVs in one call, one subdir + track set per file.
+
+    Per-file failures are recorded and the batch continues; a set stop
+    cancels the batch between files. Same model/ensemble options as
+    separate_audio_stems, applied to every file.
+    """
+    from ai_audio_worker import separate_stems_batch
+
+    idem_params: dict[str, Any] = {
+        "input_wavs": [str(w) for w in input_wavs],
+        "import_to_daw": import_to_daw,
+        "start_beat": start_beat,
+        "backend": backend,
+        "model_name": model_name,
+        "model_params": model_params,
+        "ensemble": ensemble,
+        "secondary_model": secondary_model,
+        "uvr5_models_dir": uvr5_models_dir,
+    }
+    cached = IDEMPOTENCY_REGISTRY.lookup("separate_audio_stems_batch", idem_params)
+    if cached is not None:
+        return cached
+
+    out_dir = get_separated_stems_dir() / f"batch_{int(time.time() * 1000)}"
+    brain_cfg = _load_uvr5_brain_config()
+    await emit_progress(0.0, 1.0, f"Separating stems: {len(input_wavs)} files", fastmcp=mcp)
+    async with concurrency_slot("separation"):
+        # Explicit budget: one single-file budget (300 s) per input, not
+        # the 30 s LIGHT_WORKER_BUDGET the unknown function name would
+        # otherwise fall back to.
+        batch = await run_worker(
+            separate_stems_batch, [Path(w) for w in input_wavs], out_dir, backend,
+            model_name, uvr5_models_dir,
+            model_params=model_params, ensemble=ensemble,
+            secondary_model=secondary_model,
+            default_model=(brain_cfg.get("uvr5_default_model") or None),
+            saved_ensembles=(brain_cfg.get("uvr5_ensembles") or None),
+            budget=300.0 * max(1, len(input_wavs)),
+        )
+    imported: list[dict[str, Any]] = []
+    if import_to_daw:
+        for entry in batch.get("results", []):
+            if not entry.get("ok"):
+                continue
+            slug = re.sub(r"[^a-zA-Z0-9]+", "_", Path(entry["input"]).stem).strip("_")[:32] or "mix"
+            imported.extend(await _import_separated_stems(
+                entry["result"].get("stems", {}), slug, start_beat))
+
+    result = {"batch": batch, "imported": imported}
+    IDEMPOTENCY_REGISTRY.store("separate_audio_stems_batch", idem_params, result)
+    await emit_progress(1.0, 1.0, f"Batch stems ready: {batch.get('succeeded', 0)}/{batch.get('files', 0)} files", fastmcp=mcp)
     return result
 
 
@@ -1542,6 +1670,8 @@ async def configure_ai_brain(
     model: str | None = None,
     uvr5_models_dir: str | None = None,
     config_path: str | None = None,
+    uvr5_default_model: str | None = None,
+    uvr5_ensembles: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Persist non-secret AI brain settings (config is jailed, base_url is SSRF-checked).
 
@@ -1559,6 +1689,10 @@ async def configure_ai_brain(
         settings["model"] = model
     if uvr5_models_dir is not None:
         settings["uvr5_models_dir"] = uvr5_models_dir
+    if uvr5_default_model is not None:
+        settings["uvr5_default_model"] = uvr5_default_model
+    if uvr5_ensembles is not None:
+        settings["uvr5_ensembles"] = uvr5_ensembles
     cfg = save_config(settings, config_path)
     return {
         "configured": True,
@@ -1582,16 +1716,79 @@ async def list_uvr5_models(uvr5_models_dir: str | None = None) -> dict[str, Any]
 
 @mcp.tool()
 @require_scope
+async def save_uvr5_ensemble(
+    name: str,
+    models: Any,
+    config_path: str | None = None,
+) -> dict[str, Any]:
+    """Save a named UVR5 ensemble (model list or per-stem dict) in AI brain config.
+
+    The ensemble only ever runs models already installed locally — it is
+    resolved against discovery at separation time, so saving a name for a
+    model that is not installed yet is allowed; using it then fails with
+    a clear "unknown models" error instead of downloading anything.
+    """
+    from llm_router import load_config, save_config
+
+    clean = (name or "").strip()
+    if not clean:
+        raise ValueError("ensemble name must not be empty")
+    if isinstance(models, (list, tuple)):
+        spec: Any = [str(m) for m in models]
+        if not spec or any(not m for m in spec):
+            raise ValueError("ensemble models must be a non-empty list of model names")
+    elif isinstance(models, dict):
+        spec = {}
+        for stem, names in models.items():
+            key = str(stem).strip().lower()
+            if not isinstance(names, (list, tuple)) or not names:
+                raise ValueError(f"ensemble stem {stem!r} must name at least one model")
+            spec[key] = [str(n) for n in names]
+        if not spec:
+            raise ValueError("ensemble must name at least one stem")
+    else:
+        raise ValueError("ensemble models must be a list of model names or a per-stem dict")
+    cfg = load_config(config_path)
+    ensembles = dict(cfg.get("uvr5_ensembles") or {})
+    ensembles[clean] = spec
+    saved = save_config({"uvr5_ensembles": ensembles}, config_path)
+    return {"saved": clean, "ensembles": saved.get("uvr5_ensembles", {})}
+
+
+@mcp.tool()
+@require_scope
+async def list_uvr5_ensembles(config_path: str | None = None) -> dict[str, Any]:
+    """List saved UVR5 ensembles from AI brain config (no downloads)."""
+    from llm_router import load_config
+
+    try:
+        cfg = load_config(config_path)
+    except Exception:
+        cfg = {}
+    return {"ensembles": cfg.get("uvr5_ensembles") or {}}
+
+
+@mcp.tool()
+@require_scope
 async def deconstruct_song_to_midi(
     input_wav: str,
-    target_stems: tuple[str, ...] = ("vocals", "guitar", "bass", "drums"),
+    target_stems: tuple[str, ...] = ("vocals", "guitar", "bass", "drums", "piano"),
     import_audio_stems: bool = True,
-    transcribe_stems: tuple[str, ...] = ("guitar", "bass", "vocals"),
+    transcribe_stems: tuple[str, ...] = ("guitar", "bass", "vocals", "piano"),
     polyphonic: bool = True,
     backend: str = "auto",
     uvr5_models_dir: str | None = None,
+    model_name: str | None = None,
+    model_params: dict[str, Any] | None = None,
+    ensemble: Any = None,
+    secondary_model: str | None = None,
 ) -> dict[str, Any]:
-    """Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips."""
+    """Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips.
+
+    Piano joins the default target/transcribe stems (Phase A): a 6-stem
+    model (htdemucs_6s) produces guitar + piano stems alongside the usual
+    four, and they route through the same import + transcription path.
+    """
     from ai_audio_worker import separate_stems
     from audio_identify_worker import identify_clip
     from voice_clone_worker import resolve_inside
@@ -1601,23 +1798,32 @@ async def deconstruct_song_to_midi(
     # file, which let a crafted input path choose the write directory.
     song_stem = re.sub(r"[^A-Za-z0-9_-]", "_", Path(input_wav).stem).strip("_")[:64] or "song"
     stems_dir = resolve_inside(get_separated_stems_dir(), song_stem)
+    brain_cfg = _load_uvr5_brain_config()
     # P-04: separation is capped at 1 concurrent run.
     async with concurrency_slot("separation"):
         split = await run_worker(
             separate_stems, input_wav, str(stems_dir),
-            backend, None, uvr5_models_dir,
+            backend, model_name, uvr5_models_dir,
+            model_params=model_params, ensemble=ensemble,
+            secondary_model=secondary_model,
+            default_model=(brain_cfg.get("uvr5_default_model") or None),
+            saved_ensembles=(brain_cfg.get("uvr5_ensembles") or None),
         )
     identification = await run_worker(identify_clip, input_wav)
+    # Phase A: separate_stems returns stems as a {name: path} dict (the
+    # legacy list-of-paths shape is still accepted here).
+    stem_items = _normalize_separation_stems(split.get("stems", []))
     imported: dict[str, Any] = {}
     if import_audio_stems:
         imported = await send_daw_rpc("audio.import_arrangement", {
-            "files": split.get("stems", []),
+            "files": [path for _, path in stem_items],
             "target_stems": list(target_stems),
             "atomic": True,
         })
     transcriptions: list[dict[str, Any]] = []
     for stem in transcribe_stems:
-        paths = [p for p in split.get("stems", []) if stem.lower() in str(p).lower()]
+        paths = [path for (name, path) in stem_items
+                 if stem.lower() == name.lower() or stem.lower() in name.lower()]
         for path in paths:
             result = await send_daw_rpc("audio.transcribe_to_midi", {
                 "file_path": str(path), "polyphonic": bool(polyphonic),
