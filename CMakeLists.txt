@@ -522,6 +522,17 @@ endif()
 if(TCS_BUILD_TESTS AND NOT ANDROID)
     add_executable(tcs_dsp_bench
         bench/dsp_bench.cpp
+        # The UiSound_RenderCallback_8Voices kernel (bench/dsp_bench.cpp)
+        # calls tcs::ui::UiSoundService, which is an AIDAW-only TU — it is
+        # NOT in tcs_core, so the bench must compile it directly. Without
+        # this the link fails on MSVC (LNK2019, 6 unresolved UiSoundService
+        # externals; PR #66, Windows run 48031919850). Linux/macOS never
+        # build this target (cross-platform workflow builds only
+        # tcs_core_isolation + AIDAW), which is why they stayed green.
+        # UiSoundService.cpp is already in TCS_OWN_CXX_SOURCES, so the
+        # sync test is unaffected; its only TCS dependency is
+        # SfxForgeEngine::renderSfx, which tcs_core provides.
+        src/UiSoundService.cpp
     )
 
     # Test sources live in tests/, not src/, so they never enter
