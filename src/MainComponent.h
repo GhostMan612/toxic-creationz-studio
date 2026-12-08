@@ -29,6 +29,7 @@
 #include "AdrCueGenerator.h"
 #include "StudioLookAndFeel.h"
 #include "StudioPluginWindow.h"
+#include "StudioEngineBehaviour.h"
 #include "LayoutState.h"
 #include "DetachablePanelWindow.h"
 
@@ -144,6 +145,14 @@ private:
     juce::File getDefaultProjectFile() const;
     juce::File getPluginCacheFile() const;
 
+    // B-M1: the scan pedal file (JUCE dead-man's pedal, next to the plugin
+    // cache). PluginDirectoryScanner writes the file currently being
+    // scanned into it and removes it on success; a leftover entry means
+    // the app died mid-scan. adoptLeftoverScanPedal() moves any leftover
+    // entry into the engine list's blacklist (see MainComponent.cpp).
+    juce::File getPluginScanPedalFile() const;
+    void adoptLeftoverScanPedal();
+
     void loadCachedPlugins();
     void saveCachedPlugins();
 
@@ -188,7 +197,10 @@ private:
     void maybeOfferAutosaveRecovery();
 
     StudioLookAndFeel studioLookAndFeel;
-    te::Engine engine { "AI DAW", std::make_unique<StudioUIBehaviour>(), nullptr };
+    // B-M1: the EngineBehaviour override (canScanPluginsOutOfProcess ->
+    // true) is what unblocks Tracktion's out-of-process VST3 scan; the
+    // third argument was nullptr (default behaviour = in-process scan).
+    te::Engine engine { "AI DAW", std::make_unique<StudioUIBehaviour>(), std::make_unique<StudioEngineBehaviour>() };
     std::unique_ptr<te::Edit> edit;
     RecordingManager recordingManager { engine };
     MixerComponent mixerComponent { engine };

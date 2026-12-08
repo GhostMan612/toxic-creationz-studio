@@ -86,6 +86,46 @@ int MainComponent::runHeadlessSmokeTest()
         }
     }
 
+    //--- B-M1: out-of-process scan plumbing --------------------------------
+    // (1) The EngineBehaviour override must advertise OOP scanning, or
+    // Tracktion's CustomScanner would fall back to in-process.
+    if (! app.engine.getEngineBehaviour().canScanPluginsOutOfProcess())
+    {
+        std::cerr << "[SMOKE_TEST] FAIL: EngineBehaviour does not advertise out-of-process plugin scanning" << std::endl;
+        return 1;
+    }
+
+    // (2) A non-scan command line must NOT be claimed as a scan child.
+    if (te::PluginManager::startChildProcessPluginScan ("--smoke-test"))
+    {
+        std::cerr << "[SMOKE_TEST] FAIL: startChildProcessPluginScan claimed a non-scan command line" << std::endl;
+        return 1;
+    }
+
+    // (3) Dead-man's pedal round-trip: a leftover pedal entry is adopted
+    // into the engine list's blacklist and the pedal file is consumed.
+    // (A real crashing DLL cannot be fixture-built on this VM — the
+    // child-crash -> blacklist path is verified by CI's build plus a
+    // manual Windows run; this block covers the adoption half.)
+    {
+        const auto pedalFile = app.getPluginScanPedalFile();
+        const juce::String crasher = tempDir.getChildFile ("fake_crasher.vst3").getFullPathName();
+        pedalFile.replaceWithText (crasher);
+        app.adoptLeftoverScanPedal();
+
+        if (! app.engine.getPluginManager().knownPluginList.getBlacklistedFiles().contains (crasher))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: leftover scan pedal entry was not adopted into the blacklist" << std::endl;
+            return 1;
+        }
+        if (pedalFile.existsAsFile())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: scan pedal file was not consumed after adoption" << std::endl;
+            return 1;
+        }
+        app.engine.getPluginManager().knownPluginList.removeFromBlacklist (crasher);
+    }
+
     //--- WO-002 (1): createNewSession must not delete/modify an existing file -
     const auto savedFile = tempDir.getChildFile ("aidaw_wo002_saved.tracktionedit");
     savedFile.deleteFile();
@@ -6294,6 +6334,15 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        // B-M1: out-of-process scan child entry point — FIRST, before
+        // anything else. When the scan master relaunches this app with the
+        // scan command line, startChildProcessPluginScan claims it and
+        // runs as a scan worker; returning early here is what keeps the
+        // child from opening a second app window (no splash, no MainWindow,
+        // no --smoke-test). Returns false for an ordinary launch.
+        if (te::PluginManager::startChildProcessPluginScan (commandLine))
+            return;
+
         if (commandLine.contains ("--smoke-test"))
         {
             setApplicationReturnValue (MainComponent::runHeadlessSmokeTest());

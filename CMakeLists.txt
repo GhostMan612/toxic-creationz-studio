@@ -317,6 +317,7 @@ if(TCS_BUILD_DESKTOP_APP)
         src/RecordingManager.cpp
         src/StudioLookAndFeel.h
         src/StudioPluginWindow.h
+        src/StudioEngineBehaviour.h
         src/LayoutState.h
         src/DetachablePanelWindow.h
         src/DetachablePanelWindow.cpp
