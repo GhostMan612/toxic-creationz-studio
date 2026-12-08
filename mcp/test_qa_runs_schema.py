@@ -53,7 +53,15 @@ def validate_record(record: dict, *, source: str) -> None:
     timestamp = record.get("timestamp_utc")
     assert isinstance(timestamp, str), f"{source}: timestamp_utc must be a string"
     # ISO-8601 UTC ("o" format in PowerShell: ...T14:32:10.1234567Z).
-    datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    # The writer emits 7 fractional digits (.NET ticks), but
+    # datetime.fromisoformat accepts at most 6 before Python 3.11
+    # (ubuntu-22.04 ships 3.10) — truncate to microseconds first, and
+    # report a bad timestamp as a contract failure, not a ValueError.
+    normalized = re.sub(r"(\.\d{6})\d+", r"\1", timestamp.replace("Z", "+00:00"))
+    try:
+        datetime.fromisoformat(normalized)
+    except ValueError:
+        raise AssertionError(f"{source}: timestamp_utc is not valid ISO-8601 UTC") from None
     assert record.get("suite_name") == "windows-smoke", f"{source}: suite_name must be windows-smoke"
     git_sha = record.get("git_sha")
     assert isinstance(git_sha, str) and _GIT_SHA_RE.match(git_sha), (
