@@ -56,6 +56,13 @@ public:
     bool isVst3ScanRunning() const;
     bool isScanAbortRequested() const noexcept { return scanAbortRequested.load(); }
 
+    // Smoke-test seams (A-07): the scan button's enabled state and the
+    // current scan generation. The button is the user-visible half of the
+    // scan lifecycle (it must re-enable when no scan is running); the
+    // generation proves a superseding start actually bumped the guard.
+    bool isScanButtonEnabled() const { return scanPluginsButton.isEnabled(); }
+    int getScanGeneration() const noexcept { return scanGeneration.load (std::memory_order_acquire); }
+
     // Headless regression harness, invoked by AI DAW.exe --smoke-test.
     static int runHeadlessSmokeTest();
 

@@ -406,6 +406,11 @@ if(TCS_BUILD_DESKTOP_APP)
     if(TCS_LINUX_DEPS_FOUND)
         target_link_libraries(AIDAW PRIVATE PkgConfig::TCS_LINUX_DEPS)
     endif()
+
+    if(WIN32)
+        # A-07 soak RSS reads GetProcessMemoryInfo (src/TcsProcessMemory.h).
+        target_link_libraries(AIDAW PRIVATE Psapi)
+    endif()
 endif()
 
 #-------------------------------------------------------------------------------

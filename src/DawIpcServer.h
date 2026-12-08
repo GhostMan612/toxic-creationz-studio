@@ -68,6 +68,16 @@ public:
     bool isListening() const noexcept { return listening.load (std::memory_order_acquire); }
     int getBoundPort() const noexcept { return boundPort.load (std::memory_order_acquire); }
 
+    // Smoke-test seam (A-05): number of TCP requests queued but not yet
+    // drained by the message thread. Lets the shutdown-drain test wait until
+    // the request is provably queued before calling stopListening(), instead
+    // of sleeping and hoping the listener thread got there.
+    int getPendingRequestCount()
+    {
+        std::lock_guard<std::mutex> lock (queueMutex);
+        return static_cast<int> (pendingQueue.size());
+    }
+
     // The per-launch loopback token (empty while not listening). The token
     // is generated in startListening and cleared in stopListening; it is
     // stable while the listener thread runs, so concurrent reads are safe.
