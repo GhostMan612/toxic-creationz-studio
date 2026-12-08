@@ -2788,18 +2788,18 @@ class Recon6AuthTests(unittest.TestCase):
         self.assertEqual(res, {"removed": 1})
         mock_forget.assert_called_once_with(None, True)
 
-    def test_scope_table_covers_all_75_tools(self) -> None:
+    def test_scope_table_covers_all_78_tools(self) -> None:
         srv = _load_daw_mcp_server()
         tools = {name for name, fn in vars(srv).items() if getattr(fn, "_tcs_tool", False)}
 
-        self.assertEqual(len(tools), 75)
+        self.assertEqual(len(tools), 78)
         self.assertEqual(set(srv.TOOL_SCOPES), tools)
         for name, scope in srv.TOOL_SCOPES.items():
             self.assertIsInstance(scope, srv.IpcScope)
             self.assertEqual(getattr(srv, name)._required_scope, scope)
 
         read_only = {n for n, s in srv.TOOL_SCOPES.items() if s == srv.IpcScope.READ_ONLY}
-        self.assertEqual(len(read_only), 19)
+        self.assertEqual(len(read_only), 20)
         destructive = {n for n, s in srv.TOOL_SCOPES.items() if s == srv.IpcScope.DESTRUCTIVE}
         self.assertEqual(destructive, {"forget_voice", "ask_hybrid_brain"})
 
@@ -3004,7 +3004,7 @@ class Recon6PyHardATests(unittest.TestCase):
     def test_no_unbounded_to_thread_calls_remain(self) -> None:
         text = (_MCP_DIR / "daw_mcp_server.py").read_text(encoding="utf-8")
         self.assertNotIn("asyncio.to_thread(", text)
-        self.assertEqual(text.count("run_worker("), 18)
+        self.assertEqual(text.count("run_worker("), 19)
 
     def test_cpp_ghost_ask_extended_timeout_c02(self) -> None:
         cpp = (_MCP_DIR.parent / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
@@ -3320,6 +3320,364 @@ class Recon6PyHardATests(unittest.TestCase):
             )
         self.assertEqual(where, "stderr")
         self.assertIn("mcp_progress", buf.getvalue())
+
+
+class _FakeUvr5Separator:
+    """Deterministic stand-in for audio_separator.Separator (UVR5 Phase A).
+
+    Writes constant-level WAVs named like the real library
+    (``song_(Vocals)_fake.wav``) into the constructor's output_dir.
+    Per-model behaviour comes from the class-level BEHAVIOR map
+    (model filename -> {stem: level}); tests reset it in setUp.
+    """
+
+    BEHAVIOR: dict[str, dict[str, float]] = {}
+    instances: list["_FakeUvr5Separator"] = []
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.loaded: str | None = None
+        self.separate_calls: list[str] = []
+        _FakeUvr5Separator.instances.append(self)
+
+    def load_model(self, model_filename=None):
+        self.loaded = model_filename
+
+    def separate(self, audio):
+        import ai_audio_worker
+
+        self.separate_calls.append(str(audio))
+        out_dir = Path(self.kwargs.get("output_dir", "."))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stems = _FakeUvr5Separator.BEHAVIOR.get(
+            self.loaded or {}, {"Vocals": 0.5, "Instrumental": 0.25})
+        written = []
+        for stem, level in stems.items():
+            path = out_dir / f"{Path(audio).stem}_({stem})_fake.wav"
+            ai_audio_worker._write_stereo_wav(path, [level] * 8, [level] * 8, 44100)
+            written.append(str(path))
+        return written
+
+
+class TestUvr5PhaseA(unittest.TestCase):
+    """UVR5 Phase A: arch taxonomy, model selection, params, ensemble, batch."""
+
+    def setUp(self):
+        _FakeUvr5Separator.BEHAVIOR = {}
+        _FakeUvr5Separator.instances = []
+
+    def _install_fake_separator(self, behavior=None):
+        """Patch find_spec/import_module so the worker sees the fake Separator."""
+        if behavior is not None:
+            _FakeUvr5Separator.BEHAVIOR = behavior
+        fake_module = types.ModuleType("audio_separator")
+        fake_module.Separator = _FakeUvr5Separator
+        real_import = importlib.import_module
+        real_find_spec = importlib.util.find_spec
+
+        def _fake_import(name, *args, **kwargs):
+            if name == "audio_separator":
+                return fake_module
+            return real_import(name, *args, **kwargs)
+
+        def _fake_find_spec(name, *args, **kwargs):
+            if name == "audio_separator":
+                return object()
+            return real_find_spec(name, *args, **kwargs)
+
+        patches = [
+            patch("ai_audio_worker.importlib.util.find_spec", side_effect=_fake_find_spec),
+            patch("ai_audio_worker.importlib.import_module", side_effect=_fake_import),
+        ]
+        for p in patches:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in patches])
+
+    def _make_models_dir(self, tmp, names):
+        models = Path(tmp) / "models"
+        models.mkdir()
+        for name in names:
+            (models / name).write_bytes(b"x")
+        return models
+
+    def _make_song(self, tmp, name="song.wav"):
+        import ai_audio_worker
+
+        src = Path(tmp) / name
+        ai_audio_worker._write_stereo_wav(src, [0.1] * 8, [0.1] * 8, 44100)
+        return src
+
+    def test_phase_a_parse_stem_name_last_token_wins(self) -> None:
+        import ai_audio_worker
+
+        # Secondary pass: the input file itself carries a stem token, so
+        # the output's own (last) token must win, not the input's.
+        self.assertEqual(
+            ai_audio_worker.parse_uvr5_stem_name("song_(Vocals)_fake_(Instrumental)_fake.wav"),
+            "instrumental")
+        self.assertEqual(
+            ai_audio_worker.parse_uvr5_stem_name("song_(Vocals)_fake_(Vocals)_fake.wav"),
+            "vocals")
+        self.assertEqual(
+            ai_audio_worker.parse_uvr5_stem_name("song_(Vocals)_UVR-MDX-NET-Inst_HQ_3.wav"),
+            "vocals")
+        self.assertEqual(ai_audio_worker.parse_uvr5_stem_name("vocals.wav"), "vocals")
+
+    def test_phase_a_discovery_taxonomy(self) -> None:
+        import ai_audio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models = self._make_models_dir(tmp, (
+                "5_HP-Karaoke-UVR.pth",
+                "UVR-MDX-NET-Inst_HQ_3.onnx",
+                "MDX23C-model.onnx",
+                "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+                "vocals_mel_band_roformer.ckpt",
+                "htdemucs_6s.yaml",
+                "htdemucs.yaml",
+                "demucs_extra.pth",
+                "mystery_model.onnx",
+                "notes.yaml",
+            ))
+            result = ai_audio_worker.discover_uvr5_models(str(models))
+        by_name = {m["name"]: m for m in result["models"]}
+        self.assertEqual(len(result["models"]), 9)  # notes.yaml is not a model
+        self.assertEqual(by_name["5_HP-Karaoke-UVR"]["arch"], "VR Architecture")
+        self.assertEqual(by_name["UVR-MDX-NET-Inst_HQ_3"]["arch"], "MDX-Net")
+        self.assertEqual(by_name["MDX23C-model"]["arch"], "MDX23C")
+        self.assertEqual(by_name["model_bs_roformer_ep_317_sdr_12.9755"]["arch"], "BS-RoFormer")
+        self.assertEqual(by_name["vocals_mel_band_roformer"]["arch"], "MelBand RoFormer")
+        self.assertEqual(by_name["htdemucs_6s"]["arch"], "Demucs v4")
+        self.assertEqual(by_name["htdemucs_6s"]["stems"],
+                         ["vocals", "drums", "bass", "guitar", "piano", "other"])
+        self.assertEqual(by_name["htdemucs"]["arch"], "Demucs v4")
+        self.assertEqual(by_name["htdemucs"]["stem_count"], 4)
+        self.assertEqual(by_name["demucs_extra"]["arch"], "Demucs v3")
+        self.assertEqual(by_name["mystery_model"]["arch"], "UVR5")
+        self.assertEqual(by_name["mystery_model"]["stems"], [])
+        self.assertEqual(by_name["htdemucs_6s"]["filename"], "htdemucs_6s.yaml")
+
+    def test_phase_a_default_model_not_alphabetical(self) -> None:
+        import ai_audio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models = self._make_models_dir(tmp, ("a_first.onnx", "z_last.onnx"))
+            src = self._make_song(tmp)
+            self._install_fake_separator()
+            res = ai_audio_worker.separate_stems(
+                str(src), str(Path(tmp) / "out"), backend="uvr5",
+                uvr5_models_dir=str(models), default_model="z_last",
+            )
+        self.assertEqual(res["backend_used"], "uvr5")
+        self.assertTrue(res["model_selected"])
+        self.assertIsInstance(res["stems"], dict)
+        self.assertEqual(sorted(res["stems"]), ["instrumental", "vocals"])
+        self.assertEqual(_FakeUvr5Separator.instances[-1].loaded, "z_last.onnx")
+
+    def test_phase_a_model_params_mapped_per_arch(self) -> None:
+        import ai_audio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models = self._make_models_dir(tmp, (
+                "UVR-MDX-NET-Inst_HQ_3.onnx", "5_HP-Karaoke-UVR.pth"))
+            src = self._make_song(tmp)
+            self._install_fake_separator()
+            ai_audio_worker.separate_stems(
+                str(src), str(Path(tmp) / "o1"), backend="uvr5",
+                uvr5_models_dir=str(models), model_name="UVR-MDX-NET-Inst_HQ_3",
+                model_params={"segment_size": 128, "overlap": 0.5},
+            )
+            sep = _FakeUvr5Separator.instances[-1]
+            self.assertEqual(sep.kwargs.get("mdx_params"), {"segment_size": 128, "overlap": 0.5})
+            self.assertEqual(sep.loaded, "UVR-MDX-NET-Inst_HQ_3.onnx")
+            ai_audio_worker.separate_stems(
+                str(src), str(Path(tmp) / "o2"), backend="uvr5",
+                uvr5_models_dir=str(models), model_name="5_HP-Karaoke-UVR",
+                model_params={"aggression": 2, "window_size": 320},
+            )
+            sep = _FakeUvr5Separator.instances[-1]
+            self.assertEqual(sep.kwargs.get("vr_params"), {"aggression": 2, "window_size": 320})
+            with self.assertRaises(ValueError):
+                ai_audio_worker.separate_stems(
+                    str(src), str(Path(tmp) / "o3"), backend="uvr5",
+                    uvr5_models_dir=str(models), model_name="UVR-MDX-NET-Inst_HQ_3",
+                    model_params={"aggression": 2},
+                )
+            with self.assertRaises(ValueError):
+                ai_audio_worker.separate_stems(
+                    str(src), str(Path(tmp) / "o4"), backend="uvr5",
+                    uvr5_models_dir=str(models), model_name="UVR-MDX-NET-Inst_HQ_3",
+                    model_params={"overlap": 5.0},
+                )
+
+    def test_phase_a_stop_before_uvr5_raises(self) -> None:
+        import threading
+
+        import ai_audio_worker
+        from mcp_guards import WorkerCancelledError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models = self._make_models_dir(tmp, ("UVR-MDX-NET-Inst_HQ_3.onnx",))
+            src = self._make_song(tmp)
+            self._install_fake_separator()
+            stop = threading.Event()
+            stop.set()
+            with self.assertRaises(WorkerCancelledError):
+                ai_audio_worker.separate_stems(
+                    str(src), str(Path(tmp) / "out"), backend="uvr5",
+                    uvr5_models_dir=str(models), stop_event=stop,
+                )
+            self.assertEqual(_FakeUvr5Separator.instances, [])
+
+    def test_phase_a_ensemble_averages_and_caches(self) -> None:
+        import ai_audio_worker
+
+        behavior = {
+            "model_a.onnx": {"Vocals": 0.5, "Instrumental": 0.25},
+            "model_b.onnx": {"Vocals": 0.25, "Instrumental": 0.5},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            models = self._make_models_dir(tmp, ("model_a.onnx", "model_b.onnx"))
+            src = self._make_song(tmp)
+            cache = Path(tmp) / "cache"
+            self._install_fake_separator(behavior)
+            res = ai_audio_worker.separate_stems(
+                str(src), str(Path(tmp) / "out"), backend="uvr5",
+                uvr5_models_dir=str(models), ensemble=["model_a", "model_b"],
+                ensemble_cache_dir=str(cache),
+            )
+            self.assertEqual(res["backend_used"], "uvr5-ensemble")
+            self.assertEqual(sorted(res["stems"]), ["instrumental", "vocals"])
+            self.assertFalse(res["per_model"]["model_a"]["cached"])
+            vocals, _right, _sr = ai_audio_worker._read_stereo_wav(Path(res["stems"]["vocals"]))
+            self.assertAlmostEqual(vocals[0], 0.375, places=3)
+            calls_after_first = sum(len(s.separate_calls) for s in _FakeUvr5Separator.instances)
+            res2 = ai_audio_worker.separate_stems(
+                str(src), str(Path(tmp) / "out2"), backend="uvr5",
+                uvr5_models_dir=str(models), ensemble=["model_a", "model_b"],
+                ensemble_cache_dir=str(cache),
+            )
+            self.assertTrue(res2["per_model"]["model_a"]["cached"])
+            self.assertTrue(res2["per_model"]["model_b"]["cached"])
+            calls_after_second = sum(len(s.separate_calls) for s in _FakeUvr5Separator.instances)
+            self.assertEqual(calls_after_first, calls_after_second)
+
+    def test_phase_a_secondary_refines_vocals(self) -> None:
+        import ai_audio_worker
+
+        behavior = {
+            "model_a.onnx": {"Vocals": 0.5, "Instrumental": 0.25},
+            "model_b.onnx": {"Vocals": 0.1, "Instrumental": 0.4},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            models = self._make_models_dir(tmp, ("model_a.onnx", "model_b.onnx"))
+            src = self._make_song(tmp)
+            self._install_fake_separator(behavior)
+            res = ai_audio_worker.separate_stems(
+                str(src), str(Path(tmp) / "out"), backend="uvr5",
+                uvr5_models_dir=str(models), model_name="model_a",
+                secondary_model="model_b",
+            )
+            self.assertEqual(res["secondary_model"], "model_b")
+            vocals, _right, _sr = ai_audio_worker._read_stereo_wav(Path(res["stems"]["vocals"]))
+            self.assertAlmostEqual(vocals[0], 0.1, places=3)
+
+    def test_phase_a_batch_continues_past_missing_file(self) -> None:
+        import ai_audio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models = self._make_models_dir(tmp, ("UVR-MDX-NET-Inst_HQ_3.onnx",))
+            good = self._make_song(tmp, "good.wav")
+            self._install_fake_separator()
+            res = ai_audio_worker.separate_stems_batch(
+                [str(good), str(Path(tmp) / "missing.wav")],
+                str(Path(tmp) / "batch"), backend="uvr5",
+                uvr5_models_dir=str(models),
+            )
+            self.assertEqual(res["files"], 2)
+            self.assertEqual(res["succeeded"], 1)
+            self.assertEqual(res["failed"], 1)
+            self.assertTrue(res["results"][0]["ok"])
+            self.assertFalse(res["results"][1]["ok"])
+            self.assertIn("missing.wav", res["results"][1]["input"])
+
+    def test_phase_a_deconstruct_dict_stems_and_piano(self) -> None:
+        import ai_audio_worker
+        import audio_identify_worker
+
+        srv = _load_daw_mcp_server()
+        split = {"backend_used": "uvr5", "fallback_reason": "",
+                 "stems": {"vocals": "C:/stems/vocals.wav",
+                           "guitar": "C:/stems/guitar.wav",
+                           "piano": "C:/stems/piano.wav"}}
+        with patch.object(ai_audio_worker, "separate_stems", return_value=split) as mock_split, \
+             patch.object(audio_identify_worker, "identify_clip", return_value={"key": "C"}), \
+             patch.object(srv, "send_daw_rpc", new_callable=AsyncMock) as mock_rpc:
+            mock_rpc.side_effect = [
+                {"imported": 3},
+                {"clip": "guitar"},
+                {"clip": "vocals"},
+                {"clip": "piano"},
+            ]
+            result = asyncio.run(srv.deconstruct_song_to_midi("C:/song.wav"))
+            self.assertEqual(len(result["transcriptions"]), 3)
+            self.assertEqual([t["stem"] for t in result["transcriptions"]],
+                             ["guitar", "vocals", "piano"])
+            methods = [call.args[0] for call in mock_rpc.await_args_list]
+            self.assertEqual(methods[0], "audio.import_arrangement")
+            import_params = mock_rpc.await_args_list[0].args[1]
+            self.assertEqual(import_params["files"],
+                             ["C:/stems/vocals.wav", "C:/stems/guitar.wav", "C:/stems/piano.wav"])
+            mock_split.assert_called_once()
+
+    def test_phase_a_configure_default_model_and_ensembles(self) -> None:
+        srv = _load_daw_mcp_server()
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = str(Path(tmp) / "brain.json")
+            result = asyncio.run(srv.configure_ai_brain(
+                "hybrid", "openrouter", "https://openrouter.ai/api/v1",
+                "openrouter/free", "C:/models", cfg_file,
+                uvr5_default_model="UVR-MDX-NET-Inst_HQ_3",
+                uvr5_ensembles={"vocal_duo": ["model_a", "model_b"]},
+            ))
+            self.assertEqual(result["uvr5_default_model"], "UVR-MDX-NET-Inst_HQ_3")
+            self.assertEqual(result["uvr5_ensembles"], {"vocal_duo": ["model_a", "model_b"]})
+            saved = json.loads(Path(cfg_file).read_text(encoding="utf-8"))
+            self.assertEqual(saved["uvr5_default_model"], "UVR-MDX-NET-Inst_HQ_3")
+            listed = asyncio.run(srv.list_uvr5_ensembles(cfg_file))
+            self.assertEqual(listed["ensembles"], {"vocal_duo": ["model_a", "model_b"]})
+            saved2 = asyncio.run(srv.save_uvr5_ensemble("karaoke2", ["model_c"], cfg_file))
+            self.assertEqual(saved2["saved"], "karaoke2")
+            self.assertIn("vocal_duo", saved2["ensembles"])
+
+    def test_phase_a_separate_tool_passes_uvr5_params(self) -> None:
+        from ai_audio_worker import generate_stem
+
+        srv = _load_daw_mcp_server()
+        fake_sep = {"backend_used": "uvr5", "fallback_reason": "",
+                    "stems": {"vocals": "C:/stems/vocals.wav"}}
+
+        async def _fake_run_worker(func, *args, **kwargs):
+            _fake_run_worker.calls.append((func.__name__, args, kwargs))
+            return fake_sep
+
+        _fake_run_worker.calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            src_wav = Path(tmp) / "mix.wav"
+            generate_stem("synth bass", 0.75, src_wav, backend="offline")
+            with patch.object(srv, "run_worker", _fake_run_worker), \
+                 patch.object(srv, "send_daw_rpc", new_callable=AsyncMock) as mock_rpc:
+                mock_rpc.return_value = {"track_index": 9}
+                res = asyncio.run(srv.separate_audio_stems(
+                    str(src_wav), import_to_daw=True, backend="uvr5",
+                    model_name="UVR-MDX-NET-Inst_HQ_3",
+                    model_params={"segment_size": 128},
+                ))
+        self.assertEqual(len(_fake_run_worker.calls), 1)
+        _name, args, kwargs = _fake_run_worker.calls[0]
+        self.assertEqual(args[3], "UVR-MDX-NET-Inst_HQ_3")
+        self.assertEqual(kwargs.get("model_params"), {"segment_size": 128})
+        self.assertEqual(len(res["imported"]), 1)
 
 
 if __name__ == "__main__":

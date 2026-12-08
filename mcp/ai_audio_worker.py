@@ -13,6 +13,8 @@ from array import array
 import hashlib
 import importlib
 import importlib.util
+import inspect
+import json
 import math
 import os
 from pathlib import Path
@@ -20,6 +22,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import wave
@@ -674,7 +677,66 @@ def _try_demucs_separate(
         return (None, f"demucs separation failed: {exc}")
 
 
-_MODEL_SUFFIXES = (".onnx", ".pth", ".ckpt", ".th")
+_MODEL_SUFFIXES = (".onnx", ".pth", ".ckpt", ".th", ".yaml")
+
+
+# UVR5 Phase A: arch taxonomy for locally installed models. The names are
+# the ones audio-separator documents in its model list (the UVR v5 model
+# zoo): VR Architecture (.pth HP-* models), MDX-Net (.onnx), MDX23C,
+# BS-RoFormer and MelBand RoFormer (.ckpt, MDXC arch in audio-separator),
+# Demucs v3/v4 (.yaml configs + .pth weights; htdemucs_6s is the 6-stem
+# variant with guitar + piano). Classification is filename-heuristic: a
+# model file carries no reliable arch tag of its own, so an unknown name
+# stays "UVR5" with no stem claims rather than a guessed arch.
+_UVR5_STEMS_2 = ("vocals", "instrumental")
+_UVR5_STEMS_4 = ("vocals", "drums", "bass", "other")
+_UVR5_STEMS_6 = ("vocals", "drums", "bass", "guitar", "piano", "other")
+
+
+def _classify_uvr5_model(name: str) -> tuple[str, tuple[str, ...]]:
+    """Arch + separable stems for a UVR5 model file stem.
+
+    Returns ("UVR5", ()) for an unrecognised name: no arch claim, no stem
+    claim. Callers must not invent parameters for an unclassified model.
+    """
+    lowered = name.lower()
+    if "demucs" in lowered or "htdemucs" in lowered or "hdemucs" in lowered:
+        if "6s" in lowered:
+            return ("Demucs v4", _UVR5_STEMS_6)
+        if "htdemucs" in lowered or "hdemucs" in lowered:
+            return ("Demucs v4", _UVR5_STEMS_4)
+        return ("Demucs v3", _UVR5_STEMS_4)
+    if "mdx23c" in lowered:
+        return ("MDX23C", _UVR5_STEMS_2)
+    if "roformer" in lowered:
+        if "mel_band" in lowered or "melband" in lowered:
+            return ("MelBand RoFormer", _UVR5_STEMS_2)
+        return ("BS-RoFormer", _UVR5_STEMS_2)
+    if "mdx" in lowered:
+        return ("MDX-Net", _UVR5_STEMS_2)
+    if "vr" in lowered or ("hp" in lowered and "uvr" in lowered):
+        return ("VR Architecture", _UVR5_STEMS_2)
+    return ("UVR5", ())
+
+
+def parse_uvr5_stem_name(output_path: str | Path) -> str:
+    """Canonical stem name from an audio-separator output filename.
+
+    Outputs are named like ``song_(Vocals)_model_x.wav``; the parenthesised
+    token is the stem. The LAST token wins: when the input filename itself
+    carries a stem token (secondary pass — the input IS a stem file), the
+    output's own stem must not be relabelled by the input's token.
+    Falls back to the file stem, lower-cased.
+    """
+    stem = Path(output_path).stem
+    matches = re.findall(
+        r"\((vocals|instrumental|drums|bass|guitar|piano|other)\)",
+        stem,
+        re.IGNORECASE,
+    )
+    if matches:
+        return matches[-1].lower()
+    return stem.lower()
 
 
 def _default_uvr5_dirs() -> list[Path]:
@@ -687,9 +749,15 @@ def _default_uvr5_dirs() -> list[Path]:
 
 
 def discover_uvr5_models(uvr5_models_dir: str | Path | None = None) -> dict[str, Any]:
-    """Catalog locally installed UVR5 / audio-separator models without downloading."""
+    """Catalog locally installed UVR5 / audio-separator models without downloading.
+
+    Each model carries its filename (needed by audio-separator's
+    ``load_model(model_filename=...)``), its arch taxonomy and the stems it
+    can separate. A ``.yaml`` file is only a model when it is a Demucs
+    config (htdemucs/hdemucs/demucs); any other yaml is skipped.
+    """
     roots = [Path(uvr5_models_dir)] if uvr5_models_dir else _default_uvr5_dirs()
-    models: list[dict[str, str]] = []
+    models: list[dict[str, Any]] = []
     seen: set[str] = set()
     for root in roots:
         if not root.is_dir():
@@ -697,22 +765,513 @@ def discover_uvr5_models(uvr5_models_dir: str | Path | None = None) -> dict[str,
         for candidate in sorted(root.rglob("*")):
             if candidate.suffix.lower() not in _MODEL_SUFFIXES or not candidate.is_file():
                 continue
-            name = candidate.stem
-            lowered = name.lower()
-            if "roformer" in lowered:
-                arch = "BS-RoFormer"
-            elif "mdx" in lowered:
-                arch = "MDX-Net"
-            elif "demucs" in lowered:
-                arch = "Demucs"
-            else:
-                arch = "UVR5"
+            if candidate.suffix.lower() == ".yaml":
+                lowered = candidate.stem.lower()
+                if "demucs" not in lowered and "htdemucs" not in lowered and "hdemucs" not in lowered:
+                    continue
+            arch, stems = _classify_uvr5_model(candidate.stem)
             key = str(candidate.resolve())
             if key in seen:
                 continue
             seen.add(key)
-            models.append({"name": name, "arch": arch, "path": str(candidate.resolve())})
+            models.append({
+                "name": candidate.stem,
+                "filename": candidate.name,
+                "arch": arch,
+                "stems": list(stems),
+                "stem_count": len(stems),
+                "path": str(candidate.resolve()),
+            })
     return {"models_dir": str(roots[0].resolve()) if roots else "", "models": models}
+
+
+# --- UVR5 Phase A: per-model parameters -------------------------------
+# Generic parameter names TCS accepts, mapped onto the audio-separator
+# per-arch dicts documented for 0.44.0 (PyPI). Only keys the caller
+# supplies are forwarded; the library applies its own defaults for the
+# rest, so TCS never hard-codes a library default a later release may
+# change. Ranges are the ones the library documents; out-of-range values
+# raise ValueError instead of being silently clamped.
+#
+# NOT exposed, deliberately:
+# - use_autocast: the library says "Do not use for CPU inference" and
+#   TCS runs CPU-only here.
+# - chunk_duration: a CLI-only option, not a Separator parameter in 0.44.
+# - ensemble_preset: the library's named presets (vocal_balanced,
+#   karaoke, ...) pick their own models, which the library would
+#   DOWNLOAD when absent. TCS ensembles only ever run models already
+#   installed locally, so presets stay unwired until their model lists
+#   can be checked against the local catalog first.
+_MDX_PARAM_KEYS = frozenset({"hop_length", "segment_size", "overlap", "batch_size", "enable_denoise"})
+_VR_PARAM_KEYS = frozenset({"batch_size", "window_size", "aggression", "enable_tta", "enable_post_process", "post_process_threshold", "high_end_process"})
+_DEMUCS_PARAM_KEYS = frozenset({"segment_size", "shifts", "overlap", "segments_enabled"})
+_MDXC_PARAM_KEYS = frozenset({"segment_size", "override_model_segment_size", "batch_size", "overlap", "pitch_shift"})
+_COMMON_PARAM_KEYS = frozenset({"normalization_threshold", "amplification_threshold", "sample_rate", "output_single_stem", "invert_using_spec", "use_soundfile"})
+_UVR5_CANONICAL_STEMS = frozenset({"vocals", "instrumental", "drums", "bass", "guitar", "piano", "other"})
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", str(text)).strip("_")[:64] or "model"
+
+
+def _copy_file_atomic(src: Path, dest: Path) -> None:
+    """Copy a file into place via a `.tmp` sibling + os.replace."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _tmp_sibling(dest)
+    try:
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dest)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _check_uvr5_stop(stop: threading.Event | None) -> None:
+    if stop is not None and stop.is_set():
+        raise WorkerCancelledError("stem separation cancelled")
+
+
+def _check_model_param(name: str, value: Any, arch: str) -> Any:
+    """Type + range check one generic model parameter. Returns the value (normalised)."""
+    if name == "segment_size":
+        if arch in ("Demucs v3", "Demucs v4") and value == "Default":
+            return value
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise ValueError(f"segment_size must be a positive int, got {value!r}")
+        if arch in ("Demucs v3", "Demucs v4") and value > 100:
+            raise ValueError(f"segment_size for Demucs must be 1-100 or 'Default', got {value!r}")
+        return value
+    if name == "overlap":
+        if arch in ("BS-RoFormer", "MelBand RoFormer"):
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not 2 <= value <= 50:
+                raise ValueError(f"overlap for MDXC models must be 2-50, got {value!r}")
+        elif not isinstance(value, (int, float)) or isinstance(value, bool) or not 0.001 <= value <= 0.999:
+            raise ValueError(f"overlap must be 0.001-0.999, got {value!r}")
+        return value
+    if name in ("batch_size", "window_size", "hop_length", "shifts"):
+        floor = 0 if name == "shifts" else 1
+        if not isinstance(value, int) or isinstance(value, bool) or value < floor:
+            raise ValueError(f"{name} must be an int >= {floor}, got {value!r}")
+        return value
+    if name == "aggression":
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not -100 <= value <= 100:
+            raise ValueError(f"aggression must be -100..100, got {value!r}")
+        return value
+    if name == "post_process_threshold":
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0.1 <= value <= 0.3:
+            raise ValueError(f"post_process_threshold must be 0.1-0.3, got {value!r}")
+        return value
+    if name == "pitch_shift":
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not -12 <= value <= 12:
+            raise ValueError(f"pitch_shift must be -12..12 semitones, got {value!r}")
+        return value
+    if name in ("normalization_threshold", "amplification_threshold"):
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0.0 <= value <= 1.0:
+            raise ValueError(f"{name} must be 0.0-1.0, got {value!r}")
+        return value
+    if name == "sample_rate":
+        if not isinstance(value, int) or isinstance(value, bool) or not 8000 <= value <= 192000:
+            raise ValueError(f"sample_rate must be an int 8000-192000, got {value!r}")
+        return value
+    if name == "output_single_stem":
+        if not isinstance(value, str) or value.strip().lower() not in _UVR5_CANONICAL_STEMS:
+            raise ValueError(f"output_single_stem must be one of {sorted(_UVR5_CANONICAL_STEMS)}, got {value!r}")
+        return value.strip().lower().capitalize()
+    if name in ("enable_denoise", "enable_tta", "enable_post_process", "high_end_process",
+                "segments_enabled", "override_model_segment_size", "invert_using_spec", "use_soundfile"):
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be a bool, got {value!r}")
+        return value
+    raise ValueError(f"unhandled model param {name!r}")
+
+
+def _validate_model_params(arch: str, model_params: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Map generic TCS model params onto audio-separator constructor kwargs.
+
+    Returns (arch_kwargs, common_kwargs). An unclassified arch ("UVR5")
+    cannot be mapped, so any supplied param raises instead of being
+    silently dropped. MDX23C routes through mdx_params (same MDX
+    inference path as MDX-Net in UVR) — assumed, flag for a live install
+    to confirm.
+    """
+    if not model_params:
+        return ({}, {})
+    if not isinstance(model_params, dict):
+        raise ValueError("model_params must be a dict")
+    if arch in ("MDX-Net", "MDX23C"):
+        allowed, key = _MDX_PARAM_KEYS, "mdx_params"
+    elif arch == "VR Architecture":
+        allowed, key = _VR_PARAM_KEYS, "vr_params"
+    elif arch in ("Demucs v3", "Demucs v4"):
+        allowed, key = _DEMUCS_PARAM_KEYS, "demucs_params"
+    elif arch in ("BS-RoFormer", "MelBand RoFormer"):
+        allowed, key = _MDXC_PARAM_KEYS, "mdxc_params"
+    else:
+        raise ValueError(
+            f"cannot map model_params for unclassified arch {arch!r}: "
+            "run discovery first and pick a classified model"
+        )
+    unknown = sorted(set(model_params) - allowed - _COMMON_PARAM_KEYS)
+    if unknown:
+        raise ValueError(f"unknown model_params for {arch}: {unknown}")
+    arch_params: dict[str, Any] = {}
+    common: dict[str, Any] = {}
+    for name, value in model_params.items():
+        if name in allowed:
+            arch_params[name] = _check_model_param(name, value, arch)
+        else:
+            common[name] = _check_model_param(name, value, arch)
+    kwargs: dict[str, Any] = {}
+    if arch_params:
+        kwargs[key] = arch_params
+    return (kwargs, common)
+
+
+def _separator_kwargs(separator_cls: Any, wanted: dict[str, Any]) -> dict[str, Any]:
+    """Keep only the constructor kwargs this audio-separator version accepts.
+
+    The Separator API grew across releases (per-arch *_params dicts and
+    ensemble_* arrived after 0.30); filtering by signature keeps TCS
+    working against old and new installs instead of TypeErroring on an
+    unknown kwarg. A **kwargs constructor accepts everything.
+    """
+    try:
+        params = inspect.signature(separator_cls).parameters
+    except (TypeError, ValueError):
+        return {}
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return dict(wanted)
+    return {k: v for k, v in wanted.items() if k in params}
+
+
+def _run_uvr5_single(
+    src_path: Path,
+    out_root: Path,
+    model: dict[str, Any],
+    model_params: dict[str, Any] | None = None,
+    stop: threading.Event | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Run one local UVR5 model through audio-separator.
+
+    Returns (stem_map, detail) with stems as {name: path}. The chosen
+    model is actually selected: ``load_model(model_filename=...)`` is the
+    0.30+ API and WO-032 never called it, so it ran the library default
+    (downloading it when absent) instead of the user's chosen file.
+    Older installs without load_model get the filename through the
+    constructor when it accepts it; with neither, the library default
+    runs and the detail says so.
+
+    Cancellation is honoured at the boundaries (before load, after
+    separate): the in-process inference itself cannot be killed, unlike
+    the Demucs child process (M-B3). A stop raised mid-run therefore
+    means "do not start the next model / do not use this result".
+    """
+    _check_uvr5_stop(stop)
+    module = importlib.import_module("audio_separator")
+    separator_cls = getattr(module, "Separator", None)
+    if separator_cls is None:
+        raise RuntimeError("audio-separator Separator class unavailable")
+    arch_kwargs, common_kwargs = _validate_model_params(model["arch"], model_params)
+    wanted: dict[str, Any] = {
+        "model_file_dir": str(Path(model["path"]).parent),
+        "output_dir": str(out_root),
+        **arch_kwargs,
+        **common_kwargs,
+    }
+    kwargs = _separator_kwargs(separator_cls, wanted)
+    separator = separator_cls(**kwargs)
+    selected = False
+    load_model = getattr(separator, "load_model", None)
+    if callable(load_model):
+        load_model(model_filename=model["filename"])
+        selected = True
+    else:
+        try:
+            params = inspect.signature(separator_cls).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "model_filename" in params:
+            separator = separator_cls(**_separator_kwargs(
+                separator_cls, {**wanted, "model_filename": model["filename"]}))
+            selected = True
+        elif "model_name" in params:
+            separator = separator_cls(**_separator_kwargs(
+                separator_cls, {**wanted, "model_name": model["name"]}))
+            selected = True
+    if progress is not None:
+        progress({"stage": "uvr5", "model": model["name"], "arch": model["arch"]})
+    results = separator.separate(str(src_path))
+    _check_uvr5_stop(stop)
+    if isinstance(results, (list, tuple)):
+        items = [str(item) for item in results]
+    elif isinstance(results, str):
+        items = [results]
+    else:
+        items = []
+    stem_map: dict[str, str] = {}
+    for item in items:
+        path = Path(item)
+        if path.is_file():
+            stem_map[parse_uvr5_stem_name(path)] = str(path.resolve())
+    detail = {
+        "model": model["name"],
+        "filename": model["filename"],
+        "arch": model["arch"],
+        "model_selected": selected,
+        "model_params_applied": bool(arch_kwargs or common_kwargs),
+    }
+    if progress is not None:
+        progress({"stage": "uvr5-done", "model": model["name"], "stems": sorted(stem_map)})
+    return (stem_map, detail)
+
+
+def _resample_stereo_linear(
+    left: list[float], right: list[float], src_sr: int, target_sr: int
+) -> tuple[list[float], list[float]]:
+    """Linear resample of a stereo pair (same interpolation as the offline splitter)."""
+    if src_sr == target_sr or len(left) <= 1:
+        return (list(left), list(right))
+    new_len = max(1, int(round(len(left) * target_sr / float(src_sr))))
+    ratio = (len(left) - 1) / float(max(1, new_len - 1))
+    out_l: list[float] = []
+    out_r: list[float] = []
+    for i in range(new_len):
+        pos = i * ratio
+        idx = min(len(left) - 2, int(pos))
+        frac = pos - idx
+        out_l.append(left[idx] * (1.0 - frac) + left[idx + 1] * frac)
+        out_r.append(right[idx] * (1.0 - frac) + right[idx + 1] * frac)
+    return (out_l, out_r)
+
+
+def _average_stem_wavs(
+    stem_paths: list[Path], out_path: Path, weights: list[float] | None = None
+) -> None:
+    """Average N same-stem WAVs sample-wise into out_path (atomic write).
+
+    All inputs are resampled to 44.1 kHz first; the average is truncated
+    to the shortest input. Weights default to equal.
+    """
+    if not stem_paths:
+        raise ValueError("cannot average zero stem WAVs")
+    if weights is None:
+        weights = [1.0] * len(stem_paths)
+    if len(weights) != len(stem_paths):
+        raise ValueError("ensemble weights must match the stem count")
+    total = sum(weights)
+    if total <= 0:
+        raise ValueError("ensemble weights must sum to more than zero")
+    norm = [w / total for w in weights]
+    buffers: list[tuple[list[float], list[float]]] = []
+    shortest: int | None = None
+    for path in stem_paths:
+        left, right, sr = _read_stereo_wav(path)
+        left, right = _resample_stereo_linear(left, right, sr, 44100)
+        buffers.append((left, right))
+        shortest = len(left) if shortest is None else min(shortest, len(left))
+    avg_l = [0.0] * shortest
+    avg_r = [0.0] * shortest
+    for (left, right), weight in zip(buffers, norm):
+        for i in range(shortest):
+            avg_l[i] += left[i] * weight
+            avg_r[i] += right[i] * weight
+    _write_stereo_wav(out_path, avg_l, avg_r, 44100)
+
+
+def _default_ensemble_cache_dir() -> Path:
+    return Path(tempfile.gettempdir()) / "tcs-uvr5-ensemble-cache"
+
+
+def _ensemble_cache_key(
+    input_path: Path, model: dict[str, Any], model_params: dict[str, Any] | None
+) -> str:
+    """Cache key for one model's run over one input file.
+
+    Covers the input bytes identity (path + size + mtime), the model file
+    identity (path + size + mtime, so a re-downloaded weight with the same
+    name does not reuse stale outputs) and the params (a different
+    segment_size is a different run).
+    """
+    in_stat = input_path.stat()
+    model_stat = Path(model["path"]).stat()
+    params_key = hashlib.sha1(
+        json.dumps(model_params or {}, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:12]
+    raw = (
+        f"{input_path.resolve()}|{in_stat.st_size}|{in_stat.st_mtime_ns}"
+        f"|{model['path']}|{model_stat.st_size}|{model_stat.st_mtime_ns}"
+        f"|{params_key}"
+    )
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def _resolve_ensemble_models(
+    ensemble: Any,
+    discovered: dict[str, Any],
+    saved_ensembles: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Resolve an ensemble spec to a run plan.
+
+    Returns {"models": [names]} for a flat ensemble or {"stems": {stem:
+    [names]}} for a per-stem ensemble. A string names a saved ensemble
+    from config. Library ensemble_preset names are NOT resolved here:
+    presets pick their own models, which the library would download when
+    absent, and TCS ensembles only ever run models already installed
+    locally.
+    """
+    by_name = {m["name"]: m for m in discovered["models"]}
+    if isinstance(ensemble, str):
+        saved = (saved_ensembles or {}).get(ensemble)
+        if saved is None:
+            raise ValueError(f"unknown ensemble {ensemble!r}: no saved ensemble with that name")
+        return _resolve_ensemble_models(saved, discovered, saved_ensembles)
+    if isinstance(ensemble, (list, tuple)):
+        names = [str(item) for item in ensemble]
+        if not names:
+            raise ValueError("ensemble must name at least one model")
+        missing = [n for n in names if n not in by_name]
+        if missing:
+            raise ValueError(f"ensemble names unknown models: {missing}")
+        return {"models": names}
+    if isinstance(ensemble, dict):
+        if "models" in ensemble:
+            return _resolve_ensemble_models(ensemble["models"], discovered, saved_ensembles)
+        plan: dict[str, list[str]] = {}
+        for stem, names in ensemble.items():
+            stem_key = str(stem).strip().lower()
+            if stem_key not in _UVR5_CANONICAL_STEMS:
+                raise ValueError(f"ensemble stem {stem!r} is not a known stem")
+            if not isinstance(names, (list, tuple)) or not names:
+                raise ValueError(f"ensemble stem {stem!r} must name at least one model")
+            missing = [n for n in names if n not in by_name]
+            if missing:
+                raise ValueError(f"ensemble stem {stem!r} names unknown models: {missing}")
+            plan[stem_key] = [str(n) for n in names]
+        if not plan:
+            raise ValueError("ensemble must name at least one stem")
+        return {"stems": plan}
+    raise ValueError(
+        f"ensemble must be a model list, per-stem dict, or saved name, "
+        f"got {type(ensemble).__name__}"
+    )
+
+
+def _run_uvr5_ensemble(
+    src_path: Path,
+    out_root: Path,
+    plan: dict[str, Any],
+    discovered: dict[str, Any],
+    model_params: dict[str, Any] | None = None,
+    stop: threading.Event | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+    cache_dir: str | Path | None = None,
+    ensemble_weights: dict[str, float] | None = None,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Run a TCS-side averaging ensemble over locally installed models.
+
+    Each model runs once into its own cache subdir (reused on a later
+    identical call); each stem is the weighted mean of the models that
+    produced it. Per-stem plans average each stem over its own model
+    list. Returns (stem_map, detail).
+    """
+    cache_root = Path(cache_dir) if cache_dir else _default_ensemble_cache_dir()
+    by_name = {m["name"]: m for m in discovered["models"]}
+    if "models" in plan:
+        model_names: list[str] = plan["models"]
+        stem_plan: dict[str, list[str]] | None = None
+    else:
+        stem_plan = plan["stems"]
+        model_names = sorted({n for names in stem_plan.values() for n in names})
+    per_model: dict[str, Any] = {}
+    produced: dict[str, list[tuple[str, Path]]] = {}
+    for name in model_names:
+        _check_uvr5_stop(stop)
+        model = by_name[name]
+        key = _ensemble_cache_key(src_path, model, model_params)
+        model_cache = cache_root / key / _slug(model["name"])
+        cached_stems: dict[str, str] = {}
+        if model_cache.is_dir():
+            for wav in sorted(model_cache.glob("*.wav")):
+                if wav.is_file() and wav.stat().st_size > 44:
+                    cached_stems[parse_uvr5_stem_name(wav)] = str(wav.resolve())
+        if cached_stems:
+            stems = cached_stems
+            per_model[name] = {"stems": sorted(stems), "cached": True}
+        else:
+            model_cache.mkdir(parents=True, exist_ok=True)
+            stems, detail = _run_uvr5_single(
+                src_path, model_cache, model, model_params, stop, progress
+            )
+            per_model[name] = {"stems": sorted(stems), "cached": False}
+        for stem, path in stems.items():
+            produced.setdefault(stem, []).append((name, Path(path)))
+        if progress is not None:
+            progress({"stage": "uvr5-ensemble-model", "model": name,
+                      "cached": per_model[name]["cached"]})
+    weights_by_model = dict(ensemble_weights or {})
+    stem_map: dict[str, str] = {}
+    wanted_stems = sorted(produced) if stem_plan is None else sorted(stem_plan)
+    for stem in wanted_stems:
+        if stem_plan is not None:
+            contributors = [(n, p) for (n, p) in produced.get(stem, []) if n in stem_plan[stem]]
+        else:
+            contributors = produced.get(stem, [])
+        if not contributors:
+            continue
+        dest = out_root / f"{stem}.wav"
+        if len(contributors) == 1:
+            # Single contributor: link its output through unchanged.
+            _copy_file_atomic(contributors[0][1], dest)
+            stem_map[stem] = str(dest.resolve())
+            continue
+        weights = [float(weights_by_model.get(n, 1.0)) for n, _ in contributors]
+        _average_stem_wavs([p for _, p in contributors], dest, weights)
+        stem_map[stem] = str(dest.resolve())
+    return (stem_map, {"models": model_names, "per_model": per_model, "ensemble": True})
+
+
+def _run_uvr5_secondary(
+    out_root: Path,
+    primary_stems: dict[str, str],
+    secondary_model_name: str,
+    discovered: dict[str, Any],
+    secondary_target: str = "vocals",
+    stop: threading.Event | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Refine one primary stem with a second model (residual cleanup).
+
+    Runs the secondary model on the primary <target> stem file and
+    replaces that stem with the secondary run's same-named stem. Returns
+    (stem_map, detail); when the target is absent or the secondary run
+    produces no such stem, the primary output is kept and the detail says
+    why the pass was skipped.
+    """
+    target = (secondary_target or "vocals").strip().lower()
+    detail: dict[str, Any] = {"secondary_model": secondary_model_name, "secondary_target": target}
+    target_path = primary_stems.get(target)
+    if target_path is None:
+        detail["skipped"] = f"primary output has no {target!r} stem"
+        return (dict(primary_stems), detail)
+    by_name = {m["name"]: m for m in discovered["models"]}
+    model = by_name.get(secondary_model_name)
+    if model is None:
+        raise ValueError(f"unknown secondary model {secondary_model_name!r}")
+    scratch = out_root / "_secondary"
+    scratch.mkdir(parents=True, exist_ok=True)
+    stems, run_detail = _run_uvr5_single(Path(target_path), scratch, model, None, stop, progress)
+    refined = stems.get(target)
+    if refined is None:
+        detail["skipped"] = f"secondary model produced no {target!r} stem"
+        return (dict(primary_stems), detail)
+    _copy_file_atomic(Path(refined), Path(target_path))
+    detail.update(run_detail)
+    detail["refined_stem"] = target
+    return (dict(primary_stems), detail)
 
 
 def separate_stems(
@@ -722,17 +1281,42 @@ def separate_stems(
     model_name: str | None = None,
     uvr5_models_dir: str | Path | None = None,
     stop_event: threading.Event | None = None,
+    *,
+    model_params: dict[str, Any] | None = None,
+    ensemble: Any = None,
+    secondary_model: str | None = None,
+    secondary_target: str = "vocals",
+    default_model: str | None = None,
+    saved_ensembles: dict[str, Any] | None = None,
+    ensemble_cache_dir: str | Path | None = None,
+    ensemble_weights: dict[str, float] | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Separate a stereo WAV into 4 stems (drums, bass, vocals, other).
+    """Separate a stereo WAV into stems (2, 4 or 6, depending on backend/model).
 
-    Uses Demucs when available and falls back cleanly to a zero-dependency
-    4-band / mid-side + transient offline splitter producing stereo 44.1 kHz
-    16-bit WAV stems.
+    Backends: ``uvr5`` / ``auto`` (local UVR5 models via audio-separator,
+    then Demucs, then the offline splitter), ``demucs``, ``offline`` /
+    ``fallback`` (deterministic 4-band splitter: drums, bass, vocals,
+    other). A 2-stem model returns vocals + instrumental; a Demucs 4-stem
+    model returns drums, bass, vocals, other; htdemucs_6s adds guitar and
+    piano. Stems are always returned as a {name: path} dict.
 
-    ``stop_event`` (P-09) is checked by the offline splitter loops and
-    passed to the Demucs child; when unset, the event from
-    ``mcp_guards.current_stop_event`` (set per call by ``run_worker``) is
-    used instead.
+    ``model_name`` picks one local model; ``default_model`` is the
+    configured fallback when no model is named (an explicit name always
+    wins); with neither, the first discovered model is used. ``ensemble``
+    runs several models and averages each stem (a list of model names, a
+    per-stem ``{stem: [models]}`` dict, or a saved-ensemble name from
+    ``saved_ensembles``). ``secondary_model`` refines one primary stem
+    (``secondary_target``, default ``"vocals"``) with a second model.
+    ``model_params`` forwards per-arch settings (segment_size, overlap,
+    window_size, aggression, ...) to audio-separator — see
+    ``_validate_model_params`` for the keys each arch accepts.
+
+    ``stop_event`` (P-09) is checked before every model run and between
+    batch files, and by the offline splitter loops and the Demucs child;
+    the in-process audio-separator inference itself cannot be killed
+    mid-run. When unset, the event from ``mcp_guards.current_stop_event``
+    (set per call by ``run_worker``) is used instead.
     """
     src_path = Path(input_wav)
     if not src_path.is_file():
@@ -747,34 +1331,79 @@ def separate_stems(
     fallback_reason = ""
     if norm_backend in ("auto", "uvr5"):
         discovered = discover_uvr5_models(uvr5_models_dir)
+        wanted_name = model_name or default_model
         chosen = next((m for m in discovered["models"]
-                       if model_name and m["name"] == model_name), None)
-        if chosen is None and discovered["models"]:
+                       if wanted_name and m["name"] == wanted_name), None)
+        if chosen is None and wanted_name and discovered["models"]:
+            # A named model that is not installed is never silently
+            # replaced by a different one; fall through to Demucs/offline
+            # below (auto) with the reason recorded.
+            fallback_reason = f"configured UVR5 model {wanted_name!r} not found locally"
+        if chosen is None and discovered["models"] and not wanted_name:
             chosen = discovered["models"][0]
         if chosen is not None and importlib.util.find_spec("audio_separator") is not None:
-            try:
-                module = importlib.import_module("audio_separator")
-                separator_cls = getattr(module, "Separator", None)
-                if separator_cls is None:
-                    raise RuntimeError("audio-separator Separator class unavailable")
-                separator = separator_cls(
-                    model_file_dir=str(Path(chosen["path"]).parent),
-                    output_dir=str(out_root),
+            # Caller errors fail fast: an unknown ensemble, unknown model
+            # params, or an unknown secondary model must not silently fall
+            # through to Demucs/offline and ignore an explicit request.
+            if ensemble is not None:
+                plan = _resolve_ensemble_models(ensemble, discovered, saved_ensembles)
+                member_names = (
+                    plan["models"] if "models" in plan
+                    else sorted({n for names in plan["stems"].values() for n in names})
                 )
-                results = separator.separate(str(src_path))
-                stems = [Path(item).stem for item in results] if isinstance(results, list) else []
-                if stems:
-                    return {
+                for member in member_names:
+                    _validate_model_params(
+                        next(m["arch"] for m in discovered["models"] if m["name"] == member),
+                        model_params,
+                    )
+            else:
+                plan = None
+                _validate_model_params(chosen["arch"], model_params)
+            if secondary_model is not None and secondary_model not in {m["name"] for m in discovered["models"]}:
+                raise ValueError(f"unknown secondary model {secondary_model!r}")
+            try:
+                stop = stop_event if stop_event is not None else current_stop_event.get()
+                if plan is not None:
+                    stems, detail = _run_uvr5_ensemble(
+                        src_path, out_root, plan, discovered,
+                        model_params, stop, progress_callback,
+                        ensemble_cache_dir, ensemble_weights,
+                    )
+                    result: dict[str, Any] = {
+                        "backend": "uvr5-ensemble", "backend_used": "uvr5-ensemble",
+                        "fallback_reason": "", "output_dir": str(out_root.resolve()),
+                        "sample_rate": 44100, "stems": stems,
+                        "models": detail["models"], "per_model": detail["per_model"],
+                    }
+                else:
+                    stems, detail = _run_uvr5_single(
+                        src_path, out_root, chosen, model_params, stop, progress_callback,
+                    )
+                    result = {
                         "backend": "uvr5", "backend_used": "uvr5", "fallback_reason": "",
                         "output_dir": str(out_root.resolve()), "sample_rate": 44100,
-                        "model": chosen["name"], "stems": stems,
+                        "model": chosen["name"], "arch": detail["arch"], "stems": stems,
+                        "model_selected": detail["model_selected"],
                     }
+                if secondary_model is not None:
+                    stems, sec_detail = _run_uvr5_secondary(
+                        out_root, result["stems"], secondary_model,
+                        discovered, secondary_target, stop, progress_callback,
+                    )
+                    result["stems"] = stems
+                    result["secondary_model"] = secondary_model
+                    result["secondary_detail"] = sec_detail
+                if result["stems"]:
+                    return result
+                fallback_reason = "uvr5 separation produced no stems"
+            except WorkerCancelledError:
+                raise
             except Exception as exc:  # pragma: no cover - optional dependency
                 fallback_reason = f"uvr5 separation failed: {type(exc).__name__}"
         elif chosen is not None:
             fallback_reason = "audio-separator not installed"
         elif norm_backend == "uvr5":
-            fallback_reason = "no local UVR5 models found"
+            fallback_reason = fallback_reason or "no local UVR5 models found"
     if norm_backend in ("auto", "demucs", "uvr5"):
         demucs_stems, reason = _try_demucs_separate(src_path, out_root, stop_event)
         if demucs_stems is not None:
@@ -886,6 +1515,68 @@ def separate_stems(
         "output_dir": str(out_root.resolve()),
         "sample_rate": target_sr,
         "stems": stem_paths,
+    }
+
+
+def separate_stems_batch(
+    input_wavs: list[str | Path],
+    output_dir: str | Path,
+    backend: str = "auto",
+    model_name: str | None = None,
+    uvr5_models_dir: str | Path | None = None,
+    stop_event: threading.Event | None = None,
+    *,
+    model_params: dict[str, Any] | None = None,
+    ensemble: Any = None,
+    secondary_model: str | None = None,
+    secondary_target: str = "vocals",
+    default_model: str | None = None,
+    saved_ensembles: dict[str, Any] | None = None,
+    ensemble_cache_dir: str | Path | None = None,
+    ensemble_weights: dict[str, float] | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Separate several WAVs in one call, one subdir per input file.
+
+    Each file goes to ``<output_dir>/<slug>/``. A missing/unreadable file
+    is recorded per file and the batch continues; a set stop event raises
+    WorkerCancelledError and ends the batch. All Phase A options
+    (model_params, ensemble, secondary_model, default_model) apply to
+    every file in the batch.
+    """
+    out_root = Path(output_dir)
+    out_root.mkdir(parents=True, exist_ok=True)
+    files = list(input_wavs)
+    results: list[dict[str, Any]] = []
+    for index, wav in enumerate(files):
+        stop = stop_event if stop_event is not None else current_stop_event.get()
+        _check_uvr5_stop(stop)
+        slug = _slug(Path(wav).stem)
+        try:
+            res = separate_stems(
+                wav, out_root / slug, backend, model_name, uvr5_models_dir,
+                stop_event,
+                model_params=model_params, ensemble=ensemble,
+                secondary_model=secondary_model, secondary_target=secondary_target,
+                default_model=default_model, saved_ensembles=saved_ensembles,
+                ensemble_cache_dir=ensemble_cache_dir,
+                ensemble_weights=ensemble_weights,
+                progress_callback=progress_callback,
+            )
+            results.append({"input": str(wav), "ok": True, "result": res})
+        except WorkerCancelledError:
+            raise
+        except Exception as exc:
+            results.append({"input": str(wav), "ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        if progress_callback is not None:
+            progress_callback({"stage": "batch", "index": index + 1, "total": len(files), "input": str(wav)})
+    succeeded = sum(1 for r in results if r["ok"])
+    return {
+        "results": results,
+        "files": len(files),
+        "succeeded": succeeded,
+        "failed": len(files) - succeeded,
+        "output_dir": str(out_root.resolve()),
     }
 
 

@@ -92,6 +92,18 @@
   UVR5 model discovery/reuse, one-shot song-to-MIDI deconstruction MCP tools and
   an AI Brain settings dialog that never writes secrets into `te::Edit`; Python
   79/79.
+- Phase 15b UVR5 Phase A (worker-only, no C++) extends the WO-032 reuse bridge:
+  arch-aware model discovery (VR Architecture, MDX-Net, MDX23C, BS-RoFormer,
+  MelBand RoFormer, Demucs v3/v4; 2/4/6 stems), a configured default model
+  instead of alphabetical-first, per-model parameters (segment/overlap/window/
+  aggression, only where the installed `audio-separator` exposes them),
+  named ensembles with per-model caching and per-stem plans, a secondary-model
+  cleanup pass, batch separation, `stop_event` on the uvr5 path, and 6-stem
+  (guitar/piano) routing into `deconstruct_song_to_midi`. Single-model default;
+  ensemble is opt-in — on a CPU-only machine each extra model costs a full
+  separation pass. See `docs/THIRD_PARTY_NOTICES.md` for the UVR /
+  audio-separator credit. The AiBrainSettingsComponent ensemble picker is
+  Phase B (C++), not this run.
 - Phase 16 Guitar Tablature Roll & Digital Pedalboard (WO-033) + Full Repo De-Stubbing Sweep
   complete on `dev/v1.9-guitar-suite` (`v1.9.0`): platform-neutral Viterbi six-string solver
   with six tunings and graphical 6-string + ASCII tab roll, five zero-allocation native
