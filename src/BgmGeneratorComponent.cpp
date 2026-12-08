@@ -1,6 +1,8 @@
 #include "BgmGeneratorComponent.h"
 #include "MusicTheoryEngine.h"
 
+#include <iostream>
+
 BgmGeneratorComponent::BgmGeneratorComponent (RiffLibrary& targetLibrary)
     : library (targetLibrary)
 {
@@ -74,7 +76,14 @@ BgmGeneratorComponent::BgmGeneratorComponent (RiffLibrary& targetLibrary)
     addAndMakeVisible (rescanButton);
     rescanButton.onClick = [this]
     {
-        library.ensureStarterPack (RiffLibrary::getDefaultLibraryDirectory());
+        const auto libraryDir = RiffLibrary::getDefaultLibraryDirectory();
+
+        // O-M3: a failed starter-pack seed is surfaced, not swallowed — an
+        // unwritable library root (scoped storage on Android) used to read
+        // as an empty library.
+        if (! library.ensureStarterPack (libraryDir))
+            std::cerr << "[RIFF] WARNING: could not create starter pack directory "
+                      << libraryDir.getFullPathName() << std::endl;
     };
 }
 
@@ -110,7 +119,13 @@ void BgmGeneratorComponent::triggerGenerateBgm()
     }
 
     if (library.getRiffs().empty())
-        library.ensureStarterPack (RiffLibrary::getDefaultLibraryDirectory());
+    {
+        const auto libraryDir = RiffLibrary::getDefaultLibraryDirectory();
+
+        if (! library.ensureStarterPack (libraryDir))
+            std::cerr << "[RIFF] WARNING: could not create starter pack directory "
+                      << libraryDir.getFullPathName() << std::endl;
+    }
 
     BgmRequest req;
 

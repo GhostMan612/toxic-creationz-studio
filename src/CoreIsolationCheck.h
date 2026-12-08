@@ -38,5 +38,11 @@ namespace core
 
     /** Stable, VST3-free identity of the platform-neutral DSP/engine boundary. */
     CoreTypeIds getCoreTypeIds();
+
+    /** Audio backend name for this build (O-m6): "WASAPI" / "CoreAudio" /
+        "Oboe" / "ALSA/JACK" from PlatformConfig.h. Core-side so the Android
+        shell can read it without a desktop-only TU — the macro's only
+        consumer used to be the WO-020 smoke block in Main.cpp. */
+    juce::String getAudioBackendName();
 }
 }

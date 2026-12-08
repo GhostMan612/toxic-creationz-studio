@@ -56,7 +56,9 @@ class RiffLibrary
 public:
     RiffLibrary() = default;
 
-    void ensureStarterPack (const juce::File& targetDirectory);
+    // Returns false when the target directory cannot be created (O-M3) —
+    // callers must surface that instead of treating the library as empty.
+    bool ensureStarterPack (const juce::File& targetDirectory);
     void scanDirectory (const juce::File& targetDirectory);
 
     const std::vector<RiffMetadata>& getRiffs() const noexcept { return riffs; }

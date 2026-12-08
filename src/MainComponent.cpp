@@ -322,7 +322,15 @@ MainComponent::MainComponent()
     // headless smoke test provisions its own pack into a temp dir instead, so
     // CI never writes into the runner's Documents folder.
     if (! headlessSmokeTest)
-        riffLibrary.ensureStarterPack (RiffLibrary::getDefaultLibraryDirectory());
+    {
+        const auto libraryDir = RiffLibrary::getDefaultLibraryDirectory();
+
+        // O-M3: surface a failed seed instead of silently running with an
+        // empty library (unwritable root under scoped storage on Android).
+        if (! riffLibrary.ensureStarterPack (libraryDir))
+            std::cerr << "[SESSION] WARNING: could not create starter pack directory "
+                      << libraryDir.getFullPathName() << std::endl;
+    }
 
     // Bind the AI co-producer bridge only for real sessions: --smoke-test binds
     // its own loopback port so parallel/CI runs never collide on 9450.
@@ -2437,6 +2445,20 @@ bool MainComponent::loadSessionFromFileSafely (const juce::File& fileToLoad, juc
 
     if (candidateEdit == nullptr)
         return fail ("Failed to load: " + fileToLoad.getFileName());
+
+    // O-M8: a session that names a plugin type this build cannot instantiate
+    // (every VST3 type on Android, JUCE_PLUGINHOST_VST3=0) loads with that
+    // plugin silently gone. Report exactly which types were dropped, once
+    // per session load. Nothing is printed when nothing was lost, so
+    // desktop / smoke behaviour is unchanged for clean sessions.
+    if (const auto dropped = PluginPresetManager::findDroppedPluginTypes (juce::ValueTree::fromXml (*xml), *candidateEdit);
+        ! dropped.isEmpty())
+    {
+        std::cerr << "[SESSION_LOAD] WARNING: session '" << fileToLoad.getFileName()
+                  << "' dropped " << dropped.size()
+                  << " unsupported plugin type(s) on load (not available in this build): "
+                  << dropped.joinIntoString (", ") << std::endl;
+    }
 
     if (edit != nullptr)
     {

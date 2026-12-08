@@ -464,6 +464,44 @@ int RecordingManager::stopRecording (bool notifyListeners)
     return committedNotes;
 }
 
+// Shared clip-insertion tail for both commit entry points (O-M5): given a
+// WAV already on disk and its duration, inserts the wave clip and the
+// take-lane entry. Loads no audio bytes.
+static bool insertTakeClip (te::Edit& targetEdit,
+                            te::AudioTrack& track,
+                            const juce::File& takeFile,
+                            double durationSec,
+                            double startBeat,
+                            juce::File* outTakeFile)
+{
+    const auto startTime = targetEdit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (std::max (0.0, startBeat)));
+    const auto endTime   = tracktion::TimePosition::fromSeconds (startTime.inSeconds() + durationSec);
+
+    const tracktion::TimeRange range { startTime, endTime };
+    const te::ClipPosition clipPos { range, tracktion::TimeDuration::fromSeconds (0.0) };
+
+    auto& um = targetEdit.getUndoManager();
+    um.beginNewTransaction ("Commit Recorded Audio Take");
+
+    bool inserted = false;
+
+    if (auto waveClip = track.insertWaveClip (takeFile.getFileNameWithoutExtension(), takeFile, clipPos, false))
+    {
+        waveClip->getSourceFileReference().setToFile (
+            takeFile, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
+        const double startBeatClamped = std::max (0.0, startBeat);
+        const double endBeat = std::max (startBeatClamped + 0.01,
+                                         targetEdit.tempoSequence.toBeats (endTime).inBeats());
+        RecordingManager::addRecordedTake (targetEdit, track, takeFile, startBeatClamped, endBeat, false);
+        inserted = true;
+    }
+
+    if (inserted && outTakeFile != nullptr)
+        *outTakeFile = takeFile;
+
+    return inserted;
+}
+
 bool RecordingManager::commitRecordedAudioTake (te::Edit& targetEdit,
                                                 te::AudioTrack& track,
                                                 const juce::AudioBuffer<float>& recordedBuffer,
@@ -475,7 +513,11 @@ bool RecordingManager::commitRecordedAudioTake (te::Edit& targetEdit,
     if (recordedBuffer.getNumChannels() <= 0 || recordedBuffer.getNumSamples() <= 0 || sampleRate <= 0.0)
         return false;
 
-    takesDirectory.createDirectory();
+    // O-M3: a takes directory that cannot be created fails the commit
+    // instead of silently dropping the take.
+    if (! takesDirectory.createDirectory())
+        return false;
+
     const juce::File takeFile = takesDirectory.getNonexistentChildFile ("RecTake", ".wav", false);
 
     {
@@ -501,32 +543,30 @@ bool RecordingManager::commitRecordedAudioTake (te::Edit& targetEdit,
     }
 
     const double durationSec = static_cast<double> (recordedBuffer.getNumSamples()) / sampleRate;
-    const auto startTime = targetEdit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (std::max (0.0, startBeat)));
-    const auto endTime   = tracktion::TimePosition::fromSeconds (startTime.inSeconds() + durationSec);
+    return insertTakeClip (targetEdit, track, takeFile, durationSec, startBeat, outTakeFile);
+}
 
-    const tracktion::TimeRange range { startTime, endTime };
-    const te::ClipPosition clipPos { range, tracktion::TimeDuration::fromSeconds (0.0) };
+bool RecordingManager::commitRecordedAudioTakeFromFile (te::Edit& targetEdit,
+                                                        te::AudioTrack& track,
+                                                        const juce::File& wavFile,
+                                                        double startBeat,
+                                                        juce::File* outTakeFile)
+{
+    if (! wavFile.existsAsFile())
+        return false;
 
-    auto& um = targetEdit.getUndoManager();
-    um.beginNewTransaction ("Commit Recorded Audio Take");
+    // Header-only read: length + sample rate, no audio bytes in RAM. The
+    // streaming accumulator on the shell side writes the WAV in drain
+    // chunks (4096 frames); this side never holds more than the header.
+    juce::WavAudioFormat wavFormat;
+    std::unique_ptr<juce::AudioFormatReader> reader (
+        wavFormat.createReaderFor (wavFile.createInputStream().release(), true));
 
-    bool inserted = false;
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
+        return false;
 
-    if (auto waveClip = track.insertWaveClip (takeFile.getFileNameWithoutExtension(), takeFile, clipPos, false))
-    {
-        waveClip->getSourceFileReference().setToFile (
-            takeFile, te::SourceFileReference::PathStyle::alwaysAbsolute, false);
-        const double startBeatClamped = std::max (0.0, startBeat);
-        const double endBeat = std::max (startBeatClamped + 0.01,
-                                         targetEdit.tempoSequence.toBeats (endTime).inBeats());
-        addRecordedTake (targetEdit, track, takeFile, startBeatClamped, endBeat, false);
-        inserted = true;
-    }
-
-    if (inserted && outTakeFile != nullptr)
-        *outTakeFile = takeFile;
-
-    return inserted;
+    const double durationSec = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
+    return insertTakeClip (targetEdit, track, wavFile, durationSec, startBeat, outTakeFile);
 }
 
 namespace

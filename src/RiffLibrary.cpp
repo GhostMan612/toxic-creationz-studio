@@ -1,13 +1,13 @@
 #include "RiffLibrary.h"
 
+#include "TcsStorageRoot.h"
+
 #include <algorithm>
 #include <cmath>
 
 juce::File RiffLibrary::getDefaultLibraryDirectory()
 {
-    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-             .getChildFile ("Toxic Creationz Studio")
-             .getChildFile ("RiffLibrary");
+    return tcs::getStudioRoot().getChildFile ("RiffLibrary");
 }
 
 int RiffLibrary::parseKeyPitchClass (const juce::String& keyText)
@@ -199,9 +199,13 @@ bool RiffLibrary::writeProceduralRiffWav (const juce::File& file,
     return writer->writeFromAudioSampleBuffer (buffer, 0, totalSamples);
 }
 
-void RiffLibrary::ensureStarterPack (const juce::File& targetDirectory)
+bool RiffLibrary::ensureStarterPack (const juce::File& targetDirectory)
 {
-    targetDirectory.createDirectory();
+    // O-M3: the directory creation result is checked, not ignored — on
+    // Android the Documents tree is unwritable under scoped storage, and a
+    // silent failure here used to masquerade as an empty library.
+    if (! tcs::ensureDirectory (targetDirectory))
+        return false;
 
     struct StarterSpec
     {
@@ -228,6 +232,7 @@ void RiffLibrary::ensureStarterPack (const juce::File& targetDirectory)
                                 s.role, s.bpm, 2, s.rootMidi, s.seed);
 
     scanDirectory (targetDirectory);
+    return true;
 }
 
 void RiffLibrary::scanDirectory (const juce::File& targetDirectory)

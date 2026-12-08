@@ -40,6 +40,20 @@ option(TCS_ENABLE_UBSAN "Instrument Clang test builds with UndefinedBehaviorSani
 if(ANDROID)
     set(TCS_ENABLE_DESKTOP_VST3 OFF CACHE BOOL "Android uses Oboe, not desktop VST3" FORCE)
     set(TCS_BUILD_DESKTOP_APP OFF CACHE BOOL "Android builds tcs_core only" FORCE)
+
+    # O-m3: 16 KB page-size floor. Play rejects native libs that are not
+    # 16 KB-aligned on Android 15+ 16 KB-only devices, and only NDK r27+
+    # emits them. Fail configure when the NDK version is known and too old;
+    # when neither version variable is set the check is skipped (the CI job
+    # asserts the NDK version instead — see docs/ANDROID_OBOE_PORT.md).
+    set(_tcs_ndk_version "${CMAKE_ANDROID_NDK_VERSION}")
+    if(_tcs_ndk_version STREQUAL "" AND DEFINED ANDROID_NDK_REVISION)
+        set(_tcs_ndk_version "${ANDROID_NDK_REVISION}")
+    endif()
+    if(NOT _tcs_ndk_version STREQUAL "" AND _tcs_ndk_version VERSION_LESS "27")
+        message(FATAL_ERROR "TCS Android builds require NDK r27 or later (16 KB page-size support); found ${_tcs_ndk_version}")
+    endif()
+    unset(_tcs_ndk_version)
 endif()
 
 # Oboe is a property of the platform-neutral core, not of the desktop app.
@@ -131,6 +145,7 @@ set(TCS_OWN_CXX_SOURCES
     src/AutomationManager.cpp
     src/BgmGeneratorComponent.cpp
     src/CoreIsolationCheck.cpp
+    src/CoreLinkCheck.cpp
     src/DawIpcServer.cpp
     src/DetachablePanelWindow.cpp
     src/GameAssetExporter.cpp
@@ -194,6 +209,12 @@ add_library(tcs_core STATIC
     src/MixdownExporter.cpp
     src/PluginPresetManager.cpp
     src/AudioToMidiTranscriber.cpp
+    # O-M1: AutomationManager.cpp was missing from tcs_core even though
+    # AudioToMidiTranscriber.cpp calls
+    # AutomationManager::getInsertIndexBeforeTerminalPlugins(). Static libs
+    # archive without resolving symbols, so the failure would only surface
+    # at the Android shell's first .so link.
+    src/AutomationManager.cpp
     src/SfxForgeEngine.cpp
     src/GameAssetExporter.cpp
     src/MusicTheoryEngine.cpp
@@ -204,6 +225,7 @@ add_library(tcs_core STATIC
     src/MixCdBlender.h
     src/VocalPitchTunerPlugins.h
     src/LoudnessMeter.h
+    src/TcsStorageRoot.h
 )
 target_include_directories(tcs_core PUBLIC src)
 target_compile_options(tcs_core PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
@@ -240,6 +262,13 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     target_link_libraries(tcs_core PUBLIC atomic)
 endif()
 
+if(ANDROID)
+    # O-m3: 16 KB page-size alignment for the shell's .so. INTERFACE (not
+    # PRIVATE): tcs_core is STATIC, so the option has no link step of its
+    # own — it propagates to whatever links tcs_core, i.e. the shell .so.
+    target_link_options(tcs_core INTERFACE "-Wl,-z,max-page-size=16384")
+endif()
+
 #-------------------------------------------------------------------------------
 # 4. Headless core-boundary build. VST3 off; no TCS UI code (source-level, see
 #    section 3 above). This target proves the core compiles headless and
@@ -262,6 +291,77 @@ if(TCS_BUILD_CORE_ISOLATION_CHECK)
         JUCE_MODAL_LOOPS_PERMITTED=1
     )
     target_link_libraries(tcs_core_isolation PUBLIC tcs_core)
+
+    # O-M1 link closure: a SHARED target that compiles the core TUs
+    # DIRECTLY (same list as tcs_core, pinned by
+    # mcp/test_core_link_closure.py), so a core TU referencing a symbol
+    # outside the core fails the link HERE (in CI) instead of at the
+    # Android shell's first .so link. The anchor TU (src/CoreLinkCheck.cpp)
+    # references the one symbol that used to dangle; every other core TU
+    # is in the link as a target source, so any undefined symbol in any
+    # core TU trips it.
+    #
+    # An earlier shape forced the whole tcs_core archive into this link,
+    # then a TCS-objects-only archive. Both failed on Windows: forcing
+    # tcs_core duplicated every JUCE/Tracktion module symbol (LNK2005
+    # x17894, job 147392495560), because a module's .cpp compiles into
+    # every target that links it; and the objects-only archive could not
+    # reproduce the module link interface by hand — its compile died in
+    # juce_TargetPlatform.h (C1189 "No global header file was included!",
+    # job 147422040965: JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED comes from
+    # the module targets). Compiling the TUs in a target that links the
+    # modules gives them the true module interface, so the preprocessor
+    # view cannot desync. Do not reintroduce either shape.
+    add_library(tcs_core_link_check SHARED
+        src/CoreLinkCheck.cpp
+        src/RiffLibrary.cpp
+        src/RecordingManager.cpp
+        src/MixdownExporter.cpp
+        src/PluginPresetManager.cpp
+        src/AudioToMidiTranscriber.cpp
+        src/AutomationManager.cpp
+        src/SfxForgeEngine.cpp
+        src/GameAssetExporter.cpp
+        src/MusicTheoryEngine.cpp
+        src/RpgSoundboardPlugin.cpp
+    )
+    target_include_directories(tcs_core_link_check PUBLIC src)
+    target_compile_options(tcs_core_link_check PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
+    # Same definitions as tcs_core (see section 3): this target compiles
+    # the same TUs, so the definitions must match — the MessageManager
+    # class definition differs with JUCE_MODAL_LOOPS_PERMITTED, and the
+    # Tracktion timestretch code with TRACKTION_ENABLE_TIMESTRETCH_.
+    target_compile_definitions(tcs_core_link_check PRIVATE
+        TCS_ENABLE_DESKTOP_VST3=0
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_PLUGINHOST_VST3=0
+        TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        ${TCS_ANDROID_OBOE_DEFINITIONS}
+    )
+    # The modules are linked NORMALLY (their objects compile into this
+    # target once, and their system libs arrive on the link line). This
+    # target must NOT link tcs_core itself: its members are the same TUs
+    # compiled here, so any of them pulled in would duplicate this
+    # target's own object.
+    target_link_libraries(tcs_core_link_check PRIVATE
+        tracktion_core
+        tracktion_graph
+        tracktion_engine
+        juce::juce_audio_basics
+        juce::juce_audio_formats
+        juce::juce_audio_processors
+        juce::juce_core
+        juce::juce_data_structures
+        juce::juce_dsp
+        juce::juce_events
+        juce::juce_recommended_config_flags
+    )
+    if(UNIX AND NOT APPLE AND NOT ANDROID)
+        # Mirrored from tcs_core: libatomic for 64-bit atomics (Linux only).
+        target_link_libraries(tcs_core_link_check PRIVATE atomic)
+    endif()
 endif()
 
 #-------------------------------------------------------------------------------

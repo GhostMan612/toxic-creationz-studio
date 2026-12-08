@@ -762,7 +762,13 @@ int MainComponent::runHeadlessSmokeTest()
         riffTempDir.createDirectory();
 
         RiffLibrary smokeLibrary;
-        smokeLibrary.ensureStarterPack (riffTempDir);
+
+        if (! smokeLibrary.ensureStarterPack (riffTempDir))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: could not seed starter pack in "
+                      << riffTempDir.getFullPathName() << std::endl;
+            return 1;
+        }
 
         if (smokeLibrary.getRiffs().size() < 8)
         {
@@ -2455,6 +2461,151 @@ int MainComponent::runHeadlessSmokeTest()
             }
         }
 
+        // 3b. O-M4/O-M5: streamed capture — the take is synthesised in N
+        // drain chunks appended to a disk-backed temp WAV (never more than
+        // one 4096-frame chunk in RAM, the shape the Oboe worker
+        // accumulator uses), then committed through the file-path overload.
+        // Assert clip + take-lane state, not just file existence.
+        {
+            constexpr int sr = 44100;
+            constexpr int numChunks = 5;
+            constexpr int chunkFrames = 4096; // one drain chunk per write
+            const auto streamedWav = takesDir.getNonexistentChildFile ("StreamedTake", ".wav", false);
+
+            {
+                auto fs = std::make_unique<juce::FileOutputStream> (streamedWav);
+
+                if (! fs->openedOk())
+                {
+                    std::cerr << "[SMOKE_TEST] FAIL: O-M4 could not open streamed take file" << std::endl;
+                    return 1;
+                }
+
+                fs->setPosition (0);
+                fs->truncate();
+
+                std::unique_ptr<juce::OutputStream> os (fs.release());
+                juce::WavAudioFormat wavFormat;
+                const auto options = juce::AudioFormatWriterOptions{}
+                                         .withSampleRate (static_cast<double> (sr))
+                                         .withNumChannels (2)
+                                         .withBitsPerSample (16);
+
+                std::unique_ptr<juce::AudioFormatWriter> writer (wavFormat.createWriterFor (os, options));
+
+                if (writer == nullptr)
+                {
+                    std::cerr << "[SMOKE_TEST] FAIL: O-M4 could not create streamed take writer" << std::endl;
+                    return 1;
+                }
+
+                juce::AudioBuffer<float> chunk (2, chunkFrames);
+
+                for (int c = 0; c < numChunks; ++c)
+                {
+                    for (int i = 0; i < chunkFrames; ++i)
+                    {
+                        const float s = static_cast<float> (
+                            0.4 * std::sin (2.0 * juce::MathConstants<double>::pi * 330.0
+                                            * (c * chunkFrames + i) / sr));
+                        chunk.setSample (0, i, s);
+                        chunk.setSample (1, i, s);
+                    }
+
+                    if (! writer->writeFromAudioSampleBuffer (chunk, 0, chunkFrames))
+                    {
+                        std::cerr << "[SMOKE_TEST] FAIL: O-M4 streamed chunk write failed" << std::endl;
+                        return 1;
+                    }
+                }
+
+                writer.reset(); // flush + close before the commit reads the header
+            }
+
+            auto* track0 = te::getAudioTracks (*app.edit)[0];
+            const auto takesBeforeStreamed = RecordingManager::getTrackTakes (*track0).size();
+            const int clipsBeforeStreamed = track0->getClips().size();
+
+            juce::File committedStreamedWav;
+
+            if (! RecordingManager::commitRecordedAudioTakeFromFile (*app.edit, *track0, streamedWav, 0.0, &committedStreamedWav)
+                || ! committedStreamedWav.existsAsFile()
+                || committedStreamedWav != streamedWav
+                || track0->getClips().size() != clipsBeforeStreamed + 1
+                || RecordingManager::getTrackTakes (*track0).size() != takesBeforeStreamed + 1)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: O-M4 commitRecordedAudioTakeFromFile failed" << std::endl;
+                return 1;
+            }
+
+            // Length check from the header only: 5 x 4096 frames.
+            {
+                juce::WavAudioFormat wavFmt;
+                std::unique_ptr<juce::AudioFormatReader> reader (
+                    wavFmt.createReaderFor (committedStreamedWav.createInputStream().release(), true));
+
+                if (reader == nullptr || reader->lengthInSamples != numChunks * chunkFrames)
+                {
+                    std::cerr << "[SMOKE_TEST] FAIL: O-M4 committed streamed WAV length mismatch" << std::endl;
+                    return 1;
+                }
+            }
+
+            // The file-path overload fails closed on a missing file and
+            // leaves the Edit untouched.
+            const int clipsBeforeMissing = track0->getClips().size();
+
+            if (RecordingManager::commitRecordedAudioTakeFromFile (*app.edit, *track0,
+                                                                   takesDir.getChildFile ("NoSuchTake.wav"),
+                                                                   0.0, nullptr)
+                || track0->getClips().size() != clipsBeforeMissing)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: O-M4 file-path commit accepted a missing file" << std::endl;
+                return 1;
+            }
+        }
+
+        // O-M8: dropped-plugin report — a synthetic PLUGIN node naming a
+        // type that cannot load is reported; a state naming only types that
+        // ARE loaded reports nothing. Uses a copy of the live Edit state
+        // for the positive case, so the Edit itself is untouched.
+        {
+            auto stateCopy = app.edit->state.createCopy();
+            auto fakePlugin = juce::ValueTree ("PLUGIN");
+            fakePlugin.setProperty (te::IDs::type, "VST3-FAKE-PLUGIN-THAT-CANNOT-LOAD", nullptr);
+            stateCopy.addChild (fakePlugin, -1, nullptr);
+
+            const auto dropped = PluginPresetManager::findDroppedPluginTypes (stateCopy, *app.edit);
+
+            if (! dropped.contains ("VST3-FAKE-PLUGIN-THAT-CANNOT-LOAD"))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: O-M8 dropped-plugin report missed the fake VST3 type" << std::endl;
+                return 1;
+            }
+
+            // Negative case: a state naming only the track-0 volume plugin
+            // (provably loaded) reports nothing dropped.
+            auto* track0 = te::getAudioTracks (*app.edit)[0];
+            auto* vol = track0->getVolumePlugin();
+
+            if (vol == nullptr)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: O-M8 track 0 has no volume plugin" << std::endl;
+                return 1;
+            }
+
+            auto cleanState = juce::ValueTree ("EDIT");
+            auto realPlugin = juce::ValueTree ("PLUGIN");
+            realPlugin.setProperty (te::IDs::type, vol->getPluginType(), nullptr);
+            cleanState.addChild (realPlugin, -1, nullptr);
+
+            if (! PluginPresetManager::findDroppedPluginTypes (cleanState, *app.edit).isEmpty())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: O-M8 dropped-plugin report fired on a clean state" << std::endl;
+                return 1;
+            }
+        }
+
         // 4. Verify two-row header still leaves statusLabel >= 180px at 1280x820 with Rec + Count-In
         app.setSize (1280, 820);
         app.resized();
@@ -3983,7 +4134,10 @@ int MainComponent::runHeadlessSmokeTest()
     // WO-020 Regression Test: Cross-Platform Config & VST3-free Core Boundary
     //===========================================================================
     {
-        const juce::String backendName (TCS_AUDIO_BACKEND_NAME);
+        // O-m6: the backend name is read through the core getter, not the
+        // macro directly — this proves the shell-readable core function
+        // returns the platform value ("Oboe" on Android).
+        const juce::String backendName (tcs::core::getAudioBackendName());
         if (backendName.isEmpty())
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-020 audio backend name is empty" << std::endl;

@@ -42,4 +42,20 @@ public:
                                         int minNote = 0,
                                         int maxNote = 127,
                                         bool openEnded = false);
+
+    /** Dropped-plugin report (O-M8): the plugin type names named in an Edit
+        file's saved state that are NOT present in the loaded Edit — i.e. the
+        plugins the load silently dropped. On Android that is every VST3 type
+        (JUCE_PLUGINHOST_VST3=0); on desktop it is any plugin type this
+        build cannot instantiate. Empty means nothing was lost. The caller
+        reports the result once per session load. Coverage: audio-track
+        plugin lists + rack plugin lists; the master track's plugins are
+        enumerated through the audio tracks when getAudioTracks yields them.
+        editState is the file's parsed ValueTree (juce::ValueTree::fromXml),
+        NOT the loaded Edit's state — the loaded state has already lost the
+        dropped plugins, so it cannot tell you about them. loadedEdit is a
+        non-const reference only because te::getAudioTracks / getRackList
+        have no const overloads; the function only reads. */
+    static juce::StringArray findDroppedPluginTypes (const juce::ValueTree& editState,
+                                                     te::Edit& loadedEdit);
 };
