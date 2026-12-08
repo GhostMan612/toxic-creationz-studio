@@ -7,6 +7,7 @@
 #include "VocalPitchTunerPlugins.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace
@@ -492,8 +493,13 @@ bool VintageSamplerEditor::needsRepaint()
     const int numSamples = buffer.getNumSamples();
     const float probe0 = numSamples > 0 ? buffer.getSample (0, 0) : 0.0f;
     const float probeMid = numSamples > 0 ? buffer.getSample (0, numSamples / 2) : 0.0f;
-    if (numSamples == lastPaintedNumSamples && probe0 == lastPaintedProbe0
-        && probeMid == lastPaintedProbeMid)
+    // N-01: compare probe bit patterns, not floats — -Werror=float-equal
+    // (GCC/Clang) forbids == on floats. Bit-identical means unchanged;
+    // the only divergence from == is -0.0f vs 0.0f, which costs at most
+    // one extra repaint, never a missed one.
+    if (numSamples == lastPaintedNumSamples
+        && std::bit_cast<std::uint32_t> (probe0) == std::bit_cast<std::uint32_t> (lastPaintedProbe0)
+        && std::bit_cast<std::uint32_t> (probeMid) == std::bit_cast<std::uint32_t> (lastPaintedProbeMid))
         return false;
     lastPaintedNumSamples = numSamples;
     lastPaintedProbe0 = probe0;
