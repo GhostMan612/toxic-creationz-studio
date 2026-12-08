@@ -11,14 +11,13 @@
 // AutomationManager.cpp was not in tcs_core.
 //
 // This TU exists only so the tcs_core_link_check SHARED target has something
-// to link: that target whole-archive-links tcs_core_own (the TCS-owned core
-// objects ONLY — see CMakeLists.txt section 3b), so every core object is
-// pulled in and any undefined TCS symbol fails the link HERE, in CI, instead
-// of at the shell. The anchor itself references the one symbol that used to
-// dangle.
+// to link: that target compiles the core TUs directly (same list as
+// tcs_core — see CMakeLists.txt), so every core TU is in the link and any
+// undefined TCS symbol fails it HERE, in CI, instead of at the shell. The
+// anchor itself references the one symbol that used to dangle.
 //
-// NOTE: the anchor must reference ONLY symbols defined in tcs_core_own (or
-// in a JUCE/Tracktion module). It used to call tcs::core::getCoreTypeIds()
+// NOTE: the anchor must reference ONLY symbols defined in the core (the
+// TUs compiled into this target) or in a JUCE/Tracktion module. It used to call tcs::core::getCoreTypeIds()
 // too, but that function's TU (src/CoreIsolationCheck.cpp) is deliberately
 // NOT in the core — it lives in tcs_core_isolation and AIDAW — so the call
 // failed the very link this target exists to prove (Windows LNK2019,

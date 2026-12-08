@@ -22,24 +22,24 @@ desktop window headers.
   proving at compile time that the DSP/Edit layer needs no desktop UI headers.
   The source scan proves the core's *includes* are GUI-free; it cannot prove
   link closure, because static libs archive without resolving symbols.
-- `tcs_core_link_check` (SHARED, same option) — whole-archive-links
-  `tcs_core_own` (the TCS-owned core objects ONLY, same TU list as
-  `tcs_core` — see `CMakeLists.txt`), so a core TU referencing a symbol
+- `tcs_core_link_check` (SHARED, same option) — compiles the core TUs
+  directly (same list as `tcs_core` — see `CMakeLists.txt`, pinned by
+  `mcp/test_core_link_closure.py`), so a core TU referencing a symbol
   outside the core fails the link HERE, in CI, instead of at the Android
-  shell's first `.so` link. It whole-archives `tcs_core_own`, NOT
-  `tcs_core`: a JUCE/Tracktion module's `.cpp` compiles into every target
-  that links it, so whole-archiving `tcs_core` duplicated every module
-  symbol — Windows LNK2005 x17,894 (PR #72). The check target links the
-  JUCE/Tracktion modules normally for their symbols and never links
-  `tcs_core` itself. The anchor TU is `src/CoreLinkCheck.cpp`; it
-  references only symbols defined in `tcs_core_own` (it must NOT call
+  shell's first `.so` link. The anchor TU is `src/CoreLinkCheck.cpp`; it
+  references only symbols defined in the core (it must NOT call
   `tcs::core::getCoreTypeIds()` — that TU lives in `tcs_core_isolation`
   and AIDAW, not in the core, and the call failed the link with LNK2019).
   This is the O-M1 fix: `AudioToMidiTranscriber.cpp` calls
   `AutomationManager::getInsertIndexBeforeTerminalPlugins()`, and
   `AutomationManager.cpp` was not in `tcs_core` at all — the failure would
   only have surfaced at the shell's first `.so` link, which does not exist
-  yet. `tcs::core::getAudioBackendName()`
+  yet. (An earlier shape forced the whole `tcs_core` archive into this
+  link; that duplicated every JUCE/Tracktion module symbol on Windows —
+  LNK2005 x17,894 — and a TCS-objects-only archive could not reproduce
+  the module link interface by hand — C1189 "No global header file was
+  included!" — so the check target compiles the TUs itself, against the
+  true module interface.) `tcs::core::getAudioBackendName()`
   (O-m6, `CoreIsolationCheck.{h,cpp}`) returns the `TCS_AUDIO_BACKEND_NAME`
   value (`"Oboe"` on Android) core-side, so the shell can read the backend
   name without a desktop-only TU.

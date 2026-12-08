@@ -3,8 +3,8 @@
 Static libraries archive without resolving symbols, so a core TU calling a
 function whose TU is not in tcs_core only fails at the Android shell's first
 .so link — which does not exist yet. These tests pin the fix at the file
-level: AutomationManager.cpp is in tcs_core, the whole-archive link-check
-target exists, its anchor TU is in the -Werror list, and the port doc's
+level: AutomationManager.cpp is in tcs_core, the link-check target compiles
+every core TU, its anchor TU is in the -Werror list, and the port doc's
 excluded list matches the link set. The actual link proof is CI building
 tcs_core_link_check.
 """
@@ -39,20 +39,36 @@ def _werror_sources(cmake_text: str) -> list[str]:
     return re.findall(r"src/\S+\.cpp", block)
 
 
-def _tcs_core_own_block(cmake_text: str) -> str:
-    # Same shape as _tcs_core_block, for the TCS-objects-only archive.
+def _target_block(cmake_text: str, marker: str) -> str:
+    # An add_library(...) block: from the marker line to the line that is
+    # exactly ")". A naive index(")") would stop at the first ")" inside a
+    # comment or a generator expression instead.
     lines = cmake_text.splitlines()
-    start = next(i for i, line in enumerate(lines) if "add_library(tcs_core_own STATIC" in line)
+    start = next(i for i, line in enumerate(lines) if marker in line)
     end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == ")")
     return "\n".join(lines[start : end + 1])
 
 
 def _link_check_block(cmake_text: str) -> str:
     # From the link-check target to the end of its section (the next
-    # section header starts a line of '#' dashes at column 0 after it).
+    # section header is the Desktop GUI app block).
     start = cmake_text.index("add_library(tcs_core_link_check SHARED")
     end = cmake_text.index("# 5. Desktop GUI app.", start)
     return cmake_text[start:end]
+
+
+def _link_check_libraries(cmake_text: str) -> list[str]:
+    # Every library named in tcs_core_link_check's target_link_libraries
+    # calls (there is one main call plus the Linux-only atomic call).
+    block = _link_check_block(cmake_text)
+    entries: list[str] = []
+    for call in re.findall(
+        r"target_link_libraries\(tcs_core_link_check PRIVATE(.*?)\)",
+        block,
+        re.DOTALL,
+    ):
+        entries.extend(call.split())
+    return entries
 
 
 class TestCoreLinkClosure(unittest.TestCase):
@@ -72,20 +88,20 @@ class TestCoreLinkClosure(unittest.TestCase):
         caller = _read("src/AudioToMidiTranscriber.cpp")
         self.assertIn("getInsertIndexBeforeTerminalPlugins", caller)
 
-    def test_link_check_target_whole_archives_tcs_core_own(self):
-        # The whole-archive target is tcs_core_own (TCS objects ONLY), NOT
-        # tcs_core: whole-archiving tcs_core duplicated every JUCE/Tracktion
-        # module symbol (Windows LNK2005 x17894, PR #72) because module
-        # .cpp files compile into every target that links them.
+    def test_link_check_target_compiles_all_core_tus(self):
+        # The check target compiles the core TUs DIRECTLY (same list as
+        # tcs_core, plus the anchor): every core TU is in the link, so any
+        # undefined symbol fails it. A TU in tcs_core but not here would
+        # escape the proof.
         cmake_text = _read("CMakeLists.txt")
-        self.assertIn("add_library(tcs_core_link_check SHARED", cmake_text)
-        self.assertIn("tcs_core_own", _link_check_block(cmake_text))
-        # All three platform spellings are in the file (one branch each).
-        self.assertIn("/WHOLEARCHIVE:$<TARGET_FILE:tcs_core_own>", cmake_text)
-        self.assertIn("-Wl,-force_load,$<TARGET_FILE:tcs_core_own>", cmake_text)
-        self.assertIn('"-Wl,--whole-archive"', cmake_text)
-        self.assertIn('"$<TARGET_FILE:tcs_core_own>"', cmake_text)
-        self.assertIn('"-Wl,--no-whole-archive"', cmake_text)
+        core_tus = set(re.findall(r"src/\S+\.cpp", _tcs_core_block(cmake_text)))
+        check_tus = set(
+            re.findall(
+                r"src/\S+\.cpp",
+                _target_block(cmake_text, "add_library(tcs_core_link_check SHARED"),
+            )
+        )
+        self.assertEqual(check_tus, core_tus | {"src/CoreLinkCheck.cpp"})
         # The modules are linked normally for their symbols + system libs.
         block = _link_check_block(cmake_text)
         self.assertIn("tracktion_engine", block)
@@ -94,22 +110,23 @@ class TestCoreLinkClosure(unittest.TestCase):
 
     def test_link_check_target_does_not_link_tcs_core(self):
         # Regression guard for the PR #72 LNK2005: tcs_core's members are
-        # the same TUs as tcs_core_own's, so any of them pulled in here
-        # would duplicate the whole-archived object.
+        # the same TUs the check target compiles, so any of them pulled in
+        # here would duplicate this target's own object.
         cmake_text = _read("CMakeLists.txt")
-        self.assertNotIn(
-            "target_link_libraries(tcs_core_link_check PRIVATE tcs_core)",
-            cmake_text,
-        )
-        self.assertNotIn("$<TARGET_FILE:tcs_core>", _link_check_block(cmake_text))
+        self.assertNotIn("tcs_core", _link_check_libraries(cmake_text))
 
-    def test_tcs_core_own_matches_tcs_core_tus(self):
-        # The TCS-objects-only archive must hold exactly tcs_core's .cpp
-        # list, or the link check proves a different set than ships.
+    def test_link_check_target_uses_no_archive_forcing(self):
+        # Both archive-forcing shapes failed on Windows in PR #72:
+        # forcing tcs_core duplicated every JUCE/Tracktion module symbol
+        # (LNK2005 x17894), and a TCS-objects-only archive could not
+        # reproduce the module link interface by hand (C1189 "No global
+        # header file was included!"). The check target compiles the TUs
+        # itself; no forcing flag may come back.
         cmake_text = _read("CMakeLists.txt")
-        core_tus = set(re.findall(r"src/\S+\.cpp", _tcs_core_block(cmake_text)))
-        own_tus = set(re.findall(r"src/\S+\.cpp", _tcs_core_own_block(cmake_text)))
-        self.assertEqual(own_tus, core_tus)
+        self.assertNotIn("WHOLEARCHIVE", cmake_text)
+        self.assertNotIn("--whole-archive", cmake_text)
+        self.assertNotIn("force_load", cmake_text)
+        self.assertNotIn("TARGET_FILE:tcs_core", cmake_text)
 
     def test_anchor_in_werror_list(self):
         cmake_text = _read("CMakeLists.txt")

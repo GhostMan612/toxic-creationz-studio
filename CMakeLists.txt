@@ -249,56 +249,6 @@ if(ANDROID)
 endif()
 
 #-------------------------------------------------------------------------------
-# 3b. TCS-owned core objects ONLY (O-M1 Windows fix, PR #72 follow-up).
-#
-#    A target that links a JUCE/Tracktion module compiles that module's .cpp
-#    into itself (JUCE CMake: module sources ride the link interface), so
-#    tcs_core always contains the module objects — and whole-archiving it
-#    into a target that also links the modules duplicates every module
-#    symbol. Windows proved it: 17,894x LNK2005 (juce_core, juce_osc,
-#    tracktion_engine_*, ...) in tcs_core_link_check, job 147392495560.
-#    This archive holds ONLY the TCS TUs, compiled against the module
-#    headers via explicit include dirs (no module link), so the link-check
-#    target can whole-archive it while linking the modules normally for
-#    their symbols. The TU list MUST stay identical to tcs_core's .cpp list
-#    (pinned by mcp/test_core_link_closure.py); the compile definitions MUST
-#    stay identical to tcs_core's (same headers, same ODR view).
-#-------------------------------------------------------------------------------
-add_library(tcs_core_own STATIC
-    src/RiffLibrary.cpp
-    src/RecordingManager.cpp
-    src/MixdownExporter.cpp
-    src/PluginPresetManager.cpp
-    src/AudioToMidiTranscriber.cpp
-    src/AutomationManager.cpp
-    src/SfxForgeEngine.cpp
-    src/GameAssetExporter.cpp
-    src/MusicTheoryEngine.cpp
-    src/RpgSoundboardPlugin.cpp
-)
-target_include_directories(tcs_core_own PUBLIC
-    src
-    third_party/JUCE/modules
-    third_party/tracktion_engine/modules
-)
-target_compile_options(tcs_core_own PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
-target_compile_definitions(tcs_core_own PRIVATE
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
-    JUCE_PLUGINHOST_VST3=0
-    TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
-    TCS_ENABLE_DESKTOP_VST3=0
-    JUCE_MODAL_LOOPS_PERMITTED=1
-    ${TCS_ANDROID_OBOE_DEFINITIONS}
-)
-
-if(ANDROID)
-    # O-m3, mirrored from tcs_core: the link-check .so gets the same 16 KB
-    # alignment as the shell .so (see docs/ANDROID_OBOE_PORT.md).
-    target_link_options(tcs_core_own INTERFACE "-Wl,-z,max-page-size=16384")
-endif()
-
-#-------------------------------------------------------------------------------
 # 4. Headless core-boundary build. VST3 off; no TCS UI code (source-level, see
 #    section 3 above). This target proves the core compiles headless and
 #    VST3-free — it does NOT prove GUI modules are absent from its link line:
@@ -321,23 +271,45 @@ if(TCS_BUILD_CORE_ISOLATION_CHECK)
     )
     target_link_libraries(tcs_core_isolation PUBLIC tcs_core)
 
-    # O-M1 link closure: a SHARED target that whole-archive-links
-    # tcs_core_own (the TCS-owned core objects ONLY — see section 3b), so a
-    # core TU referencing a symbol outside the core fails the link HERE
-    # (in CI) instead of at the Android shell's first .so link. The anchor
-    # TU (src/CoreLinkCheck.cpp) references the one symbol that used to
-    # dangle; --whole-archive / -force_load / /WHOLEARCHIVE pulls in every
-    # other core object too, so any undefined symbol in any core TU trips it.
-    # It whole-archives tcs_core_own, NOT tcs_core: whole-archiving tcs_core
-    # duplicated every JUCE/Tracktion module symbol (Windows LNK2005 x17894,
-    # PR #72) because the module .cpp files compile into every consumer.
-    add_library(tcs_core_link_check SHARED src/CoreLinkCheck.cpp)
+    # O-M1 link closure: a SHARED target that compiles the core TUs
+    # DIRECTLY (same list as tcs_core, pinned by
+    # mcp/test_core_link_closure.py), so a core TU referencing a symbol
+    # outside the core fails the link HERE (in CI) instead of at the
+    # Android shell's first .so link. The anchor TU (src/CoreLinkCheck.cpp)
+    # references the one symbol that used to dangle; every other core TU
+    # is in the link as a target source, so any undefined symbol in any
+    # core TU trips it.
+    #
+    # An earlier shape forced the whole tcs_core archive into this link,
+    # then a TCS-objects-only archive. Both failed on Windows: forcing
+    # tcs_core duplicated every JUCE/Tracktion module symbol (LNK2005
+    # x17894, job 147392495560), because a module's .cpp compiles into
+    # every target that links it; and the objects-only archive could not
+    # reproduce the module link interface by hand — its compile died in
+    # juce_TargetPlatform.h (C1189 "No global header file was included!",
+    # job 147422040965: JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED comes from
+    # the module targets). Compiling the TUs in a target that links the
+    # modules gives them the true module interface, so the preprocessor
+    # view cannot desync. Do not reintroduce either shape.
+    add_library(tcs_core_link_check SHARED
+        src/CoreLinkCheck.cpp
+        src/RiffLibrary.cpp
+        src/RecordingManager.cpp
+        src/MixdownExporter.cpp
+        src/PluginPresetManager.cpp
+        src/AudioToMidiTranscriber.cpp
+        src/AutomationManager.cpp
+        src/SfxForgeEngine.cpp
+        src/GameAssetExporter.cpp
+        src/MusicTheoryEngine.cpp
+        src/RpgSoundboardPlugin.cpp
+    )
     target_include_directories(tcs_core_link_check PUBLIC src)
     target_compile_options(tcs_core_link_check PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
-    # Same JUCE class-definition flags as tcs_core_isolation (see its note):
-    # this TU includes Tracktion headers, so the definitions must match.
-    # TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1 matches tcs_core for the
-    # same reason (see the note there).
+    # Same definitions as tcs_core (see section 3): this target compiles
+    # the same TUs, so the definitions must match — the MessageManager
+    # class definition differs with JUCE_MODAL_LOOPS_PERMITTED, and the
+    # Tracktion timestretch code with TRACKTION_ENABLE_TIMESTRETCH_.
     target_compile_definitions(tcs_core_link_check PRIVATE
         TCS_ENABLE_DESKTOP_VST3=0
         JUCE_WEB_BROWSER=0
@@ -345,21 +317,14 @@ if(TCS_BUILD_CORE_ISOLATION_CHECK)
         JUCE_PLUGINHOST_VST3=0
         TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
         JUCE_MODAL_LOOPS_PERMITTED=1
+        ${TCS_ANDROID_OBOE_DEFINITIONS}
     )
-    if(MSVC)
-        target_link_options(tcs_core_link_check PRIVATE "/WHOLEARCHIVE:$<TARGET_FILE:tcs_core_own>")
-    elseif(APPLE)
-        target_link_options(tcs_core_link_check PRIVATE "-Wl,-force_load,$<TARGET_FILE:tcs_core_own>")
-    else()
-        target_link_options(tcs_core_link_check PRIVATE "-Wl,--whole-archive" "$<TARGET_FILE:tcs_core_own>" "-Wl,--no-whole-archive")
-    endif()
     # The modules are linked NORMALLY (their objects compile into this
     # target once, and their system libs arrive on the link line). This
-    # target must NOT link tcs_core itself: tcs_core's members are the same
-    # TUs as tcs_core_own's, so any of them pulled in here would duplicate
-    # the whole-archived object (Windows LNK2005, PR #72).
+    # target must NOT link tcs_core itself: its members are the same TUs
+    # compiled here, so any of them pulled in would duplicate this
+    # target's own object.
     target_link_libraries(tcs_core_link_check PRIVATE
-        tcs_core_own
         tracktion_core
         tracktion_graph
         tracktion_engine
