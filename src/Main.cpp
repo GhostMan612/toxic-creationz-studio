@@ -1717,6 +1717,11 @@ int MainComponent::runHeadlessSmokeTest()
         // (3) Shutdown drain: open a real TCP client, send a request, call
         // stopListening() before the message thread drains, and assert the
         // client receives -32001 — not a hang (client read with a 5 s bound).
+        // NOTE: the request must NOT be daw.ping — the Q-10 fast path in
+        // handleClient answers ping on the socket thread and it never enters
+        // the queue, so the bounded poll below would expire ("request was
+        // never queued", as the first CI run of this PR showed). daw.get_state
+        // is a cheap read-only method that takes the normal queue path.
         {
             const juce::String a05AuthFrame = [&app]()
             {
@@ -1735,7 +1740,7 @@ int MainComponent::runHeadlessSmokeTest()
 
                 const juce::String payload = a05AuthFrame
                     + "\n"
-                    + R"({"jsonrpc":"2.0","id":502,"method":"daw.ping","params":{}})"
+                    + R"({"jsonrpc":"2.0","id":502,"method":"daw.get_state","params":{}})"
                     + "\n";
 
                 if (sock.write (payload.toRawUTF8(),
