@@ -118,7 +118,6 @@ public:
             if (! scanner.scanNextFile (true, currentPlugin))
                 break;
 
-            auto safeTarget = safeOwner;
             const juce::String pluginNameCopy = currentPlugin;
 
             juce::MessageManager::callAsync ([safeTarget, pluginNameCopy]
