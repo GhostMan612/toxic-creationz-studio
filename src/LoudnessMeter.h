@@ -5,6 +5,12 @@
 // integration with absolute (-70 LUFS) and relative (-10 LU) gates.
 // Header-only so it can be used by the desktop IPC server and by any future
 // Android/Oboe client without pulling in desktop UI headers.
+//
+// F-04: this meter measures LUFS and SAMPLE peak only. It does NOT measure
+// true peak — there is no 4x oversampled true-peak estimator anywhere in
+// the codebase, and no export path may claim a true-peak ceiling. The
+// pinned true-peak targets (streaming -1.0 dBTP, game SFX/VO -1.5 dBTP)
+// and the per-path LUFS/peak table live in docs/LOUDNESS_TARGETS.md.
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>

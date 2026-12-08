@@ -94,18 +94,22 @@ public:
         const float lvl = levelParam->getCurrentValue();
         const float alpha = static_cast<float> (1.0 - std::exp (-juce::MathConstants<double>::twoPi * static_cast<double> (hz) / clampedSampleRate));
 
+        // P-03: the bias constant tanh(0.08f) is the same every sample —
+        // hoist it out of the loop (bit-identical: same float value).
+        const float tanhBias = std::tanh (0.08f);
+
         float* chL = fc.destBuffer->getWritePointer (0, fc.bufferStartSample);
         float* chR = (fc.destBuffer->getNumChannels() >= 2) ? fc.destBuffer->getWritePointer (1, fc.bufferStartSample) : nullptr;
 
         for (int i = 0; i < fc.bufferNumSamples; ++i)
         {
-            const float sL = std::tanh (chL[i] * drv + 0.08f) - std::tanh (0.08f);
+            const float sL = std::tanh (chL[i] * drv + 0.08f) - tanhBias;
             lpfL += alpha * (sL - lpfL);
             chL[i] = lpfL * lvl;
 
             if (chR != nullptr)
             {
-                const float sR = std::tanh (chR[i] * drv + 0.08f) - std::tanh (0.08f);
+                const float sR = std::tanh (chR[i] * drv + 0.08f) - tanhBias;
                 lpfR += alpha * (sR - lpfR);
                 chR[i] = lpfR * lvl;
             }
@@ -216,6 +220,24 @@ public:
         float* chL = fc.destBuffer->getWritePointer (0, fc.bufferStartSample);
         float* chR = (fc.destBuffer->getNumChannels() >= 2) ? fc.destBuffer->getWritePointer (1, fc.bufferStartSample) : nullptr;
 
+        // P-03: the read tap is hoisted out of the sample loop and the
+        // `% ringSize` divisions are gone. The ring is NOT power-of-two
+        // (ringSize = max(128, sampleRate * 0.05 + 16)), so the wrap is a
+        // conditional instead: `pos` is provably in [0, ringSize) after the
+        // existing clamp + conditional add, so i0 needs no modulo at all
+        // and only i1 (i0 + 1) needs the conditional wrap. Bit-identical
+        // output: same indices, same interpolation.
+        auto readTap = [this] (const std::vector<float>& buf, double delaySamp) -> float
+        {
+            const double clamped = juce::jlimit (1.0, static_cast<double> (ringSize - 3), delaySamp);
+            double pos = static_cast<double> (writePos) - clamped;
+            if (pos < 0.0) pos += static_cast<double> (ringSize);
+            const size_t i0 = static_cast<size_t> (pos);
+            const size_t i1 = (i0 + 1 < ringSize) ? i0 + 1 : 0;
+            const float frac = static_cast<float> (pos - std::floor (pos));
+            return buf[i0] + frac * (buf[i1] - buf[i0]);
+        };
+
         for (int i = 0; i < fc.bufferNumSamples; ++i)
         {
             const float inL = chL[i];
@@ -228,17 +250,6 @@ public:
 
             const double delL = clampedSampleRate * (0.012 + depthMs * std::sin (lfoPhase * juce::MathConstants<double>::twoPi));
             const double delR = clampedSampleRate * (0.012 + depthMs * std::cos (lfoPhase * juce::MathConstants<double>::twoPi));
-
-            auto readTap = [this] (const std::vector<float>& buf, double delaySamp) -> float
-            {
-                const double clamped = juce::jlimit (1.0, static_cast<double> (ringSize - 3), delaySamp);
-                double pos = static_cast<double> (writePos) - clamped;
-                if (pos < 0.0) pos += static_cast<double> (ringSize);
-                const size_t i0 = static_cast<size_t> (pos) % ringSize;
-                const size_t i1 = (i0 + 1) % ringSize;
-                const float frac = static_cast<float> (pos - std::floor (pos));
-                return buf[i0] + frac * (buf[i1] - buf[i0]);
-            };
 
             chL[i] = dry * inL + wet * readTap (ringL, delL);
             if (chR != nullptr)
@@ -354,9 +365,18 @@ public:
         float* chL = fc.destBuffer->getWritePointer (0, fc.bufferStartSample);
         float* chR = (fc.destBuffer->getNumChannels() >= 2) ? fc.destBuffer->getWritePointer (1, fc.bufferStartSample) : nullptr;
 
+        // P-03: the ring is NOT power-of-two (ringSize = max(256,
+        // sampleRate * 1.1 + 16)), so the per-sample `% ringSize` is
+        // replaced with an incrementing read pointer + conditional wrap.
+        // readPos is computed once per block from the same identity the
+        // modulo expressed: (writePos + ringSize - delaySamp) % ringSize.
+        // Both pointers advance in lock-step, so the delay stays constant.
+        size_t readPos = (writePos >= delaySamp)
+            ? writePos - delaySamp
+            : writePos + ringSize - delaySamp;
+
         for (int i = 0; i < fc.bufferNumSamples; ++i)
         {
-            const size_t readPos = (writePos + ringSize - delaySamp) % ringSize;
             const float tapL = ringL[readPos];
             const float tapR = ringR[readPos];
             const float inL = chL[i];
@@ -369,7 +389,10 @@ public:
             if (chR != nullptr)
                 chR[i] = dry * inR + wet * tapR;
 
-            writePos = (writePos + 1) % ringSize;
+            ++writePos;
+            if (writePos >= ringSize) writePos = 0;
+            ++readPos;
+            if (readPos >= ringSize) readPos = 0;
         }
     }
 

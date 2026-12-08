@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -1724,6 +1725,107 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         return makeResultResponse (id, juce::var (res));
     }
 
+    // T-05: midi.import_clip — import a .mid/.midi file as a real MidiClip
+    // with an explicit MidiList and channel. audio.import_file treats MIDI
+    // files as a file-type branch of the generic insert and never builds a
+    // MidiClip from the file's events; this handler does. Verified against
+    // pinned Tracktion c629312: te::insertMIDIClip (ClipOwner&,
+    // const juce::String& name, TimeRange) in tracktion_ClipOwner.h:183,
+    // MidiList::addNote (int, BeatPosition, BeatDuration, int velocity,
+    // int colourIndex, UndoManager*) in tracktion_MidiList.h:84,
+    // MidiChannel (int 1-16) in tracktion_MidiChannel.h. Notes are placed
+    // relative to the clip start (b0 - startBeat): the drag-drop path in
+    // ArrangementView.cpp uses absolute beats, which misplaces notes when
+    // dropping away from beat 0 — that path is left as-is here (UI-visible
+    // behaviour change; follow-up). There is no per-clip program in
+    // Tracktion (program lives on the track's instrument plugin), so no
+    // program parameter is taken.
+    if (method == "midi.import_clip")
+    {
+        const int trackIdx = static_cast<int> (params.getProperty ("track_index", 0));
+        auto tracks = te::getAudioTracks (*edit);
+        if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+            return makeErrorResponse (id, -32602, "Invalid track_index");
+
+        const juce::String rawPath = params.getProperty ("file_path", "").toString().trim();
+        if (rawPath.isEmpty())
+            return makeErrorResponse (id, -32602, "Missing file_path");
+
+        const juce::File midiFile = juce::File::isAbsolutePath (rawPath)
+                                        ? juce::File (rawPath)
+                                        : juce::File::getCurrentWorkingDirectory().getChildFile (rawPath);
+        if (! midiFile.existsAsFile())
+            return makeErrorResponse (id, -32602, "MIDI file does not exist: " + midiFile.getFullPathName());
+        const auto ext = midiFile.getFileExtension().toLowerCase();
+        if (ext != ".mid" && ext != ".midi")
+            return makeErrorResponse (id, -32602, "file_path must be a .mid or .midi file");
+
+        juce::MidiFile mf;
+        {
+            juce::FileInputStream fis (midiFile);
+            if (! fis.openedOk() || ! mf.readFrom (fis))
+                return makeErrorResponse (id, -32602, "Could not read MIDI file: " + midiFile.getFullPathName());
+        }
+        mf.convertTimestampTicksToSeconds();
+
+        const double startBeat = std::max (0.0, static_cast<double> (params.getProperty ("start_beat", 0.0)));
+        const int channel = juce::jlimit (1, 16, static_cast<int> (params.getProperty ("channel", 1)));
+        juce::String clipName = params.getProperty ("clip_name", "").toString().trim();
+        if (clipName.isEmpty())
+            clipName = midiFile.getFileNameWithoutExtension();
+
+        const double clipLengthSec = std::max (2.0, mf.getLastTimestamp() + 0.5);
+        const auto startTime = edit->tempoSequence.toTime (tracktion::BeatPosition::fromBeats (startBeat));
+        const auto endTime = startTime + tracktion::TimeDuration::fromSeconds (clipLengthSec);
+        const tracktion::TimeRange clipRange { startTime, endTime };
+
+        edit->getUndoManager().beginNewTransaction ("MCP Import MIDI Clip");
+        tracktion::EditItemID createdId;
+        int notesAdded = 0;
+        {
+            auto midiClip = te::insertMIDIClip (*tracks[trackIdx], clipName, clipRange);
+            if (midiClip != nullptr)
+            {
+                auto& sequence = midiClip->getSequence();
+                midiClip->setMidiChannel (tracktion::MidiChannel (channel));
+                auto* um = &edit->getUndoManager();
+                for (int t = 0; t < mf.getNumTracks(); ++t)
+                {
+                    const auto* seq = mf.getTrack (t);
+                    for (int i = 0; i < seq->getNumEvents(); ++i)
+                    {
+                        const auto* ev = seq->getEventPointer (i);
+                        if (ev->message.isNoteOn() && ev->noteOffObject != nullptr)
+                        {
+                            const double b0 = edit->tempoSequence.toBeats (tracktion::TimePosition::fromSeconds (ev->message.getTimeStamp())).inBeats() - startBeat;
+                            const double b1 = edit->tempoSequence.toBeats (tracktion::TimePosition::fromSeconds (ev->noteOffObject->message.getTimeStamp())).inBeats() - startBeat;
+                            if (sequence.addNote (ev->message.getNoteNumber(),
+                                    tracktion::BeatPosition::fromBeats (std::max (0.0, b0)),
+                                    tracktion::BeatDuration::fromBeats (std::max (0.125, b1 - b0)),
+                                    ev->message.getVelocity(), 0, um) != nullptr)
+                                ++notesAdded;
+                        }
+                    }
+                }
+                createdId = midiClip->itemID;
+            }
+        }
+
+        if (! createdId.isValid())
+            return makeErrorResponse (id, -32603, "Failed to insert MidiClip");
+
+        if (onEditMutatedByRpc)
+            onEditMutatedByRpc ("MCP imported MIDI clip: " + clipName);
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("track_index", trackIdx);
+        res->setProperty ("clip_id", static_cast<juce::int64> (createdId.getRawID()));
+        res->setProperty ("clip_name", clipName);
+        res->setProperty ("channel", channel);
+        res->setProperty ("notes_added", notesAdded);
+        return makeResultResponse (id, juce::var (res));
+    }
+
     // 12. audio.export_wav (master stereo mixdown via Tracktion Renderer)
     if (method == "audio.export_wav")
     {
@@ -1770,7 +1872,11 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         ipcRenderOptions.timeoutMs = 30000;
         ipcRenderOptions.protectedFile = projectFile;
 
-        if (! MixdownExporter::exportEditToFile (*edit, outFile, range, expFmt, 44100.0, ipcRenderOptions))
+        // F-06/O-m16: the master render runs at the session (device) rate,
+        // not a hardcoded 44100.0 — a 48 kHz session rendered a 44.1 kHz
+        // master that drifted against the edit.
+        if (! MixdownExporter::exportEditToFile (*edit, outFile, range, expFmt,
+                std::max (8000.0, edit->engine.getDeviceManager().getSampleRate()), ipcRenderOptions))
             return makeErrorResponse (id, -32603, "Failed to render master mixdown (" + fmtStr + ")");
 
         auto* res = new juce::DynamicObject();
@@ -2553,6 +2659,10 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const float targetLufs = juce::jlimit (-40.0f, -3.0f, static_cast<float> (params.getProperty ("target_lufs", -14.0)));
         const float minGainDb  = juce::jlimit (-60.0f, 6.0f, static_cast<float> (params.getProperty ("min_gain_db", -18.0)));
         const float maxGainDb  = juce::jlimit (minGainDb, 6.0f, static_cast<float> (params.getProperty ("max_gain_db", 6.0)));
+        // F-04: `headroom_db` is a SAMPLE-peak headroom (-1.0 dBFS default),
+        // not a true-peak ceiling — see docs/LOUDNESS_TARGETS.md. The
+        // pinned true-peak target is -1.0 dBTP (streaming) / -1.5 dBTP
+        // (game SFX/VO); true peak is not measured anywhere yet.
         const float headroomDb = juce::jlimit (-12.0f, 0.0f, static_cast<float> (params.getProperty ("headroom_db", -1.0)));
 
         auto tracks = te::getAudioTracks (*edit);
@@ -2563,6 +2673,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         fm.registerBasicFormats();
 
         juce::Array<juce::var> adjustedArr;
+        bool allMeasurementsComplete = true;
 
         for (int i = 0; i < tracks.size(); ++i)
         {
@@ -2580,6 +2691,18 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
 
             float maxAbsPeak = 0.0f;
             std::unique_ptr<tcs::loudness::KWeightedLoudnessMeter> meter;
+            // F-03: the old code measured only the first ~1.5 s of each clip
+            // (a single 64 KiB read from offset 0), so a quiet-then-loud
+            // clip was balanced on its intro and the response still claimed
+            // "bs1770_k_weighted_gated". Now the whole clip is measured in
+            // bounded 64 KiB chunks (the stride WaveformEditorComponent
+            // already uses), with an early stop at 8 s of wall time so the
+            // 10 s pooled wait (see the timeout table above) still holds on
+            // a 10-minute clip. `measurement_complete` says whether the
+            // whole clip was covered; when it is false the response labels
+            // the measurement "..._truncated" instead of overstating it.
+            bool measurementComplete = true;
+            const auto measureStart = std::chrono::steady_clock::now();
 
             for (auto* c : track->getClips())
             {
@@ -2595,11 +2718,15 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                 {
                     if (reader->lengthInSamples > 0 && reader->numChannels > 0)
                     {
-                        const int toRead = static_cast<int> (std::min<juce::int64> (65536, reader->lengthInSamples));
+                        constexpr int chunkSize = 65536;
                         const int numCh  = std::min (2, static_cast<int> (reader->numChannels));
-                        juce::AudioBuffer<float> tmp (numCh, toRead);
-                        if (reader->read (&tmp, 0, toRead, 0, true, numCh > 1))
+                        juce::AudioBuffer<float> tmp (numCh, chunkSize);
+                        juce::int64 offset = 0;
+                        while (offset < reader->lengthInSamples)
                         {
+                            const int toRead = static_cast<int> (std::min<juce::int64> (chunkSize, reader->lengthInSamples - offset));
+                            if (! reader->read (&tmp, 0, toRead, offset, true, numCh > 1))
+                                break;
                             const float clipGain = wc->getGain();
                             if (meter == nullptr)
                                 meter = std::make_unique<tcs::loudness::KWeightedLoudnessMeter> (reader->sampleRate, numCh);
@@ -2613,7 +2740,17 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                                 maxAbsPeak = std::max (maxAbsPeak, std::max (std::abs (lv), std::abs (rv)));
                                 meter->processFrame (lv, rv);
                             }
+                            offset += toRead;
+
+                            if (std::chrono::duration_cast<std::chrono::seconds> (
+                                    std::chrono::steady_clock::now() - measureStart).count() >= 8)
+                            {
+                                measurementComplete = false;
+                                break;
+                            }
                         }
+                        if (! measurementComplete)
+                            break;
                     }
                 }
             }
@@ -2623,6 +2760,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                 measuredLufsDb = juce::jlimit (-70.0f, 0.0f, static_cast<float> (meter->getLoudnessLufs()));
                 measuredPeakDb = juce::jlimit (-60.0f, 0.0f, juce::Decibels::gainToDecibels (std::max (1.0e-4f, maxAbsPeak)));
                 measuredFromAudio = true;
+                if (! measurementComplete)
+                    allMeasurementsComplete = false;
             }
             else if (auto* levelMeterPlugin = track->pluginList.findFirstPluginOfType<te::LevelMeterPlugin>())
             {
@@ -2689,7 +2828,12 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
 
         auto* out = new juce::DynamicObject();
         out->setProperty ("target_lufs", targetLufs);
-        out->setProperty ("measurement", "bs1770_k_weighted_gated");
+        // F-03: the measurement string only claims a full-file gated
+        // measurement when the whole clip was actually covered (see the
+        // early-stop above); a truncated run says so explicitly.
+        out->setProperty ("measurement", allMeasurementsComplete
+            ? "bs1770_k_weighted_gated" : "bs1770_k_weighted_gated_truncated");
+        out->setProperty ("measurement_complete", allMeasurementsComplete);
         out->setProperty ("tracks_adjusted", adjustedArr);
         return makeResultResponse (id, juce::var (out));
     }
@@ -3088,7 +3232,11 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             outWav = dir.getNonexistentChildFile ("ABC_Audition", ".wav", false);
         }
 
-        if (! RecordingManager::exportAbcAuditionString (*tracks[trackIdx], takeIndices, gapSeconds, outWav, mono))
+        // T-09: the audition file is written at the takes' own sample rate
+        // (see RecordingManager::exportAbcAuditionString) and the response
+        // reports it, so a 48 kHz take string is never mistaken for 44.1 kHz.
+        double auditionSampleRate = 0.0;
+        if (! RecordingManager::exportAbcAuditionString (*tracks[trackIdx], takeIndices, gapSeconds, outWav, mono, &auditionSampleRate))
             return makeErrorResponse (id, -32603, "Could not export A/B/C audition string");
 
         auto* res = new juce::DynamicObject();
@@ -3096,6 +3244,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         res->setProperty ("track_index", trackIdx);
         res->setProperty ("gap_seconds", gapSeconds);
         res->setProperty ("mono", mono);
+        res->setProperty ("sample_rate", auditionSampleRate);
         return makeResultResponse (id, juce::var (res));
     }
 
@@ -3310,6 +3459,8 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             static_cast<double> (params.getProperty ("duration_sec", 0.5)));
         const double peakDb = juce::jlimit (-60.0, 0.0,
             static_cast<double> (params.getProperty ("peak_db", -1.0)));
+        // P5-02: "opus" writes `.opus` (lossy, opt-in); anything else is WAV.
+        const juce::String format = params.getProperty ("format", "wav").toString().trim().toLowerCase();
         const juce::String prefixRaw = params.getProperty ("prefix", "").toString().trim();
         const juce::String prefix = prefixRaw.isNotEmpty()
             ? prefixRaw : tcs::game::SfxForgeEngine::categoryName (category);
@@ -3339,9 +3490,9 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
 
         juce::Array<juce::File> files;
         const int written = tcs::game::SfxForgeEngine::generateSfxVariations (
-            category, outDir, prefix, count, seed, durationSec, peakDb, &files);
+            category, outDir, prefix, count, seed, durationSec, peakDb, &files, format);
         if (written <= 0)
-            return makeErrorResponse (id, -32603, "SFX batch produced no WAV files");
+            return makeErrorResponse (id, -32603, "SFX batch produced no files");
 
         juce::Array<juce::var> paths;
         for (const auto& file : files)
@@ -3402,6 +3553,11 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
             static_cast<double> (params.getProperty ("tail_seconds", 2.0)));
         const double targetLufs = juce::jlimit (-40.0, -3.0,
             static_cast<double> (params.getProperty ("target_lufs", -14.0)));
+        // P5-02: "opus" writes `.opus` (lossy, opt-in — the caller supplies
+        // the extension); anything else is WAV.
+        const juce::String format = params.getProperty ("format", "wav").toString().trim().toLowerCase();
+        // F-06: `sample_rate` <= 0 renders at the session (device) rate.
+        const double sampleRate = static_cast<double> (params.getProperty ("sample_rate", 0.0));
 
         // Audit A-m3: see audio.export_wav above (30 s pooled wait).
         // T-13: intentionally transaction-free — render/file output only, no
@@ -3410,15 +3566,20 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         ipcLoopOptions.timeoutMs = 30000;
         ipcLoopOptions.protectedFile = projectFile;
 
-        if (! MixdownExporter::exportSeamlessLoopWav (*edit, startBeat, endBeat, outWav, targetLufs, tailSeconds, ipcLoopOptions))
+        if (! MixdownExporter::exportSeamlessLoopWav (*edit, startBeat, endBeat, outWav, targetLufs, tailSeconds, ipcLoopOptions, sampleRate, format))
             return makeErrorResponse (id, -32603, "Seamless loop render failed");
 
+        const double actualRate = sampleRate > 0.0
+            ? std::max (8000.0, sampleRate)
+            : std::max (8000.0, edit->engine.getDeviceManager().getSampleRate());
         auto* res = new juce::DynamicObject();
         res->setProperty ("output_file", outWav.getFullPathName());
         res->setProperty ("start_beat", startBeat);
         res->setProperty ("end_beat", endBeat);
         res->setProperty ("tail_seconds", tailSeconds);
         res->setProperty ("target_lufs", targetLufs);
+        res->setProperty ("sample_rate", actualRate);
+        res->setProperty ("format", format);
         res->setProperty ("measurement", "bs1770_k_weighted_gated");
         return makeResultResponse (id, juce::var (res));
     }
@@ -3448,6 +3609,13 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         const juce::File outDir = safeDir.file;
         const double targetLufs = juce::jlimit (-40.0, -3.0,
             static_cast<double> (params.getProperty ("target_lufs", -14.0)));
+        // P5-02: "opus" writes `.opus` stems (lossy, opt-in); anything else
+        // is WAV.
+        const juce::String format = params.getProperty ("format", "wav").toString().trim().toLowerCase();
+        // F-06/O-m16: `sample_rate` <= 0 renders at the session (device)
+        // rate, and the silent stem uses the same rate (see
+        // GameAssetExporter::exportAdaptiveBgmStems).
+        const double sampleRate = static_cast<double> (params.getProperty ("sample_rate", 0.0));
 
         // T-13: intentionally transaction-free — render/file output only, no
         // Edit mutation.
@@ -3480,7 +3648,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
 
         juce::Array<juce::File> files;
         const int written = tcs::game::GameAssetExporter::exportAdaptiveBgmStems (
-            *edit, startBeat, endBeat, outDir, layers, targetLufs, &files);
+            *edit, startBeat, endBeat, outDir, layers, targetLufs, &files, sampleRate, format);
         if (written <= 0)
             return makeErrorResponse (id, -32603, "No adaptive stems were rendered");
 
@@ -3488,12 +3656,17 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         for (const auto& file : files)
             paths.add (file.getFullPathName());
 
+        const double actualRate = sampleRate > 0.0
+            ? std::max (8000.0, sampleRate)
+            : std::max (8000.0, edit->engine.getDeviceManager().getSampleRate());
         auto* res = new juce::DynamicObject();
         res->setProperty ("count", written);
         res->setProperty ("output_dir", outDir.getFullPathName());
         res->setProperty ("start_beat", startBeat);
         res->setProperty ("end_beat", endBeat);
         res->setProperty ("target_lufs", targetLufs);
+        res->setProperty ("sample_rate", actualRate);
+        res->setProperty ("format", format);
         res->setProperty ("files", juce::var (paths));
         return makeResultResponse (id, juce::var (res));
     }
@@ -4460,10 +4633,13 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         }
         const double xfade = static_cast<double> (params.getProperty ("crossfade_sec", 4.0));
         const bool reorder = static_cast<bool> (params.getProperty ("harmonic_reorder", true));
+        // F-06: `sample_rate` <= 0 keeps the old behaviour (first file's
+        // rate); pass the session rate to pin the blend rate.
+        const double blendRate = static_cast<double> (params.getProperty ("sample_rate", 0.0));
         // T-13: intentionally transaction-free — renders a WAV on disk; no
         // Edit mutation.
         const auto blended = tcs::MixCdBlender::renderSeamlessMixCd (
-            tracksIn, safeOut.file, xfade, reorder);
+            tracksIn, safeOut.file, xfade, reorder, blendRate);
         if (! blended.success)
             return makeErrorResponse (id, -32603, "Failed to render seamless Mix-CD blend");
 

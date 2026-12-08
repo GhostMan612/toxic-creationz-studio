@@ -110,11 +110,18 @@ public:
         return ordered;
     }
 
+    // F-06: `targetSampleRate` pins the blend rate. 0.0 (default) keeps
+    // the old behaviour — the first playlist file's rate — so the smoke
+    // test and any caller that does not know the session rate are
+    // unchanged; the RPC handler passes the device rate so a blend of
+    // 44.1 kHz and 48 kHz files lands at the session rate instead of
+    // whichever file happened to be first.
     static MixBlendResult renderSeamlessMixCd (
         const std::vector<MixTrackEntry>& tracks,
         const juce::File& outWav,
         double crossfadeSec = 4.0,
-        bool harmonicReorder = true)
+        bool harmonicReorder = true,
+        double targetSampleRate = 0.0)
     {
         MixBlendResult res;
         if (tracks.empty())
@@ -126,6 +133,9 @@ public:
         fm.registerBasicFormats();
 
         double targetSr = 44100.0;
+        const bool targetSrFromCaller = targetSampleRate > 0.0;
+        if (targetSrFromCaller)
+            targetSr = std::max (8000.0, targetSampleRate);
         std::vector<juce::AudioBuffer<float>> decoded;
         decoded.reserve (playlist.size());
 
@@ -135,7 +145,7 @@ public:
             if (reader == nullptr || reader->lengthInSamples <= 0)
                 continue;
 
-            if (decoded.empty())
+            if (decoded.empty() && ! targetSrFromCaller)
                 targetSr = std::max (8000.0, reader->sampleRate);
 
             const int len = static_cast<int> (reader->lengthInSamples);
@@ -153,6 +163,17 @@ public:
             }
             else
             {
+                // F-06: the hand-rolled linear interpolation had no
+                // anti-alias filter — a 48 kHz file downsampled to 44.1 kHz
+                // folded its top octave back into the audible band.
+                // juce::LagrangeInterpolator (4-point, in juce_audio_basics;
+                // alias verified at JUCE pin d60b7a7) is a proper
+                // band-limited-ish resampler for this one-shot use. The
+                // 6-argument process() feeds zeros past the end of the
+                // source instead of reading out of bounds. It carries a
+                // 2-sample algorithmic latency, which is inaudible here
+                // (crossfades are seconds long; track alignment is by
+                // buffer length, not by sample).
                 const double ratio = srcSr / targetSr;
                 const int outLen = std::max (1, static_cast<int> (std::llround (static_cast<double> (len) * targetSr / srcSr)));
                 juce::AudioBuffer<float> stereo (2, outLen);
@@ -161,15 +182,9 @@ public:
                 const float* inR = raw.getReadPointer ((raw.getNumChannels() >= 2) ? 1 : 0);
                 float* dstL = stereo.getWritePointer (0);
                 float* dstR = stereo.getWritePointer (1);
-                for (int s = 0; s < outLen; ++s)
-                {
-                    const double srcPos = static_cast<double> (s) * ratio;
-                    const int i0 = juce::jlimit (0, len - 1, static_cast<int> (std::floor (srcPos)));
-                    const int i1 = std::min (len - 1, i0 + 1);
-                    const float frac = static_cast<float> (srcPos - static_cast<double> (i0));
-                    dstL[s] = inL[i0] + frac * (inL[i1] - inL[i0]);
-                    dstR[s] = inR[i0] + frac * (inR[i1] - inR[i0]);
-                }
+                juce::LagrangeInterpolator interpL, interpR;
+                interpL.process (ratio, inL, dstL, outLen, len, 0);
+                interpR.process (ratio, inR, dstR, outLen, len, 0);
                 decoded.push_back (std::move (stereo));
             }
         }

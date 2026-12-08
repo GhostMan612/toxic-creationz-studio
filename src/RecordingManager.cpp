@@ -948,7 +948,7 @@ bool RecordingManager::tagTakeSlate (te::Edit& edit, te::AudioTrack& track,
 bool RecordingManager::exportAbcAuditionString (te::AudioTrack& track,
                                                 const std::vector<int>& takeIndices,
                                                 double gapSeconds, const juce::File& outWav,
-                                                bool monoMixdown)
+                                                bool monoMixdown, double* outSampleRate)
 {
     if (takeIndices.empty() || ! std::isfinite (gapSeconds) || gapSeconds < 0.0)
         return false;
@@ -959,8 +959,11 @@ bool RecordingManager::exportAbcAuditionString (te::AudioTrack& track,
 
     std::vector<std::unique_ptr<juce::AudioFormatReader>> readers;
     juce::int64 totalSamples = 0;
-    const double sampleRate = 44100.0;
-    const int gapSamples = static_cast<int> (std::lround (gapSeconds * sampleRate));
+    // T-09: the rate comes from the takes themselves (all takes on a track
+    // share the session rate); the old 44100.0 literal mislabelled 48 kHz
+    // takes as 44.1 kHz. The gap and the 10 s cap below use the same rate.
+    double sampleRate = 0.0;
+    int gapSamples = 0;
 
     for (int idx : takeIndices)
     {
@@ -972,8 +975,11 @@ bool RecordingManager::exportAbcAuditionString (te::AudioTrack& track,
         readers.push_back (std::unique_ptr<juce::AudioFormatReader> (fm.createReaderFor (file)));
         if (readers.back() == nullptr || readers.back()->lengthInSamples <= 0)
             return false;
+        if (sampleRate <= 0.0)
+            sampleRate = std::max (8000.0, readers.back()->sampleRate);
         totalSamples += readers.back()->lengthInSamples;
     }
+    gapSamples = static_cast<int> (std::lround (gapSeconds * sampleRate));
     totalSamples += static_cast<juce::int64> (gapSamples) * static_cast<juce::int64> (readers.size() - 1);
     if (totalSamples <= 0 || totalSamples > static_cast<juce::int64> (10.0 * sampleRate))
         return false;
@@ -1015,6 +1021,9 @@ bool RecordingManager::exportAbcAuditionString (te::AudioTrack& track,
     std::unique_ptr<juce::AudioFormatWriter> writer (wavFormat.createWriterFor (os, options));
     if (writer == nullptr)
         return false;
+
+    if (outSampleRate != nullptr)
+        *outSampleRate = sampleRate;
 
     return writer->writeFromAudioSampleBuffer (output, 0, output.getNumSamples());
 }

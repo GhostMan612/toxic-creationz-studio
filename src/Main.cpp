@@ -410,6 +410,26 @@ int MainComponent::runHeadlessSmokeTest()
 
         app.mixerComponent.rebuildStrips();
 
+        // T-04: capture the whole edit's plugin registry with the
+        // Tracktion scan (te::getAllPlugins) before the round-trip, so the
+        // reload check below asserts the invariant — the registry itself
+        // survives save/load — instead of the hand-rolled track walk. The
+        // list is sorted by (type, itemID) so chain order cannot fail the
+        // comparison spuriously.
+        const auto captureAllPlugins = [] (te::Edit& e)
+        {
+            std::vector<std::pair<juce::String, tracktion::EditItemID>> out;
+            for (auto* p : te::getAllPlugins (e, true))
+                out.emplace_back (p->getPluginType(), p->itemID);
+            std::sort (out.begin(), out.end(), [] (const auto& a, const auto& b)
+            {
+                if (a.first != b.first) return a.first < b.first;
+                return a.second.getRawID() < b.second.getRawID();
+            });
+            return out;
+        };
+        const auto pluginsBefore = captureAllPlugins (*edit);
+
         const auto mixerDir = tempDir.getChildFile ("tcs_wo004_mixer_smoke");
         mixerDir.deleteRecursively();
         mixerDir.createDirectory();
@@ -452,6 +472,16 @@ int MainComponent::runHeadlessSmokeTest()
             || reloadedSynthIDs[1] != secondSynthID)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-004 mixer dB/pan, Track 2 plugins, or insert order did not persist!" << std::endl;
+            return 1;
+        }
+
+        // T-04: the whole-edit plugin registry (Tracktion scan) must be
+        // identical after the reload — same plugins, same types, same IDs.
+        const auto pluginsAfter = captureAllPlugins (*app.edit);
+        if (pluginsAfter != pluginsBefore)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-004 te::getAllPlugins registry changed across save/load ("
+                      << pluginsBefore.size() << " before, " << pluginsAfter.size() << " after)" << std::endl;
             return 1;
         }
 
@@ -4255,6 +4285,29 @@ int MainComponent::runHeadlessSmokeTest()
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-023 SFX variation batch was silent or not diverse" << std::endl;
             return 1;
+        }
+
+        // P5-02: one Opus variation must write and read back — the writer
+        // is opt-in, so the default WAV path above is unaffected. The
+        // decoded file reports the Opus native 48000 Hz (the encoder
+        // resamples from the 44100 Hz render buffer internally).
+        {
+            juce::Array<juce::File> opusFiles;
+            const int opusWritten = tcs::game::SfxForgeEngine::generateSfxVariations (
+                tcs::game::SfxCategory::uiClick, forgeDir, "opus_smoke", 1, 99, 0.25, -1.0, &opusFiles, "opus");
+            if (opusWritten != 1 || opusFiles.isEmpty() || ! opusFiles.getFirst().existsAsFile())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: P5-02 Opus SFX variation was not written" << std::endl;
+                return 1;
+            }
+            juce::AudioFormatManager opusFm;
+            opusFm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> opusReader (opusFm.createReaderFor (opusFiles.getFirst()));
+            if (opusReader == nullptr || opusReader->lengthInSamples <= 0 || std::abs (opusReader->sampleRate - 48000.0) > 0.1)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: P5-02 Opus SFX variation is unreadable or at the wrong rate" << std::endl;
+                return 1;
+            }
         }
 
         // A quiet drone clip gives the seamless-loop renderer real audio to wrap.

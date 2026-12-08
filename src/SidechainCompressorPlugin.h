@@ -146,11 +146,28 @@ public:
         const float makeupLin = juce::Decibels::decibelsToGain (juce::jlimit (-12.0f, 24.0f, makeupDb));
         const float dryMix = 1.0f - mix;
 
+        // P-06 wave 1: fetch channel pointers once per block instead of
+        // getSample/setSample per sample. P-05: the dB-domain detector
+        // (gainToDecibels + decibelsToGain) is decimated to every 8th
+        // sample and held — the envelope still updates per sample and the
+        // peak-safety clamp below stays per-sample, so the 8-sample hold
+        // can only lag the gain-reduction value, never the safety limit.
+        // P-02: the gain-reduction meter is a block maximum stored once
+        // after the loop instead of an atomic store per sample.
+        const float* sideLPtr = buf->getReadPointer (scL, base);
+        const float* sideRPtr = buf->getReadPointer (scR, base);
+        float* outL = buf->getWritePointer (0, base);
+        float* outR = buf->getWritePointer (1, base);
+        float* pinL = hasSidechainPins ? buf->getWritePointer (2, base) : nullptr;
+        float* pinR = hasSidechainPins ? buf->getWritePointer (3, base) : nullptr;
+
+        float heldGrGain = juce::Decibels::decibelsToGain (makeupDb);
+        float maxGrDb = 0.0f;
+
         for (int i = 0; i < n; ++i)
         {
-            const int pos = base + i;
-            const float sideL = buf->getSample (scL, pos);
-            const float sideR = buf->getSample (scR, pos);
+            const float sideL = sideLPtr[i];
+            const float sideR = sideRPtr[i];
             const float sidePeak = std::max (std::abs (sideL), std::abs (sideR));
             const float sideMs = 0.5f * (sideL * sideL + sideR * sideR);
 
@@ -159,42 +176,50 @@ public:
             const float msCoef = sideMs > envMeanSquare ? attackCoef : releaseCoef;
             envMeanSquare = sideMs + msCoef * (envMeanSquare - sideMs);
 
-            const float detectDb = juce::Decibels::gainToDecibels (
-                std::max (std::sqrt (std::max (0.0f, envMeanSquare)), 1.0e-6f));
-            const float over = detectDb - threshold;
-
-            float grDb = 0.0f;
-            if (over > -halfKnee)
+            // P-05: decimate the dB-domain detector to every 8th sample.
+            if ((i & 7) == 0)
             {
-                if (over >= halfKnee)
-                    grDb = over * slope;
-                else
+                const float detectDb = juce::Decibels::gainToDecibels (
+                    std::max (std::sqrt (std::max (0.0f, envMeanSquare)), 1.0e-6f));
+                const float over = detectDb - threshold;
+
+                float grDb = 0.0f;
+                if (over > -halfKnee)
                 {
-                    const float kneePos = over + halfKnee;
-                    grDb = slope * kneePos * kneePos / (4.0f * halfKnee);
+                    if (over >= halfKnee)
+                        grDb = over * slope;
+                    else
+                    {
+                        const float kneePos = over + halfKnee;
+                        grDb = slope * kneePos * kneePos / (4.0f * halfKnee);
+                    }
                 }
+                grDb = juce::jlimit (0.0f, 48.0f, grDb);
+                heldGrGain = juce::Decibels::decibelsToGain (makeupDb - grDb);
+                maxGrDb = std::max (maxGrDb, grDb);
             }
-            grDb = juce::jlimit (0.0f, 48.0f, grDb);
-            currentGainReductionDb.store (-grDb);
 
             // Peak safety: never let makeup push the linked output past 0 dBFS.
+            // Per-sample (cheap, linear domain) so the decimated detector
+            // above can never outrun the safety limit.
             const float peakLin = std::max (envPeak, 1.0e-6f);
             const float peakCeiling = 1.0f / (peakLin * makeupLin);
             const float wetGain = juce::jlimit (0.0f, 8.0f,
-                std::min (juce::Decibels::decibelsToGain (makeupDb - grDb), peakCeiling));
+                std::min (heldGrGain, peakCeiling));
 
-            for (int ch = 0; ch < 2; ++ch)
-            {
-                const float dry = buf->getSample (ch, pos);
-                buf->setSample (ch, pos, dry * dryMix + dry * wetGain * mix);
-            }
+            const float dryL = outL[i];
+            const float dryR = outR[i];
+            outL[i] = dryL * dryMix + dryL * wetGain * mix;
+            outR[i] = dryR * dryMix + dryR * wetGain * mix;
 
             if (hasSidechainPins)
             {
-                buf->setSample (2, pos, 0.0f);
-                buf->setSample (3, pos, 0.0f);
+                pinL[i] = 0.0f;
+                pinR[i] = 0.0f;
             }
         }
+
+        currentGainReductionDb.store (-maxGrDb);
     }
 
     void restorePluginStateFromValueTree (const juce::ValueTree& v) override

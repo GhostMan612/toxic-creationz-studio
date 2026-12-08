@@ -289,34 +289,70 @@ static void buildWaveformSummary (const juce::File& sourceFile, WaveformSummary&
     }
 
     // Build cached 160x128 spectrogram strip for quick visual toggling.
+    // F-14: the old strip read channel 0 only, mapped rows linearly to
+    // FFT bins (so the bottom ~10 rows covered 0-2 kHz and the top ~118
+    // rows covered 2-22 kHz), and wrote each of the 20,480 pixels with an
+    // individual setPixelAt (a lock/unlock per pixel) on the message
+    // thread. Now: max(L, R) magnitude per bin, log-frequency rows so the
+    // bottom half covers the audible fundamentals, and one BitmapData lock
+    // for the whole fill (setPixelColour on the locked bitmap, not
+    // setPixelAt — raw write pointers would need the platform byte order
+    // of PixelRGB, which setPixelColour already handles).
     if (reader->lengthInSamples >= kFftSize)
     {
         constexpr int specCols = 160;
         constexpr int specRows = 128;
+        constexpr int numBins = kFftSize / 2;
+        const bool stereoFile = reader->numChannels > 1;
         summary.spectrogramImage = juce::Image (juce::Image::RGB, specCols, specRows, true);
-        juce::AudioBuffer<float> monoWin (1, kFftSize);
+        juce::AudioBuffer<float> stereoWin (2, kFftSize);
         std::array<float, kFftSize> re {}, im {};
+        std::array<float, numBins> mags {};
+        juce::Image::BitmapData bitmap (summary.spectrogramImage, juce::Image::BitmapData::writeOnly);
         for (int col = 0; col < specCols; ++col)
         {
             const juce::int64 maxStart = reader->lengthInSamples - kFftSize;
             const juce::int64 startSample = (maxStart * col) / std::max (1, specCols - 1);
-            monoWin.clear();
-            reader->read (&monoWin, 0, kFftSize, startSample, true, false);
-            const float* src = monoWin.getReadPointer (0);
+            stereoWin.clear();
+            reader->read (&stereoWin, 0, kFftSize, startSample, true, true);
+            const float* srcL = stereoWin.getReadPointer (0);
+            const float* srcR = stereoFile ? stereoWin.getReadPointer (1) : srcL;
             for (int n = 0; n < kFftSize; ++n)
             {
                 const float hann = 0.5f * (1.0f - std::cos (juce::MathConstants<float>::twoPi * static_cast<float> (n) / static_cast<float> (kFftSize)));
-                re[static_cast<size_t> (n)] = src[n] * hann;
+                re[static_cast<size_t> (n)] = srcL[n] * hann;
                 im[static_cast<size_t> (n)] = 0.0f;
             }
             fft512 (re, im, false);
+            for (int b = 0; b < numBins; ++b)
+                mags[static_cast<size_t> (b)] = std::hypot (re[static_cast<size_t> (b)], im[static_cast<size_t> (b)]);
+            if (stereoFile)
+            {
+                for (int n = 0; n < kFftSize; ++n)
+                {
+                    const float hann = 0.5f * (1.0f - std::cos (juce::MathConstants<float>::twoPi * static_cast<float> (n) / static_cast<float> (kFftSize)));
+                    re[static_cast<size_t> (n)] = srcR[n] * hann;
+                    im[static_cast<size_t> (n)] = 0.0f;
+                }
+                fft512 (re, im, false);
+                for (int b = 0; b < numBins; ++b)
+                    mags[static_cast<size_t> (b)] = std::max (mags[static_cast<size_t> (b)],
+                        std::hypot (re[static_cast<size_t> (b)], im[static_cast<size_t> (b)]));
+            }
             for (int row = 0; row < specRows; ++row)
             {
-                const int bin = juce::jlimit (1, (kFftSize / 2) - 1, 1 + (row * ((kFftSize / 2) - 2)) / std::max (1, specRows - 1));
-                const float mag = std::hypot (re[static_cast<size_t> (bin)], im[static_cast<size_t> (bin)]);
+                // Log-frequency rows: bin = round(exp(f * ln(numBins - 1))),
+                // f = row / (specRows - 1) in [0, 1]. Row 0 is bin 1, the
+                // top row is bin numBins - 1, and the bottom half of the
+                // strip covers roughly the first 1-2 kHz (fundamentals)
+                // instead of the first 10 rows.
+                const double f = static_cast<double> (row) / static_cast<double> (std::max (1, specRows - 1));
+                const int bin = juce::jlimit (1, numBins - 1,
+                    static_cast<int> (std::llround (std::exp (f * std::log (static_cast<double> (numBins - 1))))));
+                const float mag = mags[static_cast<size_t> (bin)];
                 const float db = juce::Decibels::gainToDecibels (mag / static_cast<float> (kFftSize) + 1.0e-6f);
                 const float norm = juce::jlimit (0.0f, 1.0f, (db + 72.0f) / 60.0f);
-                summary.spectrogramImage.setPixelAt (col, specRows - 1 - row, spectrogramHeatColour (norm));
+                bitmap.setPixelColour (col, specRows - 1 - row, spectrogramHeatColour (norm));
             }
         }
     }

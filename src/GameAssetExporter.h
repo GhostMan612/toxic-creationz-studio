@@ -39,14 +39,25 @@ struct ManifestAsset
 class GameAssetExporter
 {
 public:
+    // O-m16 + P5-02: `sampleRate` <= 0 renders at the session (device)
+    // rate; `format` "opus" writes `.opus` stems (lossy, opt-in), anything
+    // else writes WAV. The silent stem for an unrenderable layer uses the
+    // SAME rate and format as the sibling loop render, so the pair stays
+    // phase-locked at any device rate.
     static int exportAdaptiveBgmStems (te::Edit& edit, double startBeat, double endBeat,
                                        const juce::File& outputRoot,
                                        const juce::Array<StemLayer>& layers,
-                                       double targetLufs, juce::Array<juce::File>* outFiles = nullptr)
+                                       double targetLufs, juce::Array<juce::File>* outFiles = nullptr,
+                                       double sampleRate = 0.0, const juce::String& format = "wav")
     {
         if (! std::isfinite (startBeat) || ! std::isfinite (endBeat) || endBeat <= startBeat
             || layers.isEmpty())
             return 0;
+
+        const double sr = sampleRate > 0.0
+            ? std::max (8000.0, sampleRate)
+            : std::max (8000.0, edit.engine.getDeviceManager().getSampleRate());
+        const bool wantOpus = format.trim().toLowerCase() == "opus";
 
         const auto bgmDir = outputRoot.getChildFile ("bgm");
         bgmDir.createDirectory();
@@ -78,7 +89,7 @@ public:
                 tracks[i]->setMute (! selected.contains (static_cast<int> (i)));
 
             const auto wav = bgmDir.getChildFile (layer.name + "_"
-                + juce::String (startBeat, 0) + "-" + juce::String (endBeat, 0) + ".wav");
+                + juce::String (startBeat, 0) + "-" + juce::String (endBeat, 0) + (wantOpus ? ".opus" : ".wav"));
 
             // The sanitised layer name above is the only reason this is
             // safe: assert the built file really is a child of `bgmDir`.
@@ -87,19 +98,25 @@ public:
                 continue;
 
             const bool rendered = MixdownExporter::exportSeamlessLoopWav (
-                edit, startBeat, endBeat, wav, targetLufs, 2.0);
+                edit, startBeat, endBeat, wav, targetLufs, 2.0, {}, sr, format);
 
             if (! rendered)
             {
                 // An empty intensity layer still needs a phase-locked silent stem
                 // so Godot's AudioStreamSynchronized crossfades stay frame-aligned.
+                // O-m16: the stem is sized AND labelled at the same rate the
+                // sibling loop render uses — a hardcoded 44100.0 here broke
+                // phase-lock at a 48 kHz native device rate.
                 const auto start = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (startBeat));
                 const auto end = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (endBeat));
                 const int frames = juce::jmax (64, static_cast<int> (std::lround (
-                    (end.inSeconds() - start.inSeconds()) * 44100.0)));
+                    (end.inSeconds() - start.inSeconds()) * sr)));
                 juce::AudioBuffer<float> silent (2, frames);
                 silent.clear();
-                writeWav (silent, wav, 44100.0, 2);
+                if (wantOpus)
+                    writeOpus (silent, wav, sr, 2);
+                else
+                    writeWav (silent, wav, sr, 2);
             }
 
             if (wav.existsAsFile() && wav.getSize() > 44)
@@ -200,6 +217,10 @@ public:
             const double lufs = meter.getLoudnessLufs();
             const float peak = bark.getMagnitude (0, outFrames);
             double gain = std::pow (10.0, (juce::jlimit (-60.0, 0.0, targetLufs) - lufs) / 20.0);
+            // F-04: this is a SAMPLE-peak ceiling (-1 dBFS), NOT a true-peak
+            // ceiling — see docs/LOUDNESS_TARGETS.md. True peak is
+            // unmeasured here; the pinned target is -1.5 dBTP for game
+            // SFX/VO.
             const double ceiling = std::pow (10.0, -1.0 / 20.0);
             if (peak > 1.0e-6f && static_cast<double> (peak) * gain > ceiling)
                 gain = ceiling / static_cast<double> (peak);
@@ -235,6 +256,15 @@ public:
                           double sampleRate = 44100.0, int channels = 2)
     {
         return tcs::writeWavAtomic (buffer, file, sampleRate, channels);
+    }
+
+    // P5-02: atomic Opus write, same contract as writeWav. Opus is lossy
+    // and opt-in only; the encoder resamples to its native 48 kHz
+    // internally, so sampleRate is the buffer's rate.
+    static bool writeOpus (const juce::AudioBuffer<float>& buffer, const juce::File& file,
+                           double sampleRate = 44100.0, int channels = 2)
+    {
+        return tcs::writeOpusAtomic (buffer, file, sampleRate, channels);
     }
 
     static ManifestAsset analyseAsset (const juce::File& file, const juce::String& relativePath,
