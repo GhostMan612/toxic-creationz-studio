@@ -1,0 +1,46 @@
+{
+  "base_commit": "5d679c19d48e11bd3c38e979fa5180e1e08f93e5",
+  "base_description": "docs(handbooks): place Godot 4 Cheat Sheets (4-Pack) v1.1 (#55)",
+  "files": [
+    {
+      "bytes": 8764,
+      "description": "Identity, precedence ladder (standing merge rule + docs/SHARED_BRIEF.md + docs/REPO_STATE.md win every conflict), hard invariants, do-not boundaries.",
+      "git_blob_sha": "5c5d995ce80d42f7218304355397bcdbe728d6d2",
+      "path": "soul.md",
+      "sha256": "f0e9b4e527360ae958438b8194c784b7bbd2d2965b487231c25f18a1bf51a15c"
+    },
+    {
+      "bytes": 9310,
+      "description": "North star (self-aware / self-healing / self-teaching / self-building / self-improving repo), locked decisions, Wave 2/3 milestone, decision gates, non-goals.",
+      "git_blob_sha": "80cdd10886f3f23275d9d0e8ed43d6f67cce210f",
+      "path": "intent.md",
+      "sha256": "856f57eedea3ac33cb6e22d98485dbf33ac32069dad7948508e1c9464a54a9af"
+    },
+    {
+      "bytes": 8581,
+      "description": "Verified-state snapshot (main 5d679c19, 162 Python tests, open PRs #54, #56-#58 + this PR); points at docs/state/ (on main since PR #53, 8 Dec 2026) for live state rather than duplicating it; post-mortems.",
+      "git_blob_sha": "1a8f94933e3ff395eba23f04a9d7dc30074c16f1",
+      "path": "memory.md",
+      "sha256": "f86aaac98235eaa797d5b0d024d47ac18604b2483e733eafa192dc2ba587ae35"
+    },
+    {
+      "bytes": 11972,
+      "description": "Topology / modules / entry points / commands verified against main's tree; verified technical facts as pointers (JUCE AGPL, Tracktion GPL-or-later, no license, GGUF Documents path, IPC 9450, Ollama 11450, -14 LUFS default); pending items in open PRs.",
+      "git_blob_sha": "f6a187eb2a91a150fd9ebbef518a8bcb6028a5a9",
+      "path": "brain.md",
+      "sha256": "2228c886fa9922c5783a469cef47d4ad458633f9b027fd63eea746bfe3829ae5"
+    },
+    {
+      "bytes": 3339,
+      "description": "New file (TCS had no AGENTS.md): read-order line soul -> intent -> memory -> brain, precedence pointer, short-form working rules, key commands, live-state pointers.",
+      "git_blob_sha": "75d04df941cadf5b2ab881e41ce24a7811cedc1a",
+      "path": "AGENTS.md",
+      "sha256": "240e3248a15aaa4ad4abafcccad59a48a609667cd671f4ac3acf9191e6184da2"
+    }
+  ],
+  "generated": "2026-12-08T02:30:00-06:00",
+  "generated_by": "4-file foundation coordinator (Glenn's call 8 Dec 2026 ~02:00 CST)",
+  "note": "This manifest pins the five placed files by SHA-256 and git blob SHA. It cannot contain its own hash; verify it by re-hashing the five files below. Adapted from the Vision-Engine PR #47 manifest shape (FLUTTER_REFERENCE_MANIFEST.json); TCS has no pre-existing manifest, so this file is the manifest for the cognitive root only \u2014 it does not inventory the whole repo tree.",
+  "protocol": "4-file Cognitive Root Protocol (soul / intent / memory / brain)",
+  "repo": "GhostMan612/toxic-creationz-studio"
+}
