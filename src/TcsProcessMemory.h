@@ -3,6 +3,13 @@
 #include <cstdint>
 
 #if defined(_WIN32)
+// NOMINMAX first: a bare <windows.h> defines min/max macros that break
+// every std::min/std::max use after this header in the including TU
+// (MSVC C2589 "'(' illegal token on right side of '::'") — that is what
+// failed the Windows leg of PR #73 (VocalSpecAnalyzer.h + Main.cpp).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <psapi.h>
 #elif defined(__APPLE__)

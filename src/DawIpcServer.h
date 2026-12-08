@@ -93,6 +93,14 @@ public:
     // Drains queued TCP requests on the JUCE message thread.
     void servicePendingRequestsOnMessageThread();
 
+    // Smoke-test seam (A-05): enqueue a request from a worker thread and
+    // wait for the message-thread drain, exactly as a socket client does.
+    // Public so the --smoke-test can drive the stop-during-posted-callback
+    // case; trusted in-process callers only, like the unscoped
+    // executeJsonRpcOnMessageThread above — socket requests still go through
+    // handleClient and the scope check.
+    juce::String enqueueAndWaitForMessageThread (const juce::String& rawJson, Scope connectionScope);
+
     std::function<void (const juce::String& /*summary*/)> onEditMutatedByRpc;
 
     // Where bounce-to-take files go for RPC processing. MainComponent sets
@@ -136,7 +144,6 @@ private:
 
     void run() override;
     void handleClient (juce::StreamingSocket& client);
-    juce::String enqueueAndWaitForMessageThread (const juce::String& rawJson, Scope connectionScope);
 
     // Q-01: reads and validates the {"auth": ..., "scope": ...} first frame.
     // Returns the effective scope (lesser of issued and claimed) or
