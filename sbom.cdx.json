@@ -1,0 +1,1032 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:699123e9-5f48-53ca-8bd2-d877c8f51760",
+  "version": 1,
+  "metadata": {
+    "tools": [
+      {
+        "vendor": "TCS",
+        "name": "tools/generate_sbom.py",
+        "version": "1.0"
+      }
+    ],
+    "component": {
+      "bom-ref": "pkg:github/GhostMan612/toxic-creationz-studio@2.3.0",
+      "type": "application",
+      "name": "Toxic Creationz Studio",
+      "version": "2.3.0"
+    },
+    "properties": [
+      {
+        "name": "inventory-source",
+        "value": "Batch C audit \u00a74 (re-verified 8 Dec 2026); JUCE rows cite upstream JUCE.spdx.json."
+      },
+      {
+        "name": "license-election",
+        "value": "Undecided pending D7 \u2014 see docs/LICENSE-ELECTION.md. This SBOM is an inventory, not an election."
+      }
+    ]
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:generic/aax-sdk@2.9",
+      "type": "library",
+      "name": "AAX SDK",
+      "purl": "pkg:generic/aax-sdk@2.9",
+      "version": "2.9",
+      "description": "In the JUCE tree; not built (no plugin-client target).",
+      "licenses": [
+        {
+          "expression": "LicenseRef-Avid-AAX OR GPL-3.0-only"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/airwindows@vendored",
+      "type": "library",
+      "name": "airwindows",
+      "purl": "pkg:generic/airwindows@vendored",
+      "version": "vendored",
+      "description": "Vendored inside Tracktion; compiled-in status unconfirmed.",
+      "properties": [
+        {
+          "name": "vendored-in",
+          "value": "tracktion_engine@c629312"
+        },
+        {
+          "name": "license-status",
+          "value": "NOT VERIFIED \u2014 do not assert MIT. No licence file in the vendored tree at the Tracktion pin."
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/asio-sdk@2.3",
+      "type": "library",
+      "name": "ASIO SDK",
+      "purl": "pkg:generic/asio-sdk@2.3",
+      "version": "2.3",
+      "description": "In the JUCE tree; INFERRED not compiled (no ASIO define in the Windows build) \u2014 confirm at build.",
+      "licenses": [
+        {
+          "expression": "LicenseRef-Steinberg-ASIO OR GPL-3.0-only"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        },
+        {
+          "name": "compiled-in",
+          "value": "INFERRED not compiled."
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/lilv@0.24.12",
+      "type": "library",
+      "name": "lilv",
+      "purl": "pkg:generic/lilv@0.24.12",
+      "version": "0.24.12",
+      "description": "In the JUCE tree; LV2 hosting not enabled \u2014 present-but-unused.",
+      "licenses": [
+        {
+          "expression": "ISC"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/pslextensions",
+      "type": "library",
+      "name": "pslextensions",
+      "purl": "pkg:generic/pslextensions",
+      "description": "In the JUCE tree; not linked \u2014 record as unused.",
+      "licenses": [
+        {
+          "expression": "LicenseRef-Public-Domain"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        },
+        {
+          "name": "version-source",
+          "value": "Upstream SPDX records NOASSERTION for the version."
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/serd@0.30.10",
+      "type": "library",
+      "name": "serd",
+      "purl": "pkg:generic/serd@0.30.10",
+      "version": "0.30.10",
+      "description": "In the JUCE tree; LV2 hosting not enabled \u2014 present-but-unused.",
+      "licenses": [
+        {
+          "expression": "ISC"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/signalsmith-stretch@vendored",
+      "type": "library",
+      "name": "signalsmith-stretch",
+      "purl": "pkg:generic/signalsmith-stretch@vendored",
+      "version": "vendored",
+      "description": "Vendored inside Tracktion; compiled-in depends on the timestretch backend selected.",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "vendored-in",
+          "value": "tracktion_engine@c629312"
+        },
+        {
+          "name": "version-source",
+          "value": "No version stamp in the vendored tree; LICENSE.txt verified MIT at the Tracktion pin."
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/sord@0.16.9",
+      "type": "library",
+      "name": "sord",
+      "purl": "pkg:generic/sord@0.16.9",
+      "version": "0.16.9",
+      "description": "In the JUCE tree; LV2 hosting not enabled \u2014 present-but-unused.",
+      "licenses": [
+        {
+          "expression": "ISC"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/soundtouch@2.1pre",
+      "type": "library",
+      "name": "SoundTouch",
+      "purl": "pkg:generic/soundtouch@2.1pre",
+      "version": "2.1pre",
+      "description": "Vendored inside Tracktion; enabled in both targets (TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1). Compiled into the shipped exe: INFERRED, not confirmed from a build (Batch C A-M3).",
+      "licenses": [
+        {
+          "expression": "LGPL-2.1-or-later"
+        }
+      ],
+      "properties": [
+        {
+          "name": "vendored-in",
+          "value": "tracktion_engine@c629312"
+        },
+        {
+          "name": "version-source",
+          "value": "SOUNDTOUCH_VERSION in vendored SoundTouch.h at the Tracktion pin."
+        },
+        {
+          "name": "compiled-in",
+          "value": "INFERRED \u2014 symbol check from a Windows build still owed."
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:generic/sratom@0.6.8",
+      "type": "library",
+      "name": "sratom",
+      "purl": "pkg:generic/sratom@0.6.8",
+      "version": "0.6.8",
+      "description": "In the JUCE tree; LV2 hosting not enabled \u2014 present-but-unused.",
+      "licenses": [
+        {
+          "expression": "ISC"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/apple/AudioUnitSDK@1.1.0",
+      "type": "library",
+      "name": "AudioUnitSDK",
+      "purl": "pkg:github/apple/AudioUnitSDK@1.1.0",
+      "version": "1.1.0",
+      "description": "In the JUCE tree; not linked \u2014 record as unused.",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/erincatto/box2d@2.2.1",
+      "type": "library",
+      "name": "Box2D",
+      "purl": "pkg:github/erincatto/box2d@2.2.1",
+      "version": "2.2.1",
+      "description": "In the JUCE tree; not linked \u2014 record as unused.",
+      "licenses": [
+        {
+          "expression": "Zlib"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/google/oboe@1.10.0",
+      "type": "library",
+      "name": "Oboe",
+      "purl": "pkg:github/google/oboe@1.10.0",
+      "version": "1.10.0",
+      "description": "Vendored in JUCE; Android leg only.",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/juce-framework/JUCE@d60b7a78030661574a615b586d9325ba7a7fa7dd",
+      "type": "framework",
+      "name": "JUCE",
+      "purl": "pkg:github/juce-framework/JUCE@d60b7a78030661574a615b586d9325ba7a7fa7dd",
+      "version": "9.0.5",
+      "description": "JUCE 9.0.5, statically linked into the exe.",
+      "licenses": [
+        {
+          "expression": "AGPL-3.0-only OR LicenseRef-JUCE-Commercial"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "https://github.com/juce-framework/JUCE/blob/d60b7a78030661574a615b586d9325ba7a7fa7dd/LICENSE.md"
+        },
+        {
+          "type": "bom",
+          "url": "https://raw.githubusercontent.com/juce-framework/JUCE/d60b7a78030661574a615b586d9325ba7a7fa7dd/JUCE.spdx.json"
+        }
+      ],
+      "properties": [
+        {
+          "name": "git-commit-sha",
+          "value": "d60b7a78030661574a615b586d9325ba7a7fa7dd"
+        },
+        {
+          "name": "sbom-source",
+          "value": "Upstream JUCE.spdx.json (SPDX-2.3, 63 packages) cited, not re-derived; see the bom external reference."
+        },
+        {
+          "name": "license-election",
+          "value": "Undecided pending D7 \u2014 see docs/LICENSE-ELECTION.md."
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/lv2/lv2@1.18.0",
+      "type": "library",
+      "name": "LV2",
+      "purl": "pkg:github/lv2/lv2@1.18.0",
+      "version": "1.18.0",
+      "description": "In the JUCE tree; LV2 hosting not enabled \u2014 present-but-unused.",
+      "licenses": [
+        {
+          "expression": "ISC"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/steinbergmedia/vst3sdk@3.8.0",
+      "type": "library",
+      "name": "VST3 SDK",
+      "purl": "pkg:github/steinbergmedia/vst3sdk@3.8.0",
+      "version": "3.8.0",
+      "description": "Vendored in JUCE; in the exe (VST3 hosting).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/tracktion/tracktion_engine@c6293127cdc0a8488aea2ae0907f4709ee89c228",
+      "type": "framework",
+      "name": "Tracktion Engine",
+      "purl": "pkg:github/tracktion/tracktion_engine@c6293127cdc0a8488aea2ae0907f4709ee89c228",
+      "version": "c629312",
+      "description": "Tracktion Engine, statically linked into the exe. Publishes no SBOM; inventoried by TCS.",
+      "licenses": [
+        {
+          "expression": "GPL-3.0-or-later OR LicenseRef-Tracktion-Commercial"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "license",
+          "url": "https://github.com/tracktion/tracktion_engine/blob/c6293127cdc0a8488aea2ae0907f4709ee89c228/LICENSE.md"
+        }
+      ],
+      "properties": [
+        {
+          "name": "git-commit-sha",
+          "value": "c6293127cdc0a8488aea2ae0907f4709ee89c228"
+        },
+        {
+          "name": "license-election",
+          "value": "Undecided pending D7 \u2014 see docs/LICENSE-ELECTION.md."
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/xiph/libopusenc@0.3",
+      "type": "library",
+      "name": "libopusenc",
+      "purl": "pkg:github/xiph/libopusenc@0.3",
+      "version": "0.3",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/xiph/opus@1.6.1",
+      "type": "library",
+      "name": "Opus",
+      "purl": "pkg:github/xiph/opus@1.6.1",
+      "version": "1.6.1",
+      "description": "Vendored in JUCE; in the exe via juce_audio_formats.",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:github/xiph/opusfile@0.12-59-g6dfd29e",
+      "type": "library",
+      "name": "opusfile",
+      "purl": "pkg:github/xiph/opusfile@0.12-59-g6dfd29e",
+      "version": "0.12-59-g6dfd29e",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "JUCE.spdx.json at d60b7a7"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/annotated-types@0.8.0",
+      "type": "library",
+      "name": "annotated-types",
+      "purl": "pkg:pypi/annotated-types@0.8.0",
+      "version": "0.8.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/anyio@4.16.0",
+      "type": "library",
+      "name": "anyio",
+      "purl": "pkg:pypi/anyio@4.16.0",
+      "version": "4.16.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/attrs@26.1.0",
+      "type": "library",
+      "name": "attrs",
+      "purl": "pkg:pypi/attrs@26.1.0",
+      "version": "26.1.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/certifi@2026.11.20",
+      "type": "library",
+      "name": "certifi",
+      "purl": "pkg:pypi/certifi@2026.11.20",
+      "version": "2026.11.20",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MPL-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/click@8.5.1",
+      "type": "library",
+      "name": "click",
+      "purl": "pkg:pypi/click@8.5.1",
+      "version": "8.5.1",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/h11@0.16.0",
+      "type": "library",
+      "name": "h11",
+      "purl": "pkg:pypi/h11@0.16.0",
+      "version": "0.16.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/httpcore@1.0.9",
+      "type": "library",
+      "name": "httpcore",
+      "purl": "pkg:pypi/httpcore@1.0.9",
+      "version": "1.0.9",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/httpx-sse@0.4.3",
+      "type": "library",
+      "name": "httpx-sse",
+      "purl": "pkg:pypi/httpx-sse@0.4.3",
+      "version": "0.4.3",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/httpx@0.29.0",
+      "type": "library",
+      "name": "httpx",
+      "purl": "pkg:pypi/httpx@0.29.0",
+      "version": "0.29.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/idna@3.21",
+      "type": "library",
+      "name": "idna",
+      "purl": "pkg:pypi/idna@3.21",
+      "version": "3.21",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/jsonschema-specifications@2025.9.1",
+      "type": "library",
+      "name": "jsonschema-specifications",
+      "purl": "pkg:pypi/jsonschema-specifications@2025.9.1",
+      "version": "2025.9.1",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/jsonschema@4.26.0",
+      "type": "library",
+      "name": "jsonschema",
+      "purl": "pkg:pypi/jsonschema@4.26.0",
+      "version": "4.26.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/mcp@1.30.0",
+      "type": "library",
+      "name": "mcp",
+      "purl": "pkg:pypi/mcp@1.30.0",
+      "version": "1.30.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "yes"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/pydantic-core@2.50.5",
+      "type": "library",
+      "name": "pydantic-core",
+      "purl": "pkg:pypi/pydantic-core@2.50.5",
+      "version": "2.50.5",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/pydantic-settings@2.16.4",
+      "type": "library",
+      "name": "pydantic-settings",
+      "purl": "pkg:pypi/pydantic-settings@2.16.4",
+      "version": "2.16.4",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/pydantic@2.14.4",
+      "type": "library",
+      "name": "pydantic",
+      "purl": "pkg:pypi/pydantic@2.14.4",
+      "version": "2.14.4",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "yes"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/python-dotenv@1.2.4",
+      "type": "library",
+      "name": "python-dotenv",
+      "purl": "pkg:pypi/python-dotenv@1.2.4",
+      "version": "1.2.4",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/python-multipart@0.0.34",
+      "type": "library",
+      "name": "python-multipart",
+      "purl": "pkg:pypi/python-multipart@0.0.34",
+      "version": "0.0.34",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/referencing@0.37.0",
+      "type": "library",
+      "name": "referencing",
+      "purl": "pkg:pypi/referencing@0.37.0",
+      "version": "0.37.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/rpds-py@2026.9.1",
+      "type": "library",
+      "name": "rpds-py",
+      "purl": "pkg:pypi/rpds-py@2026.9.1",
+      "version": "2026.9.1",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/sse-starlette@3.7.1",
+      "type": "library",
+      "name": "sse-starlette",
+      "purl": "pkg:pypi/sse-starlette@3.7.1",
+      "version": "3.7.1",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/starlette@1.10.0",
+      "type": "library",
+      "name": "starlette",
+      "purl": "pkg:pypi/starlette@1.10.0",
+      "version": "1.10.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/typing-extensions@4.16.0",
+      "type": "library",
+      "name": "typing-extensions",
+      "purl": "pkg:pypi/typing-extensions@4.16.0",
+      "version": "4.16.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "PSF-2.0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/typing-inspection@0.4.5",
+      "type": "library",
+      "name": "typing-inspection",
+      "purl": "pkg:pypi/typing-inspection@0.4.5",
+      "version": "0.4.5",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/uvicorn@0.56.0",
+      "type": "library",
+      "name": "uvicorn",
+      "purl": "pkg:pypi/uvicorn@0.56.0",
+      "version": "0.56.0",
+      "description": "Python runtime dependency (installed by the user via pip; no wheel is bundled).",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "properties": [
+        {
+          "name": "inventory-source",
+          "value": "Resolved live from the generating environment via importlib.metadata (runtime closure of mcp + pydantic)."
+        },
+        {
+          "name": "direct-dependency",
+          "value": "no"
+        }
+      ]
+    }
+  ]
+}

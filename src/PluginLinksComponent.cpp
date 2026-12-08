@@ -4,22 +4,25 @@
 
 namespace
 {
+// Links only — no plugin binaries are bundled or distributed by TCS.
+// Licence labels are SPDX ids, kept in sync with docs/PLUGIN_LINKS.md
+// and the README.md Free Plugins table (see mcp/test_plugin_links_parity.py).
 const std::array<PluginLinksComponent::Entry, 8> entries { {
-    { "Surge XT 1.3.4", "Full hybrid synth, 2,800+ patches", "Open source",
+    { "Surge XT 1.3.4", "Full hybrid synth, 2,800+ patches", "GPL-3.0-only",
       "https://surge-synthesizer.github.io/", true },
-    { "Vital", "Modern wavetable synth, spectral warping", "Open source",
+    { "Vital", "Modern wavetable synth, spectral warping", "GPL-3.0-only",
       "https://vital.audio/", true },
-    { "Dexed", "Yamaha DX7 FM emulation, loads DX7 sysex", "Open source",
+    { "Dexed", "Yamaha DX7 FM emulation, loads DX7 sysex", "GPL-3.0-only",
       "https://asb2m10.github.io/dexed/", true },
-    { "OB-Xd", "Oberheim-style analog poly synth", "Open source",
+    { "OB-Xd", "Oberheim-style analog poly synth", "GPL-3.0-only",
       "https://www.discodsp.com/obxd/", true },
-    { "Helm", "Clean poly synth, light on CPU", "Open source",
+    { "Helm", "Clean poly synth, light on CPU", "GPL-3.0-only",
       "https://tytel.org/helm/", true },
-    { "Odin 2", "24-voice wavetable/FM/subtractive", "Open source",
+    { "Odin 2", "24-voice wavetable/FM/subtractive", "GPL-3.0-only",
       "https://www.thewavewarden.com/odin2", true },
-    { "ChowKick", "Open-source kick synth (ChowDSP family)", "Open source",
+    { "ChowKick", "Open-source kick synth (ChowDSP family)", "BSD-3-Clause",
       "https://github.com/Chowdhury-DSP/ChowKick", true },
-    { "TAL-NoiseMaker", "Free workhorse synth", "Freeware",
+    { "TAL-NoiseMaker", "Free workhorse synth", "Freeware (not open source)",
       "https://tal-software.com/products/tal-noisemaker", false }
 } };
 
@@ -88,10 +91,10 @@ void PluginLinksComponent::paint (juce::Graphics& g)
         g.drawText (entries[i].description, 16, y + 22, 320, 16, juce::Justification::left);
 
         g.setColour (entries[i].openSource ? juce::Colour (0xff2f8f6b) : juce::Colour (0xff9a6a2f));
-        g.fillRoundedRectangle (static_cast<float> (getWidth() - 242), static_cast<float> (y + 5),
-                                84.0f, 18.0f, 4.0f);
+        g.fillRoundedRectangle (static_cast<float> (getWidth() - 328), static_cast<float> (y + 5),
+                                170.0f, 18.0f, 4.0f);
         g.setColour (juce::Colours::white);
-        g.drawText (entries[i].license, getWidth() - 242, y + 5, 84, 18,
+        g.drawText (entries[i].license, getWidth() - 328, y + 5, 170, 18,
                     juce::Justification::centred);
     }
 }

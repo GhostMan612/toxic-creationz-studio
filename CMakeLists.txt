@@ -1,5 +1,26 @@
 cmake_minimum_required(VERSION 3.22)
-project(AIDAW VERSION 0.1.0 LANGUAGES C CXX)
+
+# Version truth is the latest git tag (W-02): CMake used to say 0.1.0 while
+# the release tag was v2.3.0, so the EXE reported the wrong version. Derive
+# it from the tag at configure time; the fallback is the last released
+# version, never 0.1.0 again. `scripts/package-windows.ps1` writes the same
+# tag + commit SHA into VERSION.txt in the ZIP.
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} describe --tags --match "v[0-9]*" --abbrev=0
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        OUTPUT_VARIABLE TCS_GIT_TAG
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+endif()
+if(TCS_GIT_TAG MATCHES "^v[0-9]+\\.[0-9]+\\.[0-9]+$")
+    string(SUBSTRING ${TCS_GIT_TAG} 1 -1 TCS_VERSION)
+else()
+    set(TCS_VERSION "2.3.0")
+    message(STATUS "TCS: no git tag found, falling back to version ${TCS_VERSION}")
+endif()
+project(AIDAW VERSION ${TCS_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

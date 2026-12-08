@@ -366,7 +366,7 @@ With \*\*Gemini\*\* as Chief R\&D / Architect, \*\*LongCat 2.5 (Hermes)\*\* as C
 
 
 
-3\. \*\*License Boundary:\*\* Keep third-party AI workers, Python MCP servers, and any proprietary SDKs strictly out-of-process over localhost TCP (`127.0.0.1:9450`) so the C++ core remains cleanly AGPLv3/GPLv3-compliant during R\&D with a clean commercial upgrade path.
+3\. \*\*License Boundary (position, not a compliance claim — see `docs/LICENSE-ELECTION.md`):\*\* Keep third-party AI workers, Python MCP servers, and any proprietary SDKs strictly out-of-process over localhost TCP (`127.0.0.1:9450`). That boundary keeps the Python workers out of the linked C++ work; it does NOT satisfy AGPL/GPL conditions for the exe, whose copyleft exposure is the statically-linked JUCE 9.0.5 (AGPL-3.0-only OR commercial, pin `d60b7a7`) + Tracktion Engine (GPL-3.0-or-later OR commercial, pin `c629312`) + SoundTouch (LGPL-2.1-or-later). The per-component election is undecided pending D7 (Glenn's call); no commercial licence is recorded in the repo — do NOT assume one is held or not held. No "compliant" assertion may rest on this boundary alone.
 
 
 
