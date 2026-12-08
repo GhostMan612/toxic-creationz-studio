@@ -359,6 +359,14 @@ MainComponent::MainComponent()
         return currentEditFile;
     };
 
+    // Q-09: the RPC audit log (ipc-audit.log) lives under the studio root
+    // dir — the smoke scratch dir in --smoke-test, so smoke runs never
+    // write into the user's real Documents folder.
+    ipcServer.getAuditLogDirectoryCallback = [this]
+    {
+        return getStudioRootDir();
+    };
+
     waveformEditorComponent.onWaveformBounced = [this] (const juce::String& msg)
     {
         arrangementView.repaint();

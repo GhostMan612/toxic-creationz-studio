@@ -351,6 +351,9 @@ DawIpcServer::~DawIpcServer()
 void DawIpcServer::setEdit (te::Edit* newEdit)
 {
     edit = newEdit;
+    // Q-10: keep the socket-thread-visible mirror in step so the ping fast
+    // path can answer edit_loaded without touching the Edit pointer.
+    editLoaded.store (newEdit != nullptr, std::memory_order_release);
 }
 
 bool DawIpcServer::startListening (int listenPort, std::optional<Scope> sessionScopeOverride)
@@ -534,6 +537,25 @@ void DawIpcServer::handleClient (juce::StreamingSocket& client)
 
             if (rawJson.isNotEmpty())
             {
+                // Q-10: socket-thread ping — a health probe must answer even
+                // while the message thread is wedged in a render (Q-07), so
+                // a daw.ping frame never enters the queue. Anything else, or
+                // an unparsable frame, takes the normal path below. The
+                // audit line is appended here too (Q-09: every RPC logs
+                // one line); the append is mutex-guarded and bounded, and
+                // the socket thread is not the audio thread.
+                juce::var probe;
+                if (juce::JSON::parse (rawJson, probe).wasOk() && probe.isObject()
+                    && probe.getProperty ("method", "").toString() == "daw.ping")
+                {
+                    const auto pingResponse = buildPingResponse (probe.getProperty ("id", juce::var())) + "\n";
+                    appendAuditLogLine ("daw.ping", "{}", "ok");
+                    client.write (pingResponse.toRawUTF8(),
+                                  static_cast<int> (pingResponse.getNumBytesAsUTF8()));
+                    lastActivityMs = juce::Time::getMillisecondCounterHiRes();
+                    continue;
+                }
+
                 requestInFlight = true;
                 const auto responseJson = enqueueAndWaitForMessageThread (rawJson, *connectionScope) + "\n";
                 requestInFlight = false;
@@ -670,6 +692,9 @@ bool DawIpcServer::isReadOnlyIpcMethod (const juce::String& method)
         "ghost.get_state",
         "theory.get_catalog",
         "rpg.get_state",
+        // Q-10: the health probe is a pure read; the wrapper answers it
+        // before the scope check, and this entry documents it as read-only.
+        "daw.ping",
     };
 
     for (const auto* name : readOnlyMethods)
@@ -787,6 +812,37 @@ juce::String DawIpcServer::executeJsonRpcOnMessageThread (const juce::String& ra
 
 juce::String DawIpcServer::executeJsonRpcOnMessageThread (const juce::String& rawJson, Scope connectionScope)
 {
+    // Q-10: the ping fallback — a ping that reaches the message thread
+    // (in-process callers, e.g. the --smoke-test, which call the public
+    // overload directly) is answered here, before the edit gate. Socket
+    // clients take the fast path in handleClient and never reach this.
+    juce::var probe;
+    if (juce::JSON::parse (rawJson, probe).wasOk() && probe.isObject()
+        && probe.getProperty ("method", "").toString() == "daw.ping")
+    {
+        const auto response = buildPingResponse (probe.getProperty ("id", juce::var()));
+        appendAuditLogLine ("daw.ping", "{}", "ok");
+        return response;
+    }
+
+    const auto response = executeJsonRpcOnMessageThreadImpl (rawJson, connectionScope);
+
+    // Q-09: one audit line per RPC. The method/params are re-read from the
+    // frame (cheap parse, no Edit access); an unparsable frame logs as such.
+    juce::var parsed;
+    juce::String method;
+    juce::String summary;
+    if (juce::JSON::parse (rawJson, parsed).wasOk() && parsed.isObject())
+    {
+        method = parsed.getProperty ("method", "").toString();
+        summary = auditParamsSummary (parsed.getProperty ("params", juce::var()));
+    }
+    appendAuditLogLine (method.isNotEmpty() ? method : "(unparsable)", summary, auditOutcome (response));
+    return response;
+}
+
+juce::String DawIpcServer::executeJsonRpcOnMessageThreadImpl (const juce::String& rawJson, Scope connectionScope)
+{
     juce::var parsed;
 
     const auto parseRes = juce::JSON::parse (rawJson, parsed);
@@ -823,6 +879,105 @@ juce::String DawIpcServer::executeJsonRpcOnMessageThread (const juce::String& ra
     {
         return makeErrorResponse (id, -32603, "Internal RPC error");
     }
+}
+
+//==============================================================================
+// Q-09 / Q-10: RPC audit log + daw.ping
+//==============================================================================
+juce::String DawIpcServer::buildPingResponse (const juce::var& id)
+{
+    int pending = 0;
+    {
+        std::lock_guard<std::mutex> lock (queueMutex);
+        pending = static_cast<int> (pendingQueue.size());
+    }
+
+    // Q-10: the app version as the binary reports it
+    // (JUCE_APPLICATION_VERSION_STRING, currently 0.1.0 — see W-02);
+    // "unknown" when no app instance exists (never in the DAW itself).
+    // JUCE_APPLICATION_VERSION_STRING is NOT used here: it is defined only
+    // for the AIDAW target, and this file also compiles into tcs_core.
+    juce::String version = "unknown";
+    if (auto* app = juce::JUCEApplicationBase::getInstance())
+        version = app->getApplicationVersion();
+
+    auto* res = new juce::DynamicObject();
+    res->setProperty ("ok", true);
+    res->setProperty ("listening", isListening());
+    res->setProperty ("edit_loaded", editLoaded.load (std::memory_order_acquire));
+    res->setProperty ("pending_requests", pending);
+    res->setProperty ("version", version);
+    return makeResultResponse (id, juce::var (res));
+}
+
+juce::String DawIpcServer::auditParamsSummary (const juce::var& params)
+{
+    if (! params.isObject())
+        return juce::JSON::toString (params).substring (0, 128);
+
+    juce::StringArray parts;
+    if (auto* obj = params.getDynamicObject())
+    {
+        for (const auto& prop : obj->getProperties())
+        {
+            const auto key = prop.name.toString();
+            const auto lower = key.toLowerCase();
+            // Q-09: never log a secret-bearing value. The DAW side takes no
+            // API key today, but a future method (or a raw TCP caller) could
+            // pass one — redact by key name, not by method.
+            if (lower.contains ("key") || lower.contains ("token")
+                || lower.contains ("secret") || lower.contains ("password"))
+            {
+                parts.add (key + "=<redacted>");
+                continue;
+            }
+            auto value = juce::JSON::toString (prop.value);
+            if (value.length() > 64)
+                value = value.substring (0, 64) + "...";
+            parts.add (key + "=" + value);
+        }
+    }
+    return parts.joinIntoString (", ").substring (0, 512);
+}
+
+juce::String DawIpcServer::auditOutcome (const juce::String& responseJson)
+{
+    juce::var parsed;
+    if (juce::JSON::parse (responseJson, parsed).failed() || ! parsed.isObject())
+        return "unparsable";
+    if (auto* err = parsed.getProperty ("error", juce::var()).getDynamicObject())
+        return "error " + juce::String (static_cast<int> (err->getProperty ("code")));
+    return parsed.hasProperty ("result") ? "ok" : "unknown";
+}
+
+void DawIpcServer::appendAuditLogLine (const juce::String& method, const juce::String& paramsSummary,
+                                       const juce::String& outcome)
+{
+    if (! getAuditLogDirectoryCallback)
+        return;
+
+    const auto dir = getAuditLogDirectoryCallback();
+    if (dir == juce::File())
+        return;
+
+    std::lock_guard<std::mutex> lock (auditLogMutex);
+    dir.createDirectory();
+    const auto logFile = dir.getChildFile ("ipc-audit.log");
+
+    // Q-09: rotate at 1 MiB instead of growing unboundedly; the previous
+    // generation is kept as ipc-audit.log.1, older generations are dropped.
+    static constexpr juce::int64 maxAuditLogBytes = 1024 * 1024;
+    if (logFile.existsAsFile() && logFile.getSize() > maxAuditLogBytes)
+    {
+        const auto rotated = dir.getChildFile ("ipc-audit.log.1");
+        rotated.deleteFile();
+        logFile.moveFileTo (rotated);
+    }
+
+    const auto line = juce::Time::getCurrentTime().toISO8601 (true) + " " + method
+                    + (paramsSummary.isNotEmpty() ? " " + paramsSummary : juce::String())
+                    + " -> " + outcome + "\n";
+    logFile.appendText (line);
 }
 
 int DawIpcServer::getInsertIndexBeforeTerminalPlugins (te::AudioTrack& track)

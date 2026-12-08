@@ -9,6 +9,8 @@ import wave
 from pathlib import Path
 from typing import Any
 
+from tcs_audio_caps import check_audio_input_cap
+
 
 _NOTE_NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
 _MAJOR_PROFILE = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
@@ -132,6 +134,11 @@ def identify_clip(
     path = Path(wav_path)
     if not path.exists():
         raise FileNotFoundError(f"Audio file not found: {path}")
+
+    # F-10: refuse an over-cap input before _read_pcm reads the whole file
+    # into Python lists (a 2-hour WAV is gigabytes of float objects, and the
+    # per-sample loops below would then burn minutes on top of it).
+    check_audio_input_cap(path)
 
     samples, rate = _read_pcm(path)
     if not samples:

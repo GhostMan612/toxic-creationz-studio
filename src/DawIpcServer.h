@@ -99,6 +99,12 @@ public:
     // guard falls back to extension + project-file checks only.
     std::function<juce::File()> getProjectFileCallback;
 
+    // Q-09: append-only RPC audit log. MainComponent wires
+    // getAuditLogDirectoryCallback to the studio root dir (Documents/Toxic
+    // Creationz Studio, or the smoke-test scratch dir in --smoke-test);
+    // unset, the log is disabled and no file is created.
+    std::function<juce::File()> getAuditLogDirectoryCallback;
+
     // The GhostBrain owned by GhostTutorComponent. MainComponent wires it
     // here so ghost.ask / ghost.get_state use and report the same brain as
     // the in-app panel instead of a second Ollama client. Null until wired;
@@ -134,6 +140,11 @@ private:
 
     juce::String executeJsonRpcOnMessageThread (const juce::String& rawJson, Scope connectionScope);
 
+    // Q-09/Q-10: the pre-audit-rename implementation of the scoped overload
+    // above (parse, scope check, edit gate, dispatch). The wrapper answers
+    // daw.ping and appends the audit line around this call.
+    juce::String executeJsonRpcOnMessageThreadImpl (const juce::String& rawJson, Scope connectionScope);
+
     // Q-01/P-01: allowlist of RPC methods a read-only connection may call.
     // Conservative by design: anything not positively identified as a pure
     // read (no Edit mutation, no file write) is refused for read-only
@@ -143,6 +154,23 @@ private:
     juce::String dispatchMethod (const juce::var& id,
                                  const juce::String& method,
                                  const juce::var& params);
+
+    // Q-10: the ping payload, shared by the socket-thread fast path in
+    // handleClient and the message-thread fallback in
+    // executeJsonRpcOnMessageThread. Reads only atomics + the queue size;
+    // never touches the Edit, so it answers with no Edit loaded and while
+    // a render holds the message thread.
+    juce::String buildPingResponse (const juce::var& id);
+
+    // Q-09: one audit line per RPC (timestamp, method, params summary,
+    // outcome). Called on the message thread from
+    // executeJsonRpcOnMessageThread and on the socket thread from the
+    // daw.ping fast path in handleClient; the mutex serialises both.
+    // Rotates at 1 MiB (ipc-audit.log.1) instead of growing unboundedly.
+    void appendAuditLogLine (const juce::String& method, const juce::String& paramsSummary,
+                             const juce::String& outcome);
+    static juce::String auditParamsSummary (const juce::var& params);
+    static juce::String auditOutcome (const juce::String& responseJson);
 
     static int getInsertIndexBeforeTerminalPlugins (te::AudioTrack& track);
     static juce::String makeResultResponse (const juce::var& id, const juce::var& result);
@@ -177,6 +205,15 @@ private:
 
     std::mutex queueMutex;
     std::deque<PendingRpcRequest> pendingQueue;
+
+    // Q-09: serialises the audit-log appends (message thread + the
+    // socket-thread ping fast path).
+    std::mutex auditLogMutex;
+
+    // Q-10: atomic mirror of `edit != nullptr`, maintained in setEdit() so
+    // the socket-thread ping can answer edit_loaded without touching the
+    // Edit pointer (owned by the message thread).
+    std::atomic<bool> editLoaded { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DawIpcServer)
 };
