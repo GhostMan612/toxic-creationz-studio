@@ -6,6 +6,7 @@
 
 #include "HardwarePluginEditors.h"
 #include "PluginPresetManager.h"
+#include "StudioLookAndFeel.h"
 
 #include <algorithm>
 #include <array>
@@ -727,6 +728,16 @@ public:
         getConstrainer()->setMinimumOnscreenAmounts (0x10000, 50, 30, 50);
         setResizeLimits (240, 120, 4000, 4000);
 
+        // N-05: floating editors are top-level windows, not children of
+        // MainComponent, so MainComponent's LookAndFeel never reached
+        // them and faceplate knobs rendered with stock JUCE rotary. This
+        // window carries its own StudioLookAndFeel (mirroring the
+        // MainComponent pattern) and applies it before the editor is
+        // created so every knob is drawn with the custom arc/ticks.
+        // Deliberately not LookAndFeel::setDefaultLookAndFeel (global,
+        // lifetime-hostile).
+        setLookAndFeel (&lookAndFeel);
+
         recreateEditor();
 
         if (plugin.windowState != nullptr)
@@ -739,6 +750,7 @@ public:
     {
         updateStoredBounds = false;
         plugin.edit.flushPluginStateIfNeeded (plugin);
+        setLookAndFeel (nullptr);
         setEditor (nullptr);
     }
 
@@ -831,6 +843,9 @@ private:
 
     float getDesktopScaleFactor() const override { return juce::Desktop::getInstance().getGlobalScaleFactor(); }
 
+    // N-05: declared first — the LookAndFeel must outlive the editor
+    // and every child that uses it (MainComponent pattern).
+    StudioLookAndFeel lookAndFeel;
     std::unique_ptr<te::Plugin::EditorComponent> editor;
     te::Plugin& plugin;
     bool updateStoredBounds = false;

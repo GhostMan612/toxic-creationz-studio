@@ -3120,10 +3120,26 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         if (! priorWav.existsAsFile() || ! newWav.existsAsFile())
             return makeErrorResponse (id, -32602, "prior_wav / new_take_wav must exist");
 
-        const double punchSeconds = static_cast<double> (params.getProperty ("punch_seconds", 0.0));
         const double xfadeMs = juce::jlimit (5.0, 100.0,
             static_cast<double> (params.getProperty ("crossfade_ms", 15.0)));
-        RecordingManager::configurePunchAndRoll (3.0, xfadeMs);
+        // N-04 (option b): the pre-roll statics were write-only — the
+        // handler hardcoded 3.0 s and never read a `pre_roll_seconds`
+        // param, so the walkthrough's {"pre_roll_seconds": 2.0} example
+        // silently fell through to punch_seconds = 0.0 and failed, and a
+        // menu preset ("1 s pre-roll") had no effect on the next punch.
+        // The param now wins when present; else `punch_seconds` (legacy);
+        // else the configured default from the in-app menu presets. The
+        // resolved value is stored back via configurePunchAndRoll so the
+        // statics are the live defaults, and echoed in the result.
+        double preRollSeconds;
+        if (params.hasProperty ("pre_roll_seconds"))
+            preRollSeconds = static_cast<double> (params.getProperty ("pre_roll_seconds", 3.0));
+        else if (params.hasProperty ("punch_seconds"))
+            preRollSeconds = static_cast<double> (params.getProperty ("punch_seconds", 0.0));
+        else
+            preRollSeconds = RecordingManager::getPunchPreRollSeconds();
+        RecordingManager::configurePunchAndRoll (preRollSeconds, xfadeMs);
+        const double punchSeconds = RecordingManager::getPunchPreRollSeconds();
 
         juce::File outWav;
         const juce::String rawOut = params.getProperty ("output_path", "").toString().trim();
@@ -3151,6 +3167,7 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         res->setProperty ("output_file", result.getFullPathName());
         res->setProperty ("track_index", trackIdx);
         res->setProperty ("punch_seconds", punchSeconds);
+        res->setProperty ("pre_roll_seconds", punchSeconds);
         res->setProperty ("crossfade_ms", xfadeMs);
         return makeResultResponse (id, juce::var (res));
     }

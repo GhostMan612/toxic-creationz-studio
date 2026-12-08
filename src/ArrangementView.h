@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace te = tracktion::engine;
 
@@ -119,7 +120,16 @@ private:
         std::array<float, 96> peaks {};
     };
 
-    const WaveformSummary* getOrBuildWaveformSummary (const juce::File& file);
+    // C-01: paint() must never decode audio. The waveform peaks are
+    // built on the shared render pool (see requestWaveformSummary) and
+    // swapped into the cache on the message thread; paint() only ever
+    // does a cache lookup by path — no file open, no existsAsFile(), no
+    // mod-time syscall. The mod time is checked at build time and stored
+    // with the entry, as before; an in-session external edit to the same
+    // path refreshes on the next setEdit().
+    const WaveformSummary* getCachedWaveformSummary (const juce::File& file);
+    void requestWaveformSummary (const juce::File& file);
+    static bool buildWaveformSummary (const juce::File& file, WaveformSummary& summary);
 
     te::Edit* edit = nullptr;
     RecordingManager* recordingManager = nullptr;
@@ -140,6 +150,11 @@ private:
     double origClipStartBeat = 0.0;
     double origClipEndBeat = 0.0;
     std::map<juce::String, WaveformSummary> waveformCache;
+    // C-01: paths with a render-pool build already in flight (paint
+    // must not queue a second job for the same file), and the
+    // generation that invalidates stale pool results on setEdit().
+    std::set<juce::String> pendingWaveformBuilds;
+    int waveformGeneration = 0;
 
     juce::ScrollBar horizontalScrollBar { false };
     juce::ScrollBar verticalScrollBar   { true };

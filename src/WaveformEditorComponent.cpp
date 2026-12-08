@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 namespace
@@ -321,6 +322,21 @@ static void buildWaveformSummary (const juce::File& sourceFile, WaveformSummary&
     }
 }
 
+// C-02: the footer line is composed once per summary swap-in (and
+// cleared with it), never per paint. Runs on the message thread only.
+void WaveformEditorComponent::rebuildMetaText()
+{
+    auto* clip = resolveWaveClip();
+    if (clip == nullptr || cachedFile == juce::File())
+    {
+        metaText.clear();
+        return;
+    }
+    metaText = clip->getName() + "  |  File: " + cachedFile.getFileName()
+             + "  |  " + juce::String (cachedSampleRate, 0) + " Hz, "
+             + juce::String (cachedChannels) + " ch";
+}
+
 void WaveformEditorComponent::reloadWaveformSummary()
 {
     const int generation = ++summaryGeneration;
@@ -338,6 +354,7 @@ void WaveformEditorComponent::reloadWaveformSummary()
         cachedTotalSamples = 0;
         cachedChannels = 0;
         cachedFile = juce::File();
+        rebuildMetaText();
         return;
     }
 
@@ -371,6 +388,7 @@ void WaveformEditorComponent::reloadWaveformSummary()
                 safeThis->cachedSampleRate = summary->sampleRate;
                 safeThis->cachedTotalSamples = summary->totalSamples;
                 safeThis->cachedChannels = summary->channels;
+                safeThis->rebuildMetaText();
                 safeThis->repaint();
             });
 
@@ -396,7 +414,8 @@ static juce::File renderBounceTakeFile (const juce::File& srcFile,
                                         double normEnd,
                                         const juce::File& takesDirectory,
                                         std::atomic<float>& progress,
-                                        const std::atomic<bool>& cancelRequested)
+                                        const std::atomic<bool>& cancelRequested,
+                                        juce::String* outError = nullptr)
 {
     auto cancelled = [&cancelRequested]
     {
@@ -410,6 +429,29 @@ static juce::File renderBounceTakeFile (const juce::File& srcFile,
 
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
         return juce::File();
+
+    // C-06: the whole file used to be loaded into RAM in one allocation
+    // with no size sanity check (and an int64 -> int narrowing cast).
+    // Reject before allocating: bad length, absurd channel count, a
+    // length that does not fit in an int, or a float buffer over the
+    // cap. The cap (512 MiB ~= 30 min stereo 48 kHz float) is
+    // PROVISIONAL — the audit suggests it, Glenn has not pinned it; do
+    // not present it as final. Rejection returns an empty File, the
+    // same as every other failure path — no partial take, no undo entry
+    // — and the reason travels back via outError to the status path.
+    constexpr juce::int64 kMaxBounceBytes = 512LL * 1024LL * 1024LL;
+    if (reader->lengthInSamples > std::numeric_limits<int>::max()
+        || reader->numChannels <= 0 || reader->numChannels > 32)
+        return juce::File();
+    const juce::int64 byteSize = reader->lengthInSamples
+                               * static_cast<juce::int64> (reader->numChannels)
+                               * static_cast<juce::int64> (sizeof (float));
+    if (byteSize > kMaxBounceBytes)
+    {
+        if (outError != nullptr)
+            *outError = "file too large to bounce (over the 512 MiB provisional cap)";
+        return juce::File();
+    }
 
     const int totalSamples = static_cast<int> (reader->lengthInSamples);
     const int numChannels  = static_cast<int> (reader->numChannels);
@@ -685,7 +727,8 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
                                                     double normEnd,
                                                     const juce::File& takesDirectory,
                                                     juce::File* outBouncedFile,
-                                                    const MixdownExporter::RenderOptions& options)
+                                                    const MixdownExporter::RenderOptions& options,
+                                                    juce::String* outErrorMessage)
 {
     te::WaveAudioClip* targetClip = nullptr;
 
@@ -723,11 +766,13 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
     std::atomic<bool> cancelRequested { false };
 
     juce::File bouncedFile;
+    juce::String bounceError;
     MixdownExporter::LambdaJob job ("Bounce clip take",
         [&]
         {
             bouncedFile = renderBounceTakeFile (srcFile, op, normStart, normEnd,
-                                                takesDirectory, progress, cancelRequested);
+                                                takesDirectory, progress, cancelRequested,
+                                                &bounceError);
             return juce::ThreadPoolJob::jobHasFinished;
         });
 
@@ -742,6 +787,11 @@ bool WaveformEditorComponent::applyBounceToTakeDsp (te::Edit& edit,
 
     if (outcome != MixdownExporter::RenderOutcome::succeeded || bouncedFile == juce::File())
     {
+        // C-06: surface the oversize rejection (the only failure that
+        // sets bounceError) to the caller so the UI can say why instead
+        // of failing silently.
+        if (outErrorMessage != nullptr && bounceError.isNotEmpty())
+            *outErrorMessage = bounceError;
         // Diagnostic (recon6 round 3): the WO-008 smoke block only reports
         // "returned false" — the outcome enum is what distinguishes a
         // refused render (editedDuringRender) from a worker failure
@@ -824,6 +874,7 @@ void WaveformEditorComponent::triggerOperation (DspOperation op)
                                   : getDefaultTakesDirectory (juce::File());
 
     juce::File bouncedFile;
+    juce::String bounceError;
 
     // Audit A-m3: the bounce runs on the render pool with a modal progress
     // window, so the UI stays live and the user can cancel; a cancelled
@@ -835,7 +886,7 @@ void WaveformEditorComponent::triggerOperation (DspOperation op)
     options.onProgress = progressWindow.makeProgressCallback();
 
     const bool bounced = applyBounceToTakeDsp (*edit, targetClipID, op, selStartNorm, selEndNorm,
-                                               takesDir, &bouncedFile, options);
+                                               takesDir, &bouncedFile, options, &bounceError);
     progressWindow.dismiss();
 
     if (bounced)
@@ -845,6 +896,12 @@ void WaveformEditorComponent::triggerOperation (DspOperation op)
 
         if (onWaveformBounced)
             onWaveformBounced ("Bounced take: " + bouncedFile.getFileName());
+    }
+    else if (onWaveformBounced && bounceError.isNotEmpty())
+    {
+        // C-06: the oversize rejection (and only it) carries a reason —
+        // surface it on the status path instead of failing silently.
+        onWaveformBounced ("Bounce failed: " + bounceError);
     }
 }
 
@@ -933,7 +990,10 @@ void WaveformEditorComponent::mouseDrag (const juce::MouseEvent& e)
 
     selStartNorm = std::min (dragAnchorNorm, curr);
     selEndNorm   = std::max (dragAnchorNorm, curr);
-    repaint();
+    // C-02: a drag only moves the selection inside the waveform area —
+    // repaint that region, not the whole editor (title bar, buttons,
+    // footer text are untouched by the drag).
+    repaint (getWaveformBounds());
 }
 
 void WaveformEditorComponent::resized()
@@ -1057,10 +1117,8 @@ void WaveformEditorComponent::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xffe2e8f0));
     g.setFont (juce::Font (juce::FontOptions (11.0f)));
 
-    const juce::String metaText = clip->getName() + "  |  File: " + cachedFile.getFileName()
-                                  + "  |  " + juce::String (cachedSampleRate, 0) + " Hz, "
-                                  + juce::String (cachedChannels) + " ch";
-
+    // C-02: precomputed by rebuildMetaText() per summary swap-in;
+    // paint() only draws the stored string.
     g.drawText (metaText, wb.reduced (8, 4).removeFromTop (16).toFloat(), juce::Justification::centredLeft);
 
     g.setColour (juce::Colour (0xff334155));

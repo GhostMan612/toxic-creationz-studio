@@ -959,7 +959,8 @@ public:
         const float baseDelay = 0.005f * sr;
         const float wowDepth = wow * 0.0045f * sr;
         const float flutterDepth = flutter * 0.0012f * sr;
-        float outPeak = 0.0f;
+        float outPeakL = 0.0f;
+        float outPeakR = 0.0f;
 
         for (int i = 0; i < n; ++i)
         {
@@ -1006,13 +1007,18 @@ public:
 
             const float outL = inL * (1.0f - mix) + wetL * mix;
             const float outR = inR * (1.0f - mix) + wetR * mix;
-            outPeak = std::max (outPeak, std::max (std::abs (outL), std::abs (outR)));
+            // M-03: track per-channel peaks — the editor used to draw a
+            // fabricated second needle (R = L - 0.5 dB) from one mono peak.
+            outPeakL = std::max (outPeakL, std::abs (outL));
+            outPeakR = std::max (outPeakR, std::abs (outR));
             buf->setSample (0, base + i, outL);
             buf->setSample (1, base + i, outR);
         }
 
-        currentLevelDb.store (juce::jlimit (-60.0f, 0.0f,
-            juce::Decibels::gainToDecibels (std::max (1.0e-5f, outPeak))));
+        currentLevelDbL.store (juce::jlimit (-60.0f, 0.0f,
+            juce::Decibels::gainToDecibels (std::max (1.0e-5f, outPeakL))));
+        currentLevelDbR.store (juce::jlimit (-60.0f, 0.0f,
+            juce::Decibels::gainToDecibels (std::max (1.0e-5f, outPeakR))));
         if (hasCvCh)
             buf->clear (2, base, n);
     }
@@ -1022,8 +1028,11 @@ public:
     void setFlutter (float f) noexcept { flutterValue = juce::jlimit (0.0f, 1.0f, f); flutterParam->updateFromAttachedValue(); }
     void setMix (float m) noexcept     { mixValue = juce::jlimit (0.0f, 1.0f, m); mixParam->updateFromAttachedValue(); }
 
-    /** Peak output level in dBFS, polled by the bespoke VU faceplate. */
-    std::atomic<float> currentLevelDb { -60.0f };
+    /** Per-channel peak output level in dBFS, polled by the bespoke VU
+        faceplate (M-03: real stereo — was one mono peak with a
+        fabricated second needle). */
+    std::atomic<float> currentLevelDbL { -60.0f };
+    std::atomic<float> currentLevelDbR { -60.0f };
 
     void restorePluginStateFromValueTree (const juce::ValueTree& v) override
     {
