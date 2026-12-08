@@ -163,6 +163,16 @@ Corrections vs v1: **C1 OVERCORRECTED in v1.1** — Pack 6 now labels both as GP
 
 Lens: DELTA TRACK, not a full re-audit.
 
+## v1.2 (7 Dec 2026) — Patched
+
+- `oss_licensing_compliance_sbom_complete_masterbook_v1_2.pdf` — OSS Licensing, Commercial Compliance & SBOM Governance Complete 10-Pack Masterbook (v1.2 Patched), 12 pp A4, same page count as v1.1. PDF swapped; the v1.1 file is removed (one version of the book in docs/handbooks/, per the QA v1.0→v1.1→v1.2 pattern).
+
+Exactly one content change site, plus whitespace reflow: **SDXL row ADDED (Pack 3)** — SDXL / Stability CL: sd_xl_base_1.0 Open RAIL++-M; sdxl-turbo Stability AI CL (free < $1M/yr); Conditional — verify revenue tier; pin weight URL + SHA-256 in ML-BOM.
+
+**C1 STILL WRONG in v1.2** — Pack 6 still reads "Dual-licensed frameworks (JUCE/Tracktion GPLv3 vs. Commercial)" and "Frameworks like JUCE or Tracktion Engine offer GPLv3 (not AGPLv3—no SaaS network-use trigger)". JUCE 9.0.5 is AGPL-3.0-only — the "not AGPLv3" wording is still wrong for JUCE. **C3 STILL WRONG** — Pack 9 still reads `scanners: "license"` + `severity: "HIGH,CRITICAL"`. The v1.1 README errata above ("C1 OVERCORRECTED in v1.1", C3) stays verbatim as the mitigation until a Drive rebuild actually fixes C1 + C3. Re-placed 8 Dec 2026 on Glenn's expanded "place everything" call, errata kept — do not cite v1.2 as the fix.
+
+Lens: DELTA TRACK, not a full re-audit — one content change site; everything else text-identical to v1.1.
+
 ## MCP Tool Bridges & Multi-Agent Complete 10-Pack Masterbook
 
 - `mcp_tool_bridges_multiagent_complete_masterbook_3_5mtm.pdf` — MCP Tool Bridges & Multi-Agent Complete 10-Pack Masterbook, all 10 packs, 12 pp A4 (Pack 10 first in file order, then Packs 1–9). Packs: 1 MCP Transports (2026); 2 Tools, Resources & Schemas; 3 Localhost Security; 4 Studio REST/MCP Bridges; 5 Multi-Agent Orchestration; 6 Context & Compaction; 7 Timeouts & Process Groups; 8 Injection & Sandboxing; 9 Inspector & Contract CI; 10 Gallery, Decoder & Index (4 blueprints, 22-row decoder, 4 agent prompts, 10 Golden Rules). Names its protocol version — **2026-07-28** (verified real). Real Title/Subject metadata; Author Gemini; no publication date.
