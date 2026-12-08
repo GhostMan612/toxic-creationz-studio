@@ -214,3 +214,17 @@ Corrections, verified in the book: v1.1 vs v1.0 — SDK pin >=2.3.0 (fixes CVE-2
 Decisions for Glenn: LAN Web Companion go/no-go (placement is not the build); D4 75-tool consolidation; D6 SDK v2 pin (Python side).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/typescript-mcp-master-handbook-notes.md` on Phoenix's side.
+
+# Media Processing & FFmpeg Cheat Sheets (4-Pack) (Dec 2026)
+
+Reference set placed 8 Dec 2026 on Glenn's "place them all" call. Keep in repo so any agent working the DAW can read the same source.
+
+- `media_ffmpeg_complete_masterbook_v1_1.pdf` — Media Processing & FFmpeg Cheat Sheets (4-Pack), all 4 packs combined v1.1, 9 pp (FFmpeg Core Pipeline, Containers & Codecs; Audio Processing, Loudness, ID3 Tags & Cover Art; Video Filters, filter_complex, GPU Accel & HLS; Visual FFmpeg Pipeline Gallery & Master Index)
+
+Fit here — LIGHT. Zero FFmpeg hits in src/, scripts/, mcp/, CMakeLists.txt — TCS does not shell out to FFmpeg anywhere. The book's value here is Pack 2 loudness as a reference for the export/normalize surface (loudnorm=I=-14:TP=-1.5:LRA=11; Whisper WAV prep -vn -ac 1 -ar 16000 -c:a pcm_s16le) and the Pack 4 decoder rows for media bugs. TCS's own loudness code pins -14.0 LUFS (src/GameForgeComponent.cpp:193,210; src/MixerComponent.cpp:1129 "Streaming -14 LUFS").
+
+Corrections — STANDING TENSION, not resolved: the book's streaming recipe pins −14 LUFS / −1.5 dBTP, and its v1.1 glossary pins "−1.5 dBTP game/streaming target; −1.0 dBFS hard PCM ceiling". The placed Tracktion book pins −1.0 dBTP streaming (−14 LUFS / −1.0 dBTP streaming, −16 / −1.5 game SFX/VO — README:25). The two books disagree on the streaming true-peak target and Glenn has not reconciled them; do not silently adopt the FFmpeg −1.5 dBTP as the TCS streaming target. v1.1 vs v1.0 is one loudness-glossary rewording (BS.1770 citation added) plus table reflow; nothing else changed.
+
+Decisions for Glenn: the streaming dBTP pin (−1.0 vs −1.5) — still open; do not decide it in a PR body.
+
+Working notes (tuned to this repo): `~/workspace/research_notes/media-ffmpeg-master-handbook-notes.md` on Phoenix's side.
