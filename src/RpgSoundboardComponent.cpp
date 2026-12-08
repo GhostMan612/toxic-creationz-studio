@@ -215,7 +215,10 @@ void RpgSoundboardComponent::triggerPad (int pad, const juce::String& sfxName)
 
 void RpgSoundboardComponent::setBiome (const juce::String& biome)
 {
-    activeBiome = RpgSoundboardPlugin::parseBiome (biome);
+    // P-20: parseBiome() returns -1 for an unknown name; keep the UI index
+    // in range (the RPC handler rejects unknown names before this is called
+    // with one, and the buttons only ever pass valid names).
+    activeBiome = juce::jmax (0, RpgSoundboardPlugin::parseBiome (biome));
     if (onAction == nullptr)
         return;
     onAction ("rpg.set_scene", paramsJson ({
