@@ -52,10 +52,24 @@ Copy-Item "README.md" (Join-Path $StageDir "README.md")
 Copy-Item "docs\GHOST_KNOWLEDGE.md" (Join-Path $StageDir "GHOST_KNOWLEDGE.md")
 Copy-Item "docs\PLUGIN_LINKS.md" (Join-Path $StageDir "PLUGIN_LINKS.md")
 
+# VERSION.txt (W-02): the tag is the source of truth for the version; the
+# EXE's file version follows the CMake version, derived from the same tag.
+# No LICENSE.txt is staged: the repo has no licence (D7, Glenn's call) and
+# no licence file may be invented for the package.
+$VersionTag = (git describe --tags --match "v*" --abbrev=0 2>$null)
+if ($LASTEXITCODE -ne 0 -or -not $VersionTag) { $VersionTag = "dev" }
+$CommitSha = (git rev-parse HEAD 2>$null)
+if ($LASTEXITCODE -ne 0 -or -not $CommitSha) { $CommitSha = "unknown" }
+@(
+    "Toxic Creationz Studio"
+    "version: $VersionTag"
+    "commit: $CommitSha"
+) | Set-Content -Path (Join-Path $StageDir "VERSION.txt") -Encoding utf8
+
 Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -Force
 
 # Validate the zip against the same gate the brief records for the manual
-# check (audit D9): exactly the 12 expected files, no more and no fewer, and
+# check (audit D9): exactly the 13 expected files, no more and no fewer, and
 # every packaged file's SHA-256 must match its source. Entry names in the zip
 # use forward slashes; directory entries (empty Name) are not files.
 $ExpectedFiles = [ordered]@{
@@ -71,6 +85,7 @@ $ExpectedFiles = [ordered]@{
     "README.md"                    = "README.md"
     "GHOST_KNOWLEDGE.md"           = "docs\GHOST_KNOWLEDGE.md"
     "PLUGIN_LINKS.md"              = "docs\PLUGIN_LINKS.md"
+    "VERSION.txt"                  = (Join-Path $StageDir "VERSION.txt")
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -108,6 +123,23 @@ try {
     $Archive.Dispose()
 }
 
-Write-Host "[PACKAGE] Validated $ZipPath (12 files, all SHA-256 hashes match sources)" -ForegroundColor Green
+Write-Host "[PACKAGE] Validated $ZipPath (13 files, all SHA-256 hashes match sources)" -ForegroundColor Green
+
+# SHA256SUMS.txt (W-04): one line per release artifact, `sha256sum` format,
+# written alongside the ZIP (not inside it) so a user can verify a download
+# with `sha256sum -c SHA256SUMS.txt`. Covers the ZIP and the SBOM when it
+# is present; the release workflow publishes it with the release (W-03's
+# draft already includes publishing it).
+$ChecksumLines = @()
+$ZipHash = (Get-FileHash -Algorithm SHA256 -Path $ZipPath).Hash.ToLowerInvariant()
+$ChecksumLines += "$ZipHash  ToxicCreationzStudio-win64.zip"
+$SbomPath = "sbom.cdx.json"
+if (Test-Path $SbomPath) {
+    $SbomHash = (Get-FileHash -Algorithm SHA256 -Path $SbomPath).Hash.ToLowerInvariant()
+    $ChecksumLines += "$SbomHash  sbom.cdx.json"
+}
+$ChecksumPath = Join-Path $OutputDir "SHA256SUMS.txt"
+$ChecksumLines | Set-Content -Path $ChecksumPath -Encoding ascii
 
 Write-Host "[PACKAGE] Created $ZipPath ($((Get-Item $ZipPath).Length) bytes)" -ForegroundColor Green
+Write-Host "[PACKAGE] Wrote $ChecksumPath ($($ChecksumLines.Count) checksums)" -ForegroundColor Green

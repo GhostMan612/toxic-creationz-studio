@@ -76,18 +76,19 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 
 The **Get More Plugins** button in the studio header opens a curated list of
 free and open-source VST3 plugins. Links open only on tap in your own browser —
-the app never downloads or runs installers.
+the app never downloads or runs installers. Links only — no plugin binaries are
+bundled or distributed by TCS.
 
 | Name | What it is | License | Official URL |
 |---|---|---|---|
-| Surge XT 1.3.4 | Full hybrid synth, 2,800+ patches | Open source | https://surge-synthesizer.github.io/ |
-| Vital | Modern wavetable synth, spectral warping | Open source | https://vital.audio/ |
-| Dexed | Yamaha DX7 FM emulation, loads DX7 sysex | Open source | https://asb2m10.github.io/dexed/ |
-| OB-Xd | Oberheim-style analog poly synth | Open source | https://www.discodsp.com/obxd/ |
-| Helm | Clean poly synth, light on CPU | Open source | https://tytel.org/helm/ |
-| Odin 2 | 24-voice wavetable/FM/subtractive | Open source | https://www.thewavewarden.com/odin2 |
-| ChowKick | Open-source kick synth (ChowDSP family) | Open source | https://github.com/Chowdhury-DSP/ChowKick |
-| TAL-NoiseMaker | Free workhorse synth | Freeware | https://tal-software.com/products/tal-noisemaker |
+| Surge XT 1.3.4 | Full hybrid synth, 2,800+ patches | GPL-3.0-only | https://surge-synthesizer.github.io/ |
+| Vital | Modern wavetable synth, spectral warping | GPL-3.0-only | https://vital.audio/ |
+| Dexed | Yamaha DX7 FM emulation, loads DX7 sysex | GPL-3.0-only | https://asb2m10.github.io/dexed/ |
+| OB-Xd | Oberheim-style analog poly synth | GPL-3.0-only | https://www.discodsp.com/obxd/ |
+| Helm | Clean poly synth, light on CPU | GPL-3.0-only | https://tytel.org/helm/ |
+| Odin 2 | 24-voice wavetable/FM/subtractive | GPL-3.0-only | https://www.thewavewarden.com/odin2 |
+| ChowKick | Open-source kick synth (ChowDSP family) | BSD-3-Clause | https://github.com/Chowdhury-DSP/ChowKick |
+| TAL-NoiseMaker | Free workhorse synth | Freeware (not open source) | https://tal-software.com/products/tal-noisemaker |
 
 Full reference also lives in [docs/PLUGIN_LINKS.md](docs/PLUGIN_LINKS.md).
 

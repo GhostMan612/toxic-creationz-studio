@@ -33,10 +33,11 @@ the release notes are the record.
       asserted. **This step runs on Glenn's Windows machine against the real
       release zip — it cannot run on this VM (no Windows toolchain, no exe).**
 - [ ] Zip validation passes (the D9 gate inside `package-windows.ps1`): exactly
-      the 12 expected files, every packaged file's SHA-256 matches its source.
-- [ ] `SHA256SUMS.txt` published alongside the zip (release.yml does this when
-      it lands; until then, compute and attach it by hand — never paste a hash
-      into the notes body only).
+      the 13 expected files (12 + `VERSION.txt`), every packaged file's SHA-256
+      matches its source.
+- [ ] `SHA256SUMS.txt` emitted alongside the zip by `package-windows.ps1`
+      (W-04) and published with the release (release.yml does the publishing
+      when it lands).
 
 ## Publishing
 
