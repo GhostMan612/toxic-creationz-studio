@@ -200,3 +200,17 @@ Corrections, verified in code and in the book: v1.1 vs v1.0 is exactly one chang
 Decisions for Glenn: TC-16 Godot/game-audio export domain book — commission or not (the 4-pack does not cover it).
 
 Working notes (tuned to this repo): `~/workspace/research_notes/godot-4-master-handbook-notes.md` on Phoenix's side.
+
+# TypeScript MCP Servers, Zod Schemas & Local Tool Bridges Complete 10-Pack Masterbook (Dec 2026)
+
+Reference set placed 8 Dec 2026 on Glenn's "place them all" call. Keep in repo so any agent working the DAW can read the same source.
+
+- `typescript_mcp_complete_masterbook_v1_1.pdf` — TypeScript MCP Servers, Zod Schemas & Local Tool Bridges Complete 10-Pack Masterbook v1.1, all 10 packs, 12 pp (MCP TS SDK v2 Core; Zod 4.6 Tool Contracts; Streamable HTTP & 403; Resources & Path Jailing; Safe Subprocess Bridges; REST / Ollama Adapters; TS MCP Clients & Hosts; ESM Packaging & Logs; Vitest & Security CI; Gallery, Decoder & Index). Names its protocol version — 2026-07-28 (verified real).
+
+Fit here — the companion-side reference, not the current server's. TCS's own server is Python FastMCP (mcp/daw_mcp_server.py, stdio → DAW IPC 127.0.0.1:9450); this book is TypeScript. Its landing surface is the LAN Web Companion (WO-040+ candidate): Pack 3's streamable-http + DNS-rebinding 403 is the shape of the TCS audio bridge (DAW IPC 9450 → MCP → REST); Pack 6's REST/Ollama adapters map to mcp/llm_router.py; Pack 5's process-group kill (spawn(shell: false), detached: true, process.kill(-pid)) is the same shape as MCP Tool Bridges Pack 7 — TCS's Demucs worker still reaps only the direct child. The companion itself is still decision-gated — docs/LAN_COMPANION_SECURITY_GATE.md is a GATE, not a build plan (loopback half PASS, LAN half FAIL: no LAN listener, no opt-in flag, no SSRF allowlist on llm_router.py:99, no path jail in mcp/). Placement does not authorize the build.
+
+Corrections, verified in the book: v1.1 vs v1.0 — SDK pin >=2.3.0 (fixes CVE-2026-111770, CVSS 7.7 in v2.0–2.2; 2.4.0 current); the Node HTTP adapter is now toNodeHandler(createMcpHandler(...)) — v1.0's bare createMcpHandler is not a Node handler; the DNS-rebinding defense is now an exact URL hostname check — v1.0's startsWith("http://127.0.0.1") origin check is bypassable, do not copy it. Pack 6's auth header is now [process.env.LOCAL_AUTH_HDR ?? "X-Vault-API-Key"]. The book's 5–15 tool ceiling vs TCS's 75 FastMCP tools stands (same D4 as the MCP Tool Bridges book).
+
+Decisions for Glenn: LAN Web Companion go/no-go (placement is not the build); D4 75-tool consolidation; D6 SDK v2 pin (Python side).
+
+Working notes (tuned to this repo): `~/workspace/research_notes/typescript-mcp-master-handbook-notes.md` on Phoenix's side.
