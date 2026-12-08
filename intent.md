@@ -21,7 +21,8 @@ self-improving repo** (Glenn, 8 Dec 2026 ~02:00 CST). Concretely:
   any agent starts from truth, not from re-deriving it.
 - **Self-healing:** the audit → reconcile → merge → spec loop. Audits
   find; reconciliation batches fix what is buildable from this VM
-  (Wave 1: PRs #44–#50, all merged); what cannot be built is specced
+  (Wave 1: PRs #44–#50, all merged; Waves 2–3: PRs #61, #63–#73,
+  all merged 8 Dec 2026); what cannot be built is specced
   for the laptop or for Glenn, never silently dropped.
 - **Self-teaching:** every repair lands with its evidence trail in
   the reconciliation log (`~/workspace/toxic-creationz-reconciliation-2026-12-06.md`)
@@ -43,26 +44,27 @@ are the acceptance authority for C++, and the Python suite is the
 acceptance authority for `mcp/` — with the laptop/device legs
 owning what this VM cannot run.
 
-## Where the product stands (verified live 8 Dec 2026 ~02:10 CST)
+## Where the product stands (verified live 8 Dec 2026 ~07:10 CST)
 
-- Main: `5d679c19` — "docs(handbooks): place Godot 4 Cheat Sheets
-  (4-Pack) v1.1 (#55)", squash-merged 8 Dec 2026 ~02:12 CST. Main
-  CI was still running on the new head at the time this file was
-  written; the previous head `59b5e1f` was all green. Python suite:
-  **162 tests OK** (baseline).
-- WO-001–WO-039 merged; tag `v2.3.0`. 14 handbook sets on main
+- Main: `458406f` — "fix(w3-oboe): O-M1 link closure, O-M3 storage
+  root, O-M5 file-path commit, O-m3 16KB, O-M8 dropped-plugin
+  report, O-M4 streamed test + port-doc fixes (#72)",
+  squash-merged 8 Dec 2026 ~07:04 CST. CI was green on the PR head
+  before merge (all 3 legs). Python suite:
+  **202 tests OK** (last verified on the #72 pre-merge tree).
+- WO-001–WO-039 merged; tag `v2.3.0`. 16 handbook sets on main
   (Windows Packaging, TCS Tracktion, C++/JUCE Expanded, Performance
   Profiling, MCP Servers, Android Audio/Oboe/Whisper, Python API,
   Git/CI-CD, Testing/QA v1.2, C++/JUCE Audio, OSS Licensing/SBOM
-  v1.1, MCP Tool Bridges & Multi-Agent, On-Device AI & Local LLMs,
-  Godot 4).
-- Open PRs: **#53** state handoff MERGED 8 Dec 2026 as `97bf8eff`
-  — `docs/state/` is on main now. **#54** JUCE splash screen
-  (draft). **#56–#58** handbook placements (drafts: TypeScript MCP
-  v1.1, Media/FFmpeg v1.1, OSS Licensing v1.2). This PR (#59) is the
-  cognitive root itself.
-- 0 open issues (7 Dec 2026 check-in). `docs/qa/runs/` empty — no
-  QA run attests main yet.
+  v1.2, MCP Tool Bridges & Multi-Agent, On-Device AI & Local LLMs,
+  Godot 4, TypeScript MCP v1.1, Media/FFmpeg v1.1).
+- Open PRs: **none** (verified live 8 Dec ~07:10 CST). The
+  #53–#73 queue is fully merged (handbooks #55–#58, cognitive
+  root #59, REPO_STATE #60, UVR5 Phase A #62, Wave 2/3 batches
+  #61, #63–#68, #70–#73, splash #54).
+- 0 open issues (verified live 8 Dec ~07:10 CST).
+  `docs/qa/README.md` exists on main; `docs/qa/runs/` holds no
+  records yet — no QA run attests main.
 
 ## Locked decisions
 
@@ -108,26 +110,25 @@ The Dec-4 audit program found **~247 findings across 11 lenses**
 (NOT RECONCILED). Wave 1 closed its buildable core (PRs #44–#50
 merged). What remains:
 
-- **Wave 2 (to spawn as Wave 1 landed — not yet spawned):**
-  B-PYHARD-B, B-PYHARD-C, B-DSP-A, B-DSP-B, plus B-M1 (OOP VST
-  scan adopt) and D15 (per-run JSON) which need batch slots.
-  B-808 is REMOVED from Wave 2 per the WO-040+ mandate.
-- **Wave 3 (after Wave 2):** B-FACEPLATE, B-GOLDENS-A, B-GOLDENS-B,
-  B-LICENSING, B-OBOE, B-TESTS-B.
-- **Spec pack, Phase 3 (Wave 2 section):** all DECISION-GATED +
-  WORKFLOW-BLOCKED + DEVICE-SIDE items, with real SHAs re-resolved
-  at build time — including the ctest step + `linux-sanitizers` job
-  for the now-merged `tcs_tests` target (DRAFT-FOR-GLENN; workflow
-  files are token-blocked from this VM).
-- **REPO_STATE refresh:** `docs/REPO_STATE.md` on main is stale
-  (6 Dec, `f60e30e`); refresh via a small PR after the handbook
-  merges land. The fresh snapshot is `docs/state/REPO_STATE-2026-12-07.md`
-  (merged by PR #53, 8 Dec 2026).
-- **Handbook queue:** #56 → #57 → #58 in order (all three
-  touch `docs/handbooks/README.md` — merge one, rebase the rest,
-  same as the #36–#42 queue). #54 splash
-  is a separate track; do not conflate it with the handbook
-  queue.
+- **Wave 2 — MERGED 8 Dec 2026 (fix round):** #63 B-PYHARD-B,
+  #64 B-PYHARD-C, #66 B-DSP-A, #67 B-DSP-B, #68 B-M1 (OOP VST scan
+  adopt), #69 D15 per-run record. B-808 is REMOVED from Wave 2
+  per the WO-040+ mandate.
+- **Wave 3 — MERGED 8 Dec 2026 (fix round):** #61 B-FACEPLATE,
+  #65 B-GOLDENS-A, #70 B-GOLDENS-B, #71 B-LICENSING, #72 B-OBOE,
+  #73 B-TESTS-B.
+- **Spec pack, Phase 3 (Wave 2 section): LANDED** — 675 lines,
+  specs W2-1…W2-15, all DECISION-GATED + WORKFLOW-BLOCKED +
+  DEVICE-SIDE items, with real SHAs re-resolved live 8 Dec 2026
+  — including the ctest step + `linux-sanitizers` job for the
+  now-merged `tcs_tests` target (DRAFT-FOR-GLENN; workflow files
+  are token-blocked from this VM).
+- **REPO_STATE refresh:** `docs/REPO_STATE.md` refreshed 8 Dec
+  2026 in the same PR as this file (main `458406f`). The 7 Dec
+  snapshot in `docs/state/REPO_STATE-2026-12-07.md` is 21 merges
+  behind.
+- **Handbook queue: CLOSED** — #56, #57, #58 all merged 8 Dec
+  2026; #54 splash merged too (`5ab34ff`). Library is 16 sets.
 - **REA program:** pass 1 (top 10) + pass 2 (top 12) DONE,
   read-only research, reports in `docs/state/rea/` (PR #53).
   Building from any of it is gated on Glenn's go — and on the

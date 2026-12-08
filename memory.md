@@ -10,7 +10,7 @@ disagrees with `docs/SHARED_BRIEF.md`, `docs/REPO_STATE.md`, or the
 standing merge rule, those win — see `soul.md` for the precedence
 ladder.
 
-**Snapshot date:** 8 Dec 2026. Main verified live ~02:25 CST.
+**Snapshot date:** 8 Dec 2026. Main verified live ~07:10 CST.
 
 **For changing state, read `docs/state/README.md`** — the live-state
 index. It landed on main with PR #53 (merged 8 Dec 2026 as
@@ -18,30 +18,31 @@ index. It landed on main with PR #53 (merged 8 Dec 2026 as
 `e7e7fd7c1d95d88edd233df1af698b0fb8e1065b`). Open-PR states, CI
 results, and the decision list go stale within hours; they live
 there, not here. This file carries only the slow-moving facts.
-The on-main `docs/REPO_STATE.md` is still the stale 6 Dec snapshot
-(main `f60e30e`) — do not cite it as current; the fresh snapshot is
-`docs/state/REPO_STATE-2026-12-07.md`.
+The on-main `docs/REPO_STATE.md` was refreshed 8 Dec 2026 in the
+same PR as this file (main `458406f`); the 7 Dec snapshot in
+`docs/state/REPO_STATE-2026-12-07.md` is now 21 merges behind — do
+not cite it as current.
 
 ## Verified main
 
-- Main: `5d679c19d48e11bd3c38e979fa5180e1e08f93e5` —
-  "docs(handbooks): place Godot 4 Cheat Sheets (4-Pack) v1.1 (#55)",
-  squash-merged 8 Dec 2026 ~02:12 CST. Main CI was still running on
-  the new head at the time this file was written; the previous head
-  `59b5e1f` was all green (build-and-smoke-test, linux-release,
-  macos-release).
-- WO-001–WO-039 merged; tag `v2.3.0`. 14 handbook sets on main.
-- Open PRs (verified live 8 Dec ~02:25 CST): **#53** state handoff
-  MERGED 8 Dec 2026 as `97bf8eff` — `docs/state/` is on main.
-  **#54** JUCE splash (draft). **#56–#58** handbook placements
-  (drafts: TypeScript MCP v1.1, Media/FFmpeg v1.1, OSS Licensing
-  v1.2). This PR (#59) is the cognitive root itself. 0 open issues.
+- Main: `458406f29cc71387f9875443a13513ba6004c8c6` —
+  "fix(w3-oboe): O-M1 link closure, O-M3 storage root, O-M5
+  file-path commit, O-m3 16KB, O-M8 dropped-plugin report, O-M4
+  streamed test + port-doc fixes (#72)", squash-merged 8 Dec 2026
+  ~07:04 CST. CI was green on the PR head before merge (all 3
+  legs).
+- WO-001–WO-039 merged; tag `v2.3.0`. 16 handbook sets on main.
+- Open PRs (verified live 8 Dec ~07:10 CST): **none.** The
+  #53–#73 queue is fully merged (handbooks #55–#58, cognitive
+  root #59, REPO_STATE #60, UVR5 Phase A #62, Wave 2/3 batches
+  #61, #63–#68, #70–#73, splash #54). 0 open issues.
 
 ## Test counts (verified)
 
-- Python suite (`mcp/test_mcp_server.py`): **162 tests, OK** on
-  main (baseline; re-verified on every placement run, most
-  recently 8 Dec 2026).
+- Python suite (`mcp/test_mcp_server.py`): **202 tests, OK**
+  (last verified 8 Dec 2026 on the #72 pre-merge tree — 173
+  baseline + 29 new; no fresh main run yet, the shared clone is
+  not on main).
 - Catch2 `tcs_tests` target (PR #50, merged): 5-test seed slice +
   A-M2 detection test + A-03/A-04 barrier tests + QA-O fast-fail
   test. **No workflow runs `tcs_tests` yet** — the ctest step +
@@ -57,19 +58,23 @@ The on-main `docs/REPO_STATE.md` is still the stale 6 Dec snapshot
   consolidated 5-lens + Oboe + Python API + Git/CI-CD + QA +
   JUCE Audio + Batch C + Wave 4/5 deltas). Detail in
   `docs/state/audits/` (PR #53). Wave 1 closed its buildable core
-  (PRs #44–#50 merged); ~150 rows were BUILDABLE or
-  BUILDABLE-WITH-FLAG at triage; the rest are DECISION-GATED,
-  WORKFLOW-BLOCKED, DEVICE-SIDE, or DO-NOT-BUILD.
+  (PRs #44–#50 merged); Waves 2–3 closed theirs too (fix round,
+  8 Dec 2026: #61, #63–#68, #70–#73, plus #69 D15 record);
+  what remains is DECISION-GATED, WORKFLOW-BLOCKED, DEVICE-SIDE,
+  or DO-NOT-BUILD.
 - Sharpest open items: **A-M2** (per-block heap Strings on the
   audio thread — detection test landed, ground truth NOT obtained);
   **D4/D5/D6 NOT closed** (ASAN option still OFF with no CI job; no
   C++ test target running in CI; no pip install in workflows);
-  **T2-01/T5-01** (no versioned smoke-run record; re-cut to QA D15
-  one-file-per-run); **A-M1** is FIXED at the sampler level by the
-  suspend protocol — do not re-fix; **B-M1** (adopt Tracktion's OOP
-  VST scan — reference is Zrythm's `out_of_process_scanner`, 6 s
-  per-plugin timeout; do NOT copy JUCE AudioPluginHost's scan loop,
-  it `continue`s forever on poll timeout).
+  **T2-01/T5-01** (`docs/qa/README.md` exists on main, D15 shape
+  documented, but `docs/qa/runs/` holds no records yet — no QA run
+  attests main; the commit-back workflow half is still spec W2-7);
+  **A-M1** is FIXED at the sampler level by the suspend protocol
+  — do not re-fix; **B-M1 MERGED** (#68, `6c85018e` — out-of-
+  process VST scan adopted; reference was Zrythm's
+  `out_of_process_scanner`, 6 s per-plugin timeout; do NOT copy
+  JUCE AudioPluginHost's scan loop, it `continue`s forever on
+  poll timeout).
 - Sound areas — do not re-litigate without new evidence: the #44
   round-5 epoch diagnosis (undo-time-only; count growth is
   bookkeeping, not an edit); the #45/#47 guard-shape fixes
@@ -145,11 +150,14 @@ The on-main `docs/REPO_STATE.md` is still the stale 6 Dec snapshot
 - **−16 LUFS default**; **/MT vs /MD + redist**; **signing**;
   **Inno Setup + release.yml**; **JUCE 9.0.6**; **APVTS vs
   ValueTree**; **LAN Companion go/no-go**; **Godot 4 placement
-  scope**; **M-D4**; **Oboe route + D5 pin**; **FFmpeg D2 pin**.
+  scope** (engine-side reference placed as #55; the TC-16
+  domain-book commissions are still Glenn's call); **M-D4**;
+  **Oboe route + D5 pin**; **FFmpeg D2 pin**.
 - **Workflow-blocked patch** (one Glenn-applied patch): B-P1,
   B-P3, S-1, S-3, S-4, P-A6, M-P9, T5-01, O-m1, QA-P, QA-K.
 - Full list with options: the Phase 3 spec pack
-  (`docs/state/local-model-specs-2026-12-04.md`, PR #53).
+  (`docs/state/local-model-specs-2026-12-04.md`, PR #53 — a
+  snapshot; the live pack is 675 lines, specs W2-1…W2-15).
 
 ## Standing rules (pointers, not copies)
 
