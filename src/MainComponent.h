@@ -279,6 +279,10 @@ private:
     juce::ValueTree savedEditState;
     juce::Time lastAutosaveAt;  // T-02: last periodic-autosave attempt.
 
+    // P-07: edge latch for the >50% CPU log line in timerCallback — the
+    // line fires once per crossing, not every 30 Hz tick.
+    bool cpuOver50Logged = false;
+
     std::unique_ptr<Vst3ScanThread> scanThread;
     std::vector<std::unique_ptr<Vst3ScanThread>> retiredScanThreads;
     std::atomic<bool> scanAbortRequested { false };

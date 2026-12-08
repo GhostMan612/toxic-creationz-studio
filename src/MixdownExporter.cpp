@@ -628,6 +628,15 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
         && tcs::sameCanonicalFile (outputWavFile, options.protectedFile))
         return false;
 
+    // P-09: the K-weighted meter below runs two recursive IIR filters per
+    // frame (state decaying toward zero — the classic denormal generator).
+    // The 17 rack plugins guard themselves callee-side; this offline loop
+    // has no plugin, so the guard lives here. LoudnessMeter.h itself is
+    // unchanged: it is a header-only DSP primitive also used by the
+    // Android/Oboe client, and a denormal guard belongs at the call site
+    // that owns the thread, not inside the primitive.
+    juce::ScopedNoDenormals noDenormals;
+
     const double sr = 44100.0;
     const double tail = juce::jlimit (0.1, 5.0, tailSeconds);
     const auto start = edit.tempoSequence.toTime (tracktion::BeatPosition::fromBeats (startBeat));

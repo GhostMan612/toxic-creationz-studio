@@ -530,3 +530,62 @@ if(TCS_BUILD_TESTS AND NOT ANDROID)
     include(Catch)
     catch_discover_tests(tcs_tests)
 endif()
+
+#-------------------------------------------------------------------------------
+# 5. P-08: dependency-free DSP benchmark harness (chrono, no Google
+#    Benchmark — see bench/dsp_bench.cpp for the deviation note). Shares
+#    the TCS_BUILD_TESTS gate with tcs_tests: it reuses the headless test
+#    fixture (tests/TcsTestSupport.h) and has no Android leg (console
+#    binary). It links tcs_core directly — no Catch2, no test framework.
+#    Not a CI gate: it prints wall-clock medians/p95s for humans and for
+#    before/after comparisons in DSP PRs. Run:
+#      ./tcs_dsp_bench [--filter <substring>] [--iterations N] [--list]
+#-------------------------------------------------------------------------------
+if(TCS_BUILD_TESTS AND NOT ANDROID)
+    add_executable(tcs_dsp_bench
+        bench/dsp_bench.cpp
+        # The UiSound_RenderCallback_8Voices kernel (bench/dsp_bench.cpp)
+        # calls tcs::ui::UiSoundService, which is an AIDAW-only TU — it is
+        # NOT in tcs_core, so the bench must compile it directly. Without
+        # this the link fails on MSVC (LNK2019, 6 unresolved UiSoundService
+        # externals; PR #66, Windows run 48031919850). Linux/macOS never
+        # build this target (cross-platform workflow builds only
+        # tcs_core_isolation + AIDAW), which is why they stayed green.
+        # UiSoundService.cpp is already in TCS_OWN_CXX_SOURCES, so the
+        # sync test is unaffected; its only TCS dependency is
+        # SfxForgeEngine::renderSfx, which tcs_core provides.
+        src/UiSoundService.cpp
+    )
+
+    # Test sources live in tests/, not src/, so they never enter
+    # TCS_OWN_CXX_SOURCES and never trip the sync test — the bench is the
+    # same shape: bench/ is not a src/ TU either. The tests/ include dir
+    # is for TcsTestSupport.h only.
+    target_include_directories(tcs_dsp_bench PRIVATE src tests)
+    target_compile_options(tcs_dsp_bench PRIVATE ${TCS_PLATFORM_COMPILE_OPTIONS})
+
+    # Compile definitions must match tcs_core (section 3): JUCE classes
+    # whose definitions depend on these macros (notably MessageManager
+    # via JUCE_MODAL_LOOPS_PERMITTED) would otherwise be ODR violations
+    # across the tcs_core / tcs_dsp_bench boundary.
+    target_compile_definitions(tcs_dsp_bench PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_PLUGINHOST_VST3=0
+        TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
+        TCS_ENABLE_DESKTOP_VST3=0
+        JUCE_MODAL_LOOPS_PERMITTED=1
+        ${TCS_ANDROID_OBOE_DEFINITIONS}
+    )
+
+    target_link_libraries(tcs_dsp_bench PRIVATE
+        tcs_core
+        juce::juce_gui_basics
+    )
+
+    if(NOT MSVC)
+        set_source_files_properties(
+            bench/dsp_bench.cpp
+            PROPERTIES COMPILE_OPTIONS -Werror)
+    endif()
+endif()

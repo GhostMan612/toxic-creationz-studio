@@ -74,6 +74,7 @@ public:
         analysisWritePos = 0;
         analysisFilled = 0;
         analysisHopCounter = 0;
+        analysisHopInterval = 256;
 
         for (auto& dl : delayLines)
             dl.assign (delayCapacity, 0.0f);
@@ -102,6 +103,7 @@ public:
         analysisWritePos = 0;
         analysisFilled = 0;
         analysisHopCounter = 0;
+        analysisHopInterval = 256;
         delayWritePos = 0;
         grainPhase = 0.0f;
         smoothedRatio = 1.0f;
@@ -110,8 +112,10 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
-        // A-m2: denormal guard for calls outside Tracktion's device callback
-        // (smoke tests, offline renderer), which disables denormals itself.
+        // P-09: callee-side denormal guard for calls outside Tracktion's
+        // device callback (smoke tests, offline renderer). Whether the
+        // offline renderer itself disables denormals is unverified —
+        // this guard is what covers those calls, not the renderer.
         juce::ScopedNoDenormals noDenormals;
         auto* buf = fc.destBuffer;
         if (buf == nullptr || ! isPrepared)
@@ -153,10 +157,16 @@ public:
             if (analysisFilled < analysisCapacity)
                 ++analysisFilled;
 
-            if (++analysisHopCounter >= 256 && analysisFilled >= yinWindow + yinMaxTau)
+            if (++analysisHopCounter >= analysisHopInterval && analysisFilled >= yinWindow + yinMaxTau)
             {
                 analysisHopCounter = 0;
-                updatePitchEstimate (rootPc, scaleIdx, humanize);
+                // P-01 stage 1b: hop-skipping — a hop that finds no pitch
+                // (silence, noise, out-of-range) doubles the interval up to
+                // 1024 samples; a found pitch resets it to 256. On sustained
+                // pitched input every hop finds a pitch, so the interval
+                // stays 256 and the tuner behaviour is unchanged.
+                const bool foundPitch = updatePitchEstimate (rootPc, scaleIdx, humanize);
+                analysisHopInterval = foundPitch ? 256 : std::min (1024, analysisHopInterval * 2);
             }
 
             // Smooth pitch ratio toward snapped target.
@@ -247,7 +257,10 @@ private:
         return pc == 0 || pc == 2 || pc == 3 || pc == 5 || pc == 7 || pc == 8 || pc == 10;
     }
 
-    void updatePitchEstimate (int rootPc, int scaleIdx, float humanize) noexcept
+    // P-01 stage 1: returns true when this hop found a usable pitch (the
+    // caller uses it for hop-skipping); false on the energy gate, the
+    // no-minimum case and the out-of-range case.
+    bool updatePitchEstimate (int rootPc, int scaleIdx, float humanize) noexcept
     {
         const int startIdx = (analysisWritePos - (yinWindow + yinMaxTau) + analysisCapacity)
                            & (analysisCapacity - 1);
@@ -262,14 +275,18 @@ private:
         if (energy < 1.0e-5f * static_cast<float> (yinWindow))
         {
             targetRatio = 1.0f;
-            return;
+            return false;
         }
 
         yinDiff[0] = 1.0f;
-        float runningSum = 0.0f;
         const int minTau = std::max (8, static_cast<int> (lastSampleRate / 1200.0));
         const int maxTau = std::min (yinMaxTau - 1, static_cast<int> (lastSampleRate / 70.0));
 
+        // P-01 stage 1a: two passes. Pass 1 computes the raw d[tau] only —
+        // a plain reduction per tau with no cross-tau dependency, so the
+        // inner loop is vectorisable. Pass 2 applies the cumulative
+        // normalisation. Same float operations in the same order as the
+        // fused loop, so the results are bit-identical.
         for (int tau = 1; tau <= maxTau; ++tau)
         {
             float d = 0.0f;
@@ -280,9 +297,15 @@ private:
                 const float diff = a - b;
                 d += diff * diff;
             }
-            runningSum += d;
+            yinDiff[static_cast<size_t> (tau)] = d;
+        }
+
+        float runningSum = 0.0f;
+        for (int tau = 1; tau <= maxTau; ++tau)
+        {
+            runningSum += yinDiff[static_cast<size_t> (tau)];
             yinDiff[static_cast<size_t> (tau)] = (runningSum > 1.0e-12f)
-                ? (d * static_cast<float> (tau) / runningSum)
+                ? (yinDiff[static_cast<size_t> (tau)] * static_cast<float> (tau) / runningSum)
                 : 1.0f;
         }
 
@@ -313,7 +336,7 @@ private:
             if (minVal > 0.45f)
             {
                 targetRatio = 1.0f;
-                return;
+                return false;
             }
         }
 
@@ -331,7 +354,7 @@ private:
 
         const float hz = static_cast<float> (lastSampleRate) / std::max (2.0f, exactTau);
         if (hz < 50.0f || hz > 1400.0f)
-            return;
+            return false;
 
         const float midiF = 69.0f + 12.0f * std::log2 (hz / 440.0f);
         const int roundedMidi = static_cast<int> (std::lround (midiF));
@@ -362,6 +385,7 @@ private:
         // Preserve gentle vibrato when humanize > 0 and already close to target.
         const float rawRatio = snappedHz / hz;
         targetRatio = 1.0f + (rawRatio - 1.0f) * (1.0f - humanize * 0.45f);
+        return true;
     }
 
     juce::CachedValue<float> keyValue, scaleValue, retuneSpeedValue, humanizeValue, mixValue;
@@ -373,6 +397,7 @@ private:
     int analysisWritePos = 0;
     int analysisFilled = 0;
     int analysisHopCounter = 0;
+    int analysisHopInterval = 256;
     int delayWritePos = 0;
     float grainPhase = 0.0f;
     float smoothedRatio = 1.0f;
