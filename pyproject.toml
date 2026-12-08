@@ -1,0 +1,24 @@
+# Mutmut configuration (B-01). Scoped to the two files the kill tests
+# actually cover — llm_router.py (M-1/M-2) and ai_audio_worker.py
+# (M-3..M-6). voice_clone_worker.py is NOT listed: no kill test covers
+# it yet, so its mutants would all survive by construction; add it back
+# when kill/property coverage exists for it.
+# Run from the repo root after:
+#   pip install -r mcp/requirements-dev.txt
+#   mutmut run
+# The kill tests (mcp/test_mutant_kills.py) and properties
+# (mcp/test_properties.py) are the targeted tests for these files. A full
+# `mutmut run` is a CI-time activity: ai_audio_worker.py alone is ~1900
+# lines, so the full run over all three files is not a VM-time job; the
+# hand-mutant kills in test_mutant_kills.py are the verification that
+# runs here (see that file's docstring).
+[tool.mutmut]
+source_paths = [
+    "mcp/llm_router.py",
+    "mcp/ai_audio_worker.py",
+]
+# Paths are relative to mutmut's `mutants/` working directory, NOT the
+# repo root: mutmut 3.10 runs pytest from <root>/mutants, so bare
+# `mcp/...` paths collect 0 items (verified 8 Dec 2026:
+# BadTestExecutionCommandsException, "collected 0 items").
+pytest_add_cli_args = ["../mcp/test_mutant_kills.py", "../mcp/test_properties.py", "-q"]
