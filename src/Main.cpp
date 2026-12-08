@@ -20,6 +20,7 @@
 #include "FxFingerprintAnalyzer.h"
 #include "MixCdBlender.h"
 #include "SfxForgeEngine.h"
+#include "SplashScreenComponent.h"
 #include "StudioPluginWindow.h"
 #include "VocalChannelPlugin.h"
 #include "VocalPitchTunerPlugins.h"
@@ -6300,11 +6301,40 @@ public:
             return;
         }
 
-        mainWindow = std::make_unique<MainWindow> (getApplicationName());
+        // Splash first: until now no window existed until MainComponent's
+        // heavy message-thread init (WASAPI, plugin registration,
+        // loadCachedPlugins(), riff-pack provisioning, IPC bind) finished,
+        // so launch showed nothing. The splash paints immediately; the
+        // MainWindow build is deferred 50 ms so it gets one frame first.
+        splashWindow = std::make_unique<SplashScreenWindow> (getApplicationName(), getApplicationVersion());
+        splashWindow->setVisible (true);
+
+        // NOTE: [this] is used below (splashWindow / mainWindow members),
+        // so no -Wunused-lambda-capture trip (cf. systemRequestedQuit).
+        juce::Timer::callAfterDelay (50, [this]
+        {
+            mainWindow = std::make_unique<MainWindow> (getApplicationName());
+
+            if (splashWindow != nullptr)
+            {
+                splashWindow->notifyMainWindowReady();
+
+                // Free the splash window once dismissal has had time to
+                // happen: it hides at max (MINIMUM_DISPLAY_MS,
+                // init-complete), and notifyMainWindowReady() IS
+                // init-complete, so minimum + 100 ms always lands after
+                // the hide. shutdown() resets it as a backstop.
+                juce::Timer::callAfterDelay (static_cast<int> (tcs::splash::MINIMUM_DISPLAY_MS + 100), [this]
+                {
+                    splashWindow.reset();
+                });
+            }
+        });
     }
 
     void shutdown() override
     {
+        splashWindow.reset();
         mainWindow.reset();
     }
 
@@ -6462,6 +6492,7 @@ public:
 
 private:
     std::unique_ptr<MainWindow> mainWindow;
+    std::unique_ptr<SplashScreenWindow> splashWindow;
 };
 
 START_JUCE_APPLICATION (AIDAWApplication)

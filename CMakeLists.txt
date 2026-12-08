@@ -136,6 +136,7 @@ set(TCS_OWN_CXX_SOURCES
     src/RpgSoundboardPlugin.cpp
     src/ScriptPrompterComponent.cpp
     src/SfxForgeEngine.cpp
+    src/SplashScreenComponent.cpp
     src/StepSequencerComponent.cpp
     src/UiSoundService.cpp
     src/WaveformEditorComponent.cpp
@@ -262,6 +263,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/PianoRollComponent.cpp
         src/StepSequencerComponent.h
         src/StepSequencerComponent.cpp
+        src/SplashScreenComponent.h
+        src/SplashScreenComponent.cpp
         src/MixerComponent.h
         src/MixerComponent.cpp
         src/CvRackPlugins.h
