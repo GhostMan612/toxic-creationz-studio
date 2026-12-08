@@ -6,7 +6,7 @@ under the 4-file Cognitive Root Protocol. A map, not an encyclopedia:
 directory / module topology, entry points, commands, and typed links
 to external knowledge. Pointers only — never inline full docs. Every
 path in the on-main sections below was verified against main's tree
-(`5d679c19`, 8 Dec 2026). Paths in open PRs are marked as such and are
+(`458406f`, 8 Dec 2026). Paths in open PRs are marked as such and are
 NOT on main yet. Distinct from the Codex Brain skill and from the
 Drive/SQLite Codex store. If this file disagrees with
 `docs/SHARED_BRIEF.md`, `docs/REPO_STATE.md`, or the standing merge
@@ -22,9 +22,9 @@ code. (`AGENTS.md` carries the same instruction.)
 ```
 .                               # repo root
 ├── soul.md / intent.md / memory.md / brain.md
-│                               # 4-file Cognitive Root Protocol (this PR)
-├── AGENTS.md                   # read order + working pointers (this PR)
-├── cognitive-root-manifest.json# file inventory + hashes (this PR)
+│                               # 4-file Cognitive Root Protocol
+├── AGENTS.md                   # read order + working pointers
+├── cognitive-root-manifest.json# file inventory + hashes
 ├── README.md / CONTRIBUTING.md / CODEOWNERS (.github/)
 │                               # README: product + build; CONTRIBUTING:
 │                               # contribution rules; CODEOWNERS: a map,
@@ -45,19 +45,20 @@ code. (`AGENTS.md` carries the same instruction.)
 │                               # TcsTestSupport.h)
 ├── tools/                      # leak_scan.py, coverage-report.py,
 │                               # bisect-python.sh
-├── docs/                       # SHARED_BRIEF.md, REPO_STATE.md (stale),
-│                               # LOOP_RULES.md, GHOST_KNOWLEDGE.md,
+├── docs/                       # SHARED_BRIEF.md, REPO_STATE.md (refreshed
+│                               # 8 Dec 2026, this PR), LOOP_RULES.md,
 │                               # FUZZING.md, LAN_COMPANION_SECURITY_GATE.md,
 │                               # SECRET_PURGE_RUNBOOK.md, RELEASE_CHECKLIST.md,
 │                               # PLUGIN_LINKS.md, ANDROID_OBOE_PORT.md,
 │                               # device-results.md, decisions/,
 │                               # blueprints/ (WO-021..WO-039, PHASE8-9,
 │                               # PHASE15-18, RELEASE-v1.0.0), handbooks/
-├── docs/handbooks/             # 13 books on main + README.md
+├── docs/handbooks/             # 16 books on main + README.md
 ├── .github/workflows/          # cross-platform-build.yml,
 │                               # windows-build.yml (TOKEN-BLOCKED from
 │                               # this VM — Glenn's browser route)
-└── docs/qa/                    # (empty — no QA run attests main yet)
+└── docs/qa/                    # README.md only — no run records yet,
+                                # no QA run attests main
 ```
 
 ## Modules
@@ -91,12 +92,13 @@ code. (`AGENTS.md` carries the same instruction.)
   `mcp/voice_clone_worker.py`, `mcp/vo_academy_worker.py`,
   `mcp/audio_identify_worker.py`, `mcp/riff_remixer.py` —
   out-of-process workers (Demucs killpg + `start_new_session` +
-  scrubbed env). `mcp/test_mcp_server.py` — 162 tests.
+  scrubbed env). `mcp/test_mcp_server.py` — 202 tests (last
+  verified on the #72 pre-merge tree).
 - `tests/` — Catch2 `tcs_tests`. `tests/TcsDspTests.cpp` — the
   A-M2 detection test (scoped global operator-new counter, 17
   plugins × 100 blocks at 128 samples, assert 0 allocs) + the
   `[!shouldfail]` sabotage canary. `tests/TcsTests.cpp` — QA-B
-  seed slice + splash timing tests (PR #54, not on main yet).
+  seed slice + splash timing tests (PR #54, merged `5ab34ff`).
 - `docs/blueprints/` — WO-021..WO-039 work orders + PHASE8-9 /
   PHASE15-18 roadmaps + RELEASE-v1.0.0. (Note: the two roadmap
   files are DISTINCT — an inventory once duplicated one's SHA-12
@@ -144,7 +146,7 @@ code. (`AGENTS.md` carries the same instruction.)
   (`third_party/JUCE`, `third_party/tracktion_engine`). Never cite
   "GPLv3" for JUCE.
 - **TCS has NO license.** GitHub API `license` is `null`,
-  `/license` 404s, no LICENSE file at main `5d679c19` (verified live
+  `/license` 404s, no LICENSE file at main `458406f` (verified live
   8 Dec 2026). D7
   (Glenn's license election) is open; REA auto-copy is BLOCKED.
 - **GGUF canonical:** `/storage/emulated/0/Documents/.Sovereign_GGUFs`
@@ -168,7 +170,7 @@ code. (`AGENTS.md` carries the same instruction.)
 ## Knowledge links (typed)
 
 - **Governing docs:** `docs/SHARED_BRIEF.md` (brief + worktree
-  rule), `docs/REPO_STATE.md` (stale — 6 Dec, `f60e30e`),
+  rule), `docs/REPO_STATE.md` (refreshed 8 Dec 2026, this PR),
   `docs/LOOP_RULES.md` (Rules 9–12 + merge-shape/revert table),
   `docs/decisions/masterbook-closeout-2026-12-06.md`.
 - **Live state:** `docs/state/` — merged by PR #53 (8 Dec 2026,
@@ -179,13 +181,14 @@ code. (`AGENTS.md` carries the same instruction.)
   `reconciliation-2026-12-04.md` + `reconciliation-2026-12-06.md`
   (snapshots), `local-model-specs-2026-12-04.md` (spec pack),
   `sweep-2026-12-07.md`.
-- **Handbooks on main** (`docs/handbooks/`, 14 books +
+- **Handbooks on main** (`docs/handbooks/`, 16 books +
   `README.md`): Windows Desktop Packaging; TCS Tracktion Engine
   AI DAW; C++/JUCE Expanded 6-pack; Performance Profiling; MCP
   Servers & Agent Orchestration; Android Audio / Oboe / Whisper;
   Python API; Git / CI-CD; Testing / QA v1.2; C++/JUCE Audio; OSS
-  Licensing / SBOM v1.1; MCP Tool Bridges & Multi-Agent;
-  On-Device AI & Local LLMs; Godot 4. 3 more in open draft PRs (#56–#58).
+  Licensing / SBOM v1.2; MCP Tool Bridges & Multi-Agent;
+  On-Device AI & Local LLMs; Godot 4; TypeScript MCP v1.1;
+  Media/FFmpeg v1.1. No open handbook PRs.
   Known staleness (flagged, not fixed here): #31's "TCS itself is
   C++ JUCE 9 with no MCP server inside the DAW" line (FastMCP is
   real in `mcp/daw_mcp_server.py`); #42's killpg "new ground"
@@ -204,13 +207,18 @@ code. (`AGENTS.md` carries the same instruction.)
   (pass-1 + pass-2 reports). No decompiled output exists; no
   clean room is populated.
 
-## Pending — in open PRs, NOT on main (do not cite as on-main paths)
+## Merged since this file was written (all on main now)
 
 - `src/SplashScreenComponent.h/.cpp` + Main.cpp wiring + 4 Catch2
   timing tests — JUCE startup splash (700 ms minimum display,
   5 s animation-motion cap, dismiss on init-complete; logo seam
   is `SplashScreenComponent::drawLogoMark()`, draws nothing today).
-  PR #54 (draft). Untested: no Windows runtime run from this VM.
-- `docs/handbooks/` additions — 3 books in PRs #56–#58 (TypeScript MCP v1.1, Media/FFmpeg v1.1, OSS Licensing v1.2;
-  all drafts, all touch `docs/handbooks/README.md` — merge in
-  order, rebase the rest).
+  PR #54 (merged `5ab34ff`). Untested: no Windows runtime run
+  from this VM — laptop cold-start check owed.
+- `docs/handbooks/` additions — 3 books, all merged 8 Dec 2026:
+  TypeScript MCP v1.1 (#56, `fbc5985`), Media/FFmpeg v1.1 (#57,
+  `b2f6dbe`), OSS Licensing v1.2 (#58, `05913c7`).
+
+## Pending — in open PRs, NOT on main (do not cite as on-main paths)
+
+- Nothing — zero open PRs (verified live 8 Dec 2026 ~07:10 CST).
