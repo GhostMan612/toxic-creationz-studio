@@ -1,0 +1,768 @@
+{
+  "tool_count": 78,
+  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 78 (re-recorded 2026-12-08 against main 40ded797 after UVR5 Phase A: 75 -> 78).",
+  "tools": [
+    {
+      "name": "get_session_state",
+      "description": "Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks.",
+      "parameters": []
+    },
+    {
+      "name": "create_instrument_track",
+      "description": "Create a new track with an instrument: '4osc', 'tr808', 'sampler', 'tape', or 'none'.",
+      "parameters": [
+        "name",
+        "instrument"
+      ]
+    },
+    {
+      "name": "write_piano_roll_notes",
+      "description": "Write MIDI notes into the piano roll of the specified track index.",
+      "parameters": [
+        "track_index",
+        "notes",
+        "clip_name"
+      ]
+    },
+    {
+      "name": "get_piano_roll_notes",
+      "description": "Read existing MIDI notes from a track within [start_beat, end_beat].",
+      "parameters": [
+        "track_index",
+        "start_beat",
+        "end_beat"
+      ]
+    },
+    {
+      "name": "set_mixer_channel",
+      "description": "Adjust mixer volume (-60 to +6 dB), pan (-1 to 1), mute, solo, record arm, or input device on a track.",
+      "parameters": [
+        "track_index",
+        "volume_db",
+        "pan",
+        "mute",
+        "solo",
+        "armed",
+        "input_device"
+      ]
+    },
+    {
+      "name": "control_transport",
+      "description": "Control DAW transport: play/stop/record, BPM, playhead seek, metronome click, count-in, and loop range.",
+      "parameters": [
+        "action",
+        "bpm",
+        "beat",
+        "click",
+        "loop",
+        "loop_start_beat",
+        "loop_end_beat",
+        "count_in_bars"
+      ]
+    },
+    {
+      "name": "list_recording_inputs",
+      "description": "List available Windows audio inputs and hardware MIDI input devices discovered by the DAW.",
+      "parameters": []
+    },
+    {
+      "name": "generate_bgm_arrangement",
+      "description": "Generate a multi-stem BGM arrangement with optional theory-engine controls.",
+      "parameters": [
+        "genre",
+        "key",
+        "energy",
+        "bars",
+        "scale",
+        "seed",
+        "complexity",
+        "time_signature",
+        "bpm"
+      ]
+    },
+    {
+      "name": "process_audio_clip",
+      "description": "Apply non-destructive bounce-to-take DSP (normalize/reverse/fade_in/fade_out/silence) to a clip.",
+      "parameters": [
+        "track_index",
+        "operation",
+        "clip_index",
+        "start_norm",
+        "end_norm"
+      ]
+    },
+    {
+      "name": "get_modular_racks",
+      "description": "Inspect all Reason-style modular racks, their plugin nodes/pins, and active Audio/MIDI/CV patch cables.",
+      "parameters": []
+    },
+    {
+      "name": "patch_modular_rack",
+      "description": "Connect ('connect') or unplug ('disconnect') a virtual Audio/MIDI/CV cable in a modular rack (use ID 0 for Rack I/O).",
+      "parameters": [
+        "action",
+        "source_id",
+        "source_pin",
+        "dest_id",
+        "dest_pin",
+        "rack_index"
+      ]
+    },
+    {
+      "name": "import_audio_stem",
+      "description": "Import an external WAV stem (e.g. from Arioso/Suno/Lyria) onto a timeline track without blocking playback.",
+      "parameters": [
+        "track_index",
+        "file_path",
+        "start_beat",
+        "length_beats",
+        "clip_name",
+        "auto_tempo",
+        "pitch_shift"
+      ]
+    },
+    {
+      "name": "export_master_wav",
+      "description": "Render a stereo master mixdown WAV of the current DAW session.",
+      "parameters": [
+        "output_path",
+        "start_beat",
+        "end_beat"
+      ]
+    },
+    {
+      "name": "set_track_eq",
+      "description": "Insert or update the 3-band EQ (Low/Mid/High in dB, -18.0 to +18.0) on a DAW track.",
+      "parameters": [
+        "track_index",
+        "low_db",
+        "mid_db",
+        "high_db"
+      ]
+    },
+    {
+      "name": "generate_ai_audio_stem",
+      "description": "Generate an AI WAV stem out-of-process and import it onto a DAW timeline track.",
+      "parameters": [
+        "prompt",
+        "track_index",
+        "start_beat",
+        "duration_sec",
+        "key",
+        "bpm",
+        "backend",
+        "clip_name",
+        "auto_tempo"
+      ]
+    },
+    {
+      "name": "write_track_automation",
+      "description": "Write automation curve points ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high') on a track.",
+      "parameters": [
+        "track_index",
+        "parameter",
+        "points",
+        "clear_existing"
+      ]
+    },
+    {
+      "name": "get_track_automation",
+      "description": "Read automation curve points for a track parameter ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high').",
+      "parameters": [
+        "track_index",
+        "parameter"
+      ]
+    },
+    {
+      "name": "configure_fx_send",
+      "description": "Route a track via Aux Send to an FX Return bus hosting built-in Reverb or Delay.",
+      "parameters": [
+        "track_index",
+        "send_db",
+        "bus_index",
+        "effect",
+        "wet_level"
+      ]
+    },
+    {
+      "name": "transcribe_audio_to_midi",
+      "description": "Transcribe an audio clip into an editable MIDI clip (YIN mono or polyphonic peak tracker).",
+      "parameters": [
+        "track_index",
+        "clip_index",
+        "target_track_index",
+        "quantize_beats",
+        "min_note_beats",
+        "polyphonic",
+        "max_voices"
+      ]
+    },
+    {
+      "name": "comp_track_takes",
+      "description": "List, select or flatten multi-take loop comps on a track.",
+      "parameters": [
+        "track_index",
+        "action",
+        "take_index",
+        "crossfade_ms",
+        "start_beat",
+        "end_beat",
+        "lane_index"
+      ]
+    },
+    {
+      "name": "set_plugin_preset",
+      "description": "List or apply a factory sound preset (e.g. 'Reese Neuro Bass', 'Supersaw Anthem Lead') on a track plugin.",
+      "parameters": [
+        "track_index",
+        "preset_name",
+        "plugin_index"
+      ]
+    },
+    {
+      "name": "add_rack_machine",
+      "description": "Insert a synth, sampler, effect, or CV utility ('4osc', 'sampler', 'compressor', 'chorus', 'phaser', 'lowpass', 'pitchshift', 'reverb', 'delay', 'eq', 'cv_lfo', 'cv_wobble', 'cv_splitter', 'cv_envelope', 'cv_step', 'vocal_strip') into a modular rack.",
+      "parameters": [
+        "machine_type",
+        "rack_index"
+      ]
+    },
+    {
+      "name": "add_rack_module",
+      "description": "Insert a CV or hardware module into a modular rack.\n\nmodule_type: 'cv_lfo', 'cv_filter', 'cv_splitter', 'cv_envelope', 'cv_step',\n'vocal_strip', 'tr808', 'sampler', 'tape', or '4osc'. x/y are normalised 0..1 rack positions.",
+      "parameters": [
+        "module_type",
+        "rack_index",
+        "x",
+        "y"
+      ]
+    },
+    {
+      "name": "generate_chord_progression",
+      "description": "Generate a Roman-numeral voice-led chord progression on a MIDI/instrument track.",
+      "parameters": [
+        "track_index",
+        "key",
+        "scale",
+        "progression",
+        "start_beat",
+        "beats_per_chord",
+        "octave",
+        "velocity",
+        "voice_lead",
+        "seed",
+        "bars",
+        "complexity",
+        "time_signature"
+      ]
+    },
+    {
+      "name": "quantize_track_to_scale",
+      "description": "Snap MIDI notes on a track into a musical scale and/or beat grid.",
+      "parameters": [
+        "track_index",
+        "key",
+        "scale",
+        "grid_beats",
+        "snap_pitch",
+        "snap_timing"
+      ]
+    },
+    {
+      "name": "auto_balance_mix_lufs",
+      "description": "Gain-balance non-muted mixer tracks toward a target LUFS loudness with headroom clamping.",
+      "parameters": [
+        "target_lufs",
+        "max_gain_db",
+        "min_gain_db",
+        "headroom_db"
+      ]
+    },
+    {
+      "name": "duplicate_arrangement_section",
+      "description": "Duplicate MIDI and audio clip sections in [start_beat, end_beat) to dest_beat.",
+      "parameters": [
+        "start_beat",
+        "end_beat",
+        "dest_beat",
+        "track_indices",
+        "mute_drums"
+      ]
+    },
+    {
+      "name": "separate_audio_stems",
+      "description": "Separate an audio WAV into stems via UVR5 / Demucs / offline splitter and optionally import into tracks.\n\nSingle-model default: pass model_name, or set a configured default\nwith configure_ai_brain(uvr5_default_model=...). Ensemble runs\nseveral local models and averages each stem (CPU-only, so ensemble is\nopt-in and slow \u2014 see the UVR5 Phase A notes in SHARED_BRIEF.md).",
+      "parameters": [
+        "input_wav",
+        "import_to_daw",
+        "start_beat",
+        "backend",
+        "model_name",
+        "model_params",
+        "ensemble",
+        "secondary_model",
+        "uvr5_models_dir"
+      ]
+    },
+    {
+      "name": "separate_audio_stems_batch",
+      "description": "Separate several WAVs in one call, one subdir + track set per file.\n\nPer-file failures are recorded and the batch continues; a set stop\ncancels the batch between files. Same model/ensemble options as\nseparate_audio_stems, applied to every file.",
+      "parameters": [
+        "input_wavs",
+        "import_to_daw",
+        "start_beat",
+        "backend",
+        "model_name",
+        "model_params",
+        "ensemble",
+        "secondary_model",
+        "uvr5_models_dir"
+      ]
+    },
+    {
+      "name": "analyze_vo_specs",
+      "description": "Analyze a WAV (or the selected audio clip) against ACX or audition loudness specs.",
+      "parameters": [
+        "file_path",
+        "track_index",
+        "clip_index",
+        "profile"
+      ]
+    },
+    {
+      "name": "export_abc_audition",
+      "description": "Concatenate A/B/C slate takes with clean gaps into a submission-ready WAV.",
+      "parameters": [
+        "track_index",
+        "take_indices",
+        "gap_seconds",
+        "mono",
+        "output_path"
+      ]
+    },
+    {
+      "name": "punch_and_roll_splice",
+      "description": "Stitch the pre-punch portion of a prior WAV into the new take with an equal-power crossfade.",
+      "parameters": [
+        "track_index",
+        "prior_wav",
+        "new_take_wav",
+        "punch_seconds",
+        "crossfade_ms",
+        "output_path"
+      ]
+    },
+    {
+      "name": "load_vo_script",
+      "description": "Load original script copy into the VO booth teleprompter and Edit state.",
+      "parameters": [
+        "text",
+        "title",
+        "wpm",
+        "adr_enabled",
+        "adr_line_sec"
+      ]
+    },
+    {
+      "name": "get_vo_script",
+      "description": "Read the VO booth script state plus timeline cue markers back from the DAW.",
+      "parameters": []
+    },
+    {
+      "name": "generate_vo_practice_script",
+      "description": "Generate copyright-free audition copy with 5-P direction and ADR windows.",
+      "parameters": [
+        "genre",
+        "emotion",
+        "duration_sec",
+        "load_into_booth"
+      ]
+    },
+    {
+      "name": "build_vo_demo_reel_layout",
+      "description": "Wire a vocal booth strip on the voice track and a sidechain ducked music bed.",
+      "parameters": [
+        "voice_track_index",
+        "bed_track_index",
+        "duck_threshold_db",
+        "duck_ratio"
+      ]
+    },
+    {
+      "name": "forge_game_sfx_batch",
+      "description": "Forge seeded, non-repetitive procedural game SFX takes into a WAV batch.",
+      "parameters": [
+        "category",
+        "count",
+        "seed",
+        "output_path",
+        "prefix",
+        "duration_sec",
+        "peak_db",
+        "import_first_to_track"
+      ]
+    },
+    {
+      "name": "export_seamless_game_loop",
+      "description": "Render a beat range with tail-wrapped, click-free looping and BS.1770 normalization.",
+      "parameters": [
+        "start_beat",
+        "end_beat",
+        "output_path",
+        "tail_seconds",
+        "target_lufs"
+      ]
+    },
+    {
+      "name": "export_adaptive_bgm_stems",
+      "description": "Export phase-locked adaptive intensity BGM stems for Godot 4 crossfades.",
+      "parameters": [
+        "start_beat",
+        "end_beat",
+        "output_path",
+        "layers",
+        "target_lufs"
+      ]
+    },
+    {
+      "name": "process_vox_barks",
+      "description": "Trim, fade and normalize VOX bark WAVs to a -16 LUFS game-ready batch.",
+      "parameters": [
+        "input_files",
+        "output_path",
+        "prefix",
+        "target_lufs"
+      ]
+    },
+    {
+      "name": "export_godot_audio_pack",
+      "description": "Build a Godot 4 / asset-vault pack with audio_manifest.json.",
+      "parameters": [
+        "output_path",
+        "include_manifest",
+        "bpm"
+      ]
+    },
+    {
+      "name": "get_music_theory_catalog",
+      "description": "Return all 12 keys, 16 scales/modes, 14 genre profiles and time signatures.",
+      "parameters": []
+    },
+    {
+      "name": "generate_song_arrangement",
+      "description": "Generate a seeded multi-section Drums/Bass/Chords/Lead(+Counter) song arrangement.",
+      "parameters": [
+        "genre",
+        "key",
+        "scale",
+        "bars",
+        "bpm",
+        "seed",
+        "complexity",
+        "include_counter_melody"
+      ]
+    },
+    {
+      "name": "set_rpg_scene",
+      "description": "Crossfade the live RPG soundboard ambience and set encounter mood.",
+      "parameters": [
+        "biome",
+        "mood_intensity",
+        "crossfade_sec"
+      ]
+    },
+    {
+      "name": "trigger_rpg_sfx",
+      "description": "Fire a one-shot procedural tabletop SFX on the live soundboard.",
+      "parameters": [
+        "sfx_name",
+        "velocity"
+      ]
+    },
+    {
+      "name": "get_rpg_soundboard_state",
+      "description": "Read the active RPG biome, mood and available biomes/SFX.",
+      "parameters": []
+    },
+    {
+      "name": "apply_rpg_encounter_cue",
+      "description": "Apply a tabletop encounter cue: biome, mood, SFX and GM voice atomically.",
+      "parameters": [
+        "event",
+        "biome",
+        "gm_voice",
+        "sfx_name"
+      ]
+    },
+    {
+      "name": "set_gm_voice_mode",
+      "description": "Instantly swap the GM VocalChannelPlugin preset without touching ambience.",
+      "parameters": [
+        "preset",
+        "track_index"
+      ]
+    },
+    {
+      "name": "ask_ghost_tutor",
+      "description": "Ask the in-app Ghost Tutor; answers are grounded in the local knowledge bundle.",
+      "parameters": [
+        "question",
+        "use_llm"
+      ]
+    },
+    {
+      "name": "get_ghost_state",
+      "description": "Read Ghost panel state, proactive setting, model and walkthrough progress.",
+      "parameters": []
+    },
+    {
+      "name": "set_ghost_proactive",
+      "description": "Persist Ghost proactive mode (default off; never auto-acts).",
+      "parameters": [
+        "enabled"
+      ]
+    },
+    {
+      "name": "identify_audio_clip",
+      "description": "Identify instrument family, key/BPM hints and a fingerprint for a WAV clip.",
+      "parameters": [
+        "file_path",
+        "track_index",
+        "clip_index",
+        "clip_name"
+      ]
+    },
+    {
+      "name": "enroll_voice",
+      "description": "Enroll a local-only voice print with explicit consent.",
+      "parameters": [
+        "voice_id",
+        "name",
+        "reference_wav",
+        "consent",
+        "overwrite"
+      ]
+    },
+    {
+      "name": "list_voices",
+      "description": "List locally enrolled voice print metadata (never raw audio).",
+      "parameters": []
+    },
+    {
+      "name": "forget_voice",
+      "description": "Delete one local voice print, or all prints with delete_all=True.",
+      "parameters": [
+        "voice_id",
+        "delete_all"
+      ]
+    },
+    {
+      "name": "generate_vo_line",
+      "description": "Generate a line with a local clone model and import the WAV into the DAW.",
+      "parameters": [
+        "voice_id",
+        "text",
+        "track_index",
+        "emotion"
+      ]
+    },
+    {
+      "name": "generate_arrangement",
+      "description": "Generate stems offline, then import them into one undoable arrangement.",
+      "parameters": [
+        "prompt",
+        "output_path",
+        "key",
+        "bpm",
+        "style",
+        "stems",
+        "reference_wav"
+      ]
+    },
+    {
+      "name": "forge_ui_sound_bank",
+      "description": "Re-render the seven deterministic UI touch sounds at a given seed.",
+      "parameters": [
+        "seed"
+      ]
+    },
+    {
+      "name": "set_ui_sounds",
+      "description": "Enable/mute UI touch sounds and set their volume (app-level setting).",
+      "parameters": [
+        "enabled",
+        "volume_db"
+      ]
+    },
+    {
+      "name": "configure_ai_brain",
+      "description": "Persist non-secret AI brain settings (config is jailed, base_url is SSRF-checked).\n\nAPI keys are NEVER accepted or stored here (Q-08): set OPENROUTER_API_KEY,\nOPENCODE_API_KEY, or TCS_CUSTOM_LLM_API_KEY in the MCP server environment.\nDECISION NEEDED (Q-08, Glenn's call): env-var-only is the safest default;\nthe alternative is the OS keyring \u2014 see llm_router.py module docstring.",
+      "parameters": [
+        "routing_mode",
+        "provider",
+        "base_url",
+        "model",
+        "uvr5_models_dir",
+        "config_path",
+        "uvr5_default_model",
+        "uvr5_ensembles"
+      ]
+    },
+    {
+      "name": "list_uvr5_models",
+      "description": "Discover locally installed UVR5 / audio-separator models (no downloads).",
+      "parameters": [
+        "uvr5_models_dir"
+      ]
+    },
+    {
+      "name": "save_uvr5_ensemble",
+      "description": "Save a named UVR5 ensemble (model list or per-stem dict) in AI brain config.\n\nThe ensemble only ever runs models already installed locally \u2014 it is\nresolved against discovery at separation time, so saving a name for a\nmodel that is not installed yet is allowed; using it then fails with\na clear \"unknown models\" error instead of downloading anything.",
+      "parameters": [
+        "name",
+        "models",
+        "config_path"
+      ]
+    },
+    {
+      "name": "list_uvr5_ensembles",
+      "description": "List saved UVR5 ensembles from AI brain config (no downloads).",
+      "parameters": [
+        "config_path"
+      ]
+    },
+    {
+      "name": "deconstruct_song_to_midi",
+      "description": "Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips.\n\nPiano joins the default target/transcribe stems (Phase A): a 6-stem\nmodel (htdemucs_6s) produces guitar + piano stems alongside the usual\nfour, and they route through the same import + transcription path.",
+      "parameters": [
+        "input_wav",
+        "target_stems",
+        "import_audio_stems",
+        "transcribe_stems",
+        "polyphonic",
+        "backend",
+        "uvr5_models_dir",
+        "model_name",
+        "model_params",
+        "ensemble",
+        "secondary_model"
+      ]
+    },
+    {
+      "name": "ask_hybrid_brain",
+      "description": "Route a heavy/fast reasoning task through the hybrid local/cloud router.",
+      "parameters": [
+        "prompt",
+        "task_tier",
+        "config_path"
+      ]
+    },
+    {
+      "name": "solve_guitar_tab",
+      "description": "Solve a MIDI clip into six-string tablature with ASCII rendering.",
+      "parameters": [
+        "track_index",
+        "clip_index",
+        "tuning"
+      ]
+    },
+    {
+      "name": "build_guitar_pedalboard",
+      "description": "Insert an ordered native guitar pedal chain in one undo transaction.",
+      "parameters": [
+        "track_index",
+        "preset"
+      ]
+    },
+    {
+      "name": "reverse_engineer_fx_chain",
+      "description": "Analyze a clip or stem WAV's acoustic FX signature and replicate it with native plugins.",
+      "parameters": [
+        "track_index",
+        "source_file_path",
+        "clip_index"
+      ]
+    },
+    {
+      "name": "remix_from_snatched_riff",
+      "description": "Identify key & BPM from a snatched riff WAV and generate a full remix arrangement.",
+      "parameters": [
+        "source_wav",
+        "target_genre",
+        "bars",
+        "seed"
+      ]
+    },
+    {
+      "name": "render_mix_cd_blend",
+      "description": "Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV.",
+      "parameters": [
+        "tracks",
+        "output_path",
+        "crossfade_sec",
+        "harmonic_reorder"
+      ]
+    },
+    {
+      "name": "get_vo_academy_quiz",
+      "description": "Fetch a curated Voice Acting Academy quiz question (ACX specs, ADR, vocal health, 5-P).",
+      "parameters": [
+        "question_index"
+      ]
+    },
+    {
+      "name": "grade_vo_academy_quiz",
+      "description": "Grade a Voice Acting Academy quiz response and return the industry explanation.",
+      "parameters": [
+        "question_id",
+        "choice_index"
+      ]
+    },
+    {
+      "name": "get_vo_tryout_drill",
+      "description": "Fetch a daily vocal warm-up + emotional-switch cold-read drill.",
+      "parameters": [
+        "drill_index"
+      ]
+    },
+    {
+      "name": "get_vo_career_resources",
+      "description": "Return official curated links for voiceover career roadmaps, auditions, ACX specs, and rates.",
+      "parameters": []
+    },
+    {
+      "name": "bounce_track_to_stem",
+      "description": "Bounce a single track (with its FX chain) to a 24-bit WAV stem and optionally import onto a new track.",
+      "parameters": [
+        "track_index",
+        "output_path",
+        "import_track"
+      ]
+    },
+    {
+      "name": "write_drum_step_pattern",
+      "description": "Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip.",
+      "parameters": [
+        "track_index",
+        "rows",
+        "bars",
+        "swing",
+        "start_beat"
+      ]
+    },
+    {
+      "name": "capture_retrospective_midi",
+      "description": "Flush recently played un-recorded live MIDI notes into a new MIDI clip.",
+      "parameters": [
+        "track_index"
+      ]
+    },
+    {
+      "name": "apply_mastering_preset",
+      "description": "Apply a native master bus chain preset ('Streaming -14 LUFS', 'Club Punch', or 'Warm Broadcast').",
+      "parameters": [
+        "preset"
+      ]
+    }
+  ]
+}

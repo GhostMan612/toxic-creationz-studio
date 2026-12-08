@@ -1,0 +1,115 @@
+{
+  "args": {
+    "backend": "offline",
+    "import_audio_stems": true,
+    "input_wav": "<TMP>/song.wav",
+    "polyphonic": true,
+    "target_stems": [
+      "vocals",
+      "guitar",
+      "bass",
+      "drums"
+    ],
+    "transcribe_stems": [
+      "guitar",
+      "bass",
+      "vocals"
+    ],
+    "uvr5_models_dir": null
+  },
+  "expected": {
+    "backend_used": "offline_spectral_splitter",
+    "fallback_reason": "explicit offline backend selected",
+    "identification": {
+      "bpm": null,
+      "duration_sec": 0.25,
+      "fingerprint": "b5270afbe25c36c4",
+      "instruments": [
+        {
+          "confidence": 0.25,
+          "family": "unknown"
+        }
+      ],
+      "key": "E major",
+      "method": "coarse",
+      "speaker": null
+    },
+    "imported": {
+      "imported": 4,
+      "ok": true
+    },
+    "transcriptions": [
+      {
+        "file_path": "<TMP>/SeparatedStems/song/bass.wav",
+        "result": {
+          "ok": true
+        },
+        "stem": "bass"
+      },
+      {
+        "file_path": "<TMP>/SeparatedStems/song/vocals.wav",
+        "result": {
+          "ok": true
+        },
+        "stem": "vocals"
+      }
+    ]
+  },
+  "expected_rpc_calls": [
+    {
+      "method": "audio.import_arrangement",
+      "params": {
+        "atomic": true,
+        "files": [
+          "<TMP>/SeparatedStems/song/drums.wav",
+          "<TMP>/SeparatedStems/song/bass.wav",
+          "<TMP>/SeparatedStems/song/vocals.wav",
+          "<TMP>/SeparatedStems/song/other.wav"
+        ],
+        "target_stems": [
+          "vocals",
+          "guitar",
+          "bass",
+          "drums"
+        ]
+      }
+    },
+    {
+      "method": "audio.transcribe_to_midi",
+      "params": {
+        "file_path": "<TMP>/SeparatedStems/song/bass.wav",
+        "polyphonic": true
+      }
+    },
+    {
+      "method": "audio.transcribe_to_midi",
+      "params": {
+        "file_path": "<TMP>/SeparatedStems/song/vocals.wav",
+        "polyphonic": true
+      }
+    }
+  ],
+  "rpc": [
+    {
+      "method": "audio.import_arrangement",
+      "result": {
+        "imported": 4,
+        "ok": true
+      }
+    },
+    {
+      "method": "audio.transcribe_to_midi",
+      "result": {
+        "ok": true
+      }
+    },
+    {
+      "method": "audio.transcribe_to_midi",
+      "result": {
+        "ok": true
+      }
+    }
+  ],
+  "setup": "write_song_wav",
+  "tool": "deconstruct_song_to_midi"
+}

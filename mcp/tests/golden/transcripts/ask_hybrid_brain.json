@@ -1,0 +1,23 @@
+{
+  "args": {
+    "prompt": "plan an arrangement",
+    "task_tier": "heavy"
+  },
+  "config": {
+    "provider": "openrouter",
+    "routing_mode": "hybrid"
+  },
+  "env": {
+    "OPENROUTER_API_KEY": "test-key-never-real"
+  },
+  "expected": {
+    "fallback_reason": "URLError",
+    "model_used": "deterministic",
+    "provider_used": "local-fallback",
+    "text": "Local deterministic response to: plan an arrangement"
+  },
+  "expected_rpc_calls": [],
+  "rpc": [],
+  "tool": "ask_hybrid_brain",
+  "transport": "raise"
+}

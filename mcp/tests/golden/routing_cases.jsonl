@@ -1,0 +1,30 @@
+{"prompt": "hello", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "ollama", "expected_provider_used": "ollama", "expected_tier": "fast"}
+{"prompt": "plan an arrangement", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "ollama", "expected_provider_used": "ollama", "expected_tier": "heavy"}
+{"prompt": "plan an arrangement", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "hello", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "ollama", "expected_tier": "fast"}
+{"prompt": "hello", "requested_tier": "auto", "routing_mode": "cloud_primary", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "fast"}
+{"prompt": "hello", "requested_tier": "fast", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "ollama", "expected_tier": "fast"}
+{"prompt": "hello", "requested_tier": "heavy", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "write me a script for the VO booth", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "write a description of my song", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy", "note": "TRAP pinned: heavy hint script is a substring of description"}
+{"prompt": "give me a transcript of this audio", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy", "note": "TRAP pinned: heavy hint script is a substring of transcript"}
+{"prompt": "give me an explanation of the mixdown process", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy", "note": "TRAP pinned: heavy hint plan is a substring of explanation"}
+{"prompt": "coach me through my first mix", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "critique my arrangement", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "help with lyrics for the chorus", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "storyboard the music video", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "what is the song form of this track?", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "remix this loop", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "build an fx-chain for the vocal", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "build an fx chain for the vocal", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "hello", "requested_tier": "auto", "routing_mode": "local_only", "provider": "openrouter", "expected_provider_used": "ollama", "expected_tier": "fast"}
+{"prompt": "plan an arrangement", "requested_tier": "auto", "routing_mode": "local_only", "provider": "openrouter", "expected_provider_used": "ollama", "expected_tier": "heavy"}
+{"prompt": "plan an arrangement", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "ollama", "expected_tier": "heavy", "no_key": true, "expected_fallback_reason": "no_api_key"}
+{"prompt": "plan an arrangement", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "ollama", "expected_tier": "heavy", "cloud_fails": true, "expected_fallback_reason": "URLError"}
+{"prompt": "plan a remix", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "opencode", "expected_provider_used": "opencode", "expected_tier": "heavy"}
+{"prompt": "hello", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "opencode", "expected_provider_used": "ollama", "expected_tier": "fast"}
+{"prompt": "PLAN AN ARRANGEMENT", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "arrange the stems", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "ollama", "expected_tier": "fast", "note": "near-miss pinned: arrange alone does not contain the arrangement hint"}
+{"prompt": "script", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "openrouter", "expected_provider_used": "openrouter", "expected_tier": "heavy"}
+{"prompt": "hello", "requested_tier": "auto", "routing_mode": "hybrid", "provider": "ollama", "expected_provider_used": "ollama", "expected_tier": "fast"}
+{"prompt": "coach me", "requested_tier": "auto", "routing_mode": "cloud_primary", "provider": "ollama", "expected_provider_used": "ollama", "expected_tier": "heavy"}
