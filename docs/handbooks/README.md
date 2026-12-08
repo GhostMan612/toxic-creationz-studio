@@ -186,3 +186,17 @@ Fit here — light. TCS has no on-device LLM work itself. Pack 6's json_schema s
 Corrections, verified in the notes (~/workspace/research_notes/local-ai-master-handbook-notes.md §11): the book contradicts itself on the Ollama port — Pack 2 shows 11434, Pack 7 uses 11450 correctly; 11450 wins everywhere. Packs 1–3 are reprinted verbatim from the 4-pack, so all four 4-pack errors carry over: Ollama 11434, "nomic (384d)" (nomic-embed-text is 768d), "pin n_threads to your 4 performance cores" (2 on the Dimensity 6300), and the 3B "mobile sweet spot" (a 3B Q4_K_M is ~2.2 GB at 4K ctx before OS overhead — not a realistic daily model on a 4 GB phone; the Moto G tops out at 1.7B). Model names are one generation behind the Dec 3 deep dive (qwen2.5-era in Packs 1–3; qwen3:8b in Pack 6) — the engineering is current, the names are not. TCS's `mcp/llm_router.py:18` still pins qwen2.5:3b; the qwen3.5:4b swap has not landed there either. Pack 7's int8 embedding shape is not a drop-in for a float32 vec0 store. No date or version printed anywhere in the PDF.
 
 Working notes (tuned to this repo): `~/workspace/research_notes/local-ai-master-handbook-notes.md` (~1,500 lines) on Phoenix's side.
+
+# Godot 4 Cheat Sheets (4-Pack) (Dec 2026)
+
+Reference set placed 8 Dec 2026 on Glenn's "place them all" call. Keep in repo so any agent working the DAW can read the same source.
+
+- `godot_4_complete_masterbook_v1_1.pdf` — Godot 4 Cheat Sheets (4-Pack), all 4 packs combined v1.1, 14 pp (UI, Menus & HUDs; Shaders, Lighting, Particles & Audio; Architecture, Signals, Resources, FSMs & Save-Export; Visual Node Gallery & Prompt-Builder)
+
+Fit here — real but thin. The repo already exports Godot packs: GameForgeComponent's "Export Godot Audio Pack" button and WO-024 `game.export_godot_pack` (DawIpcServer.cpp:3384) write `audio_manifest.json` ({schema_version, bpm, assets: [{path, category, loop, duration_sec, lufs, peak_db, variation_group}]}) into `<export_root>/{bgm,sfx,ambient,vox}/`, ready to drop into a Godot project. This book is the engine-side reference for that consumer: Pack 3's architecture/signals/resources/FSMs + save-export, Pack 2's audio row, Pack 4's node gallery for naming the nodes the manifest's assets attach to. It is NOT the game-audio export book — the TC-16 Godot/game-audio export domain set (manifest schema, audio import pipeline, res://audio/ layout rules) does not exist on Drive; that commission is still Glenn's call.
+
+Corrections, verified in code and in the book: v1.1 vs v1.0 is exactly one change site — the 16 KB Android Export row now requires Godot 4.5+ / NDK r28b export templates (was 4.4+), the Android 15+ / Google Play 16 KB ELF page requirement. That pin matters to the Android/Oboe APK shell candidate (WO-040+). Pack 2's audio coverage is one row inside a shaders/particles pack — do not cite it as the manifest or mix spec; the manifest spec lives in docs/blueprints/WO-024.md.
+
+Decisions for Glenn: TC-16 Godot/game-audio export domain book — commission or not (the 4-pack does not cover it).
+
+Working notes (tuned to this repo): `~/workspace/research_notes/godot-4-master-handbook-notes.md` on Phoenix's side.
