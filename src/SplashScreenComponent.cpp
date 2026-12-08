@@ -85,7 +85,7 @@ void SplashScreenComponent::drawLogoMark (juce::Graphics&, juce::Rectangle<float
 
 void SplashScreenComponent::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat();
+    auto bounds = getLocalBounds().toFloat();
 
     g.fillAll (juce::Colour (chassisColour));
 
