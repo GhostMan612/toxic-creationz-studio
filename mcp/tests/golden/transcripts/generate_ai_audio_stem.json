@@ -1,0 +1,53 @@
+{
+  "args": {
+    "auto_tempo": true,
+    "backend": "fallback",
+    "bpm": 124.0,
+    "clip_name": "",
+    "duration_sec": 0.25,
+    "key": "Am",
+    "prompt": "soft pad",
+    "start_beat": 0.0,
+    "track_index": 0
+  },
+  "expected": {
+    "generation": {
+      "backend": "fallback_synth",
+      "backend_used": "fallback_synth",
+      "bpm": 124.0,
+      "channels": 2,
+      "duration_sec": 0.5,
+      "fallback_reason": "explicit fallback backend selected",
+      "key": "Am",
+      "output_path": "<TMP>/GeneratedStems/soft_pad_<TS>.wav",
+      "prompt": "soft pad",
+      "sample_rate": 44100
+    },
+    "import": {
+      "clip_index": 0,
+      "ok": true
+    }
+  },
+  "expected_rpc_calls": [
+    {
+      "method": "audio.import_file",
+      "params": {
+        "auto_tempo": true,
+        "clip_name": "soft_pad",
+        "file_path": "<TMP>/GeneratedStems/soft_pad_<TS>.wav",
+        "start_beat": 0.0,
+        "track_index": 0
+      }
+    }
+  ],
+  "rpc": [
+    {
+      "method": "audio.import_file",
+      "result": {
+        "clip_index": 0,
+        "ok": true
+      }
+    }
+  ],
+  "tool": "generate_ai_audio_stem"
+}

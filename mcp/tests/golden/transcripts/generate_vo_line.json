@@ -1,0 +1,20 @@
+{
+  "args": {
+    "emotion": "neutral",
+    "text": "Hello world",
+    "track_index": -1,
+    "voice_id": "ghost"
+  },
+  "expected": {
+    "error": "Local zero-shot cloning backend is not installed; no voice was substituted.",
+    "status": "unavailable",
+    "voice_id": "ghost"
+  },
+  "expected_rpc_calls": [],
+  "requires": {
+    "no_module": "TTS"
+  },
+  "rpc": [],
+  "setup": "enroll_voice",
+  "tool": "generate_vo_line"
+}

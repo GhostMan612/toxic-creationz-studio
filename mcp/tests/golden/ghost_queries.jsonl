@@ -1,0 +1,60 @@
+{"query": "How do I arm a track for recording?", "expected_ids": ["record-arming"], "negative": false, "expected_text_contains": "Arm a track"}
+{"query": "I want to record my first take with a microphone", "expected_ids": ["record-arming"], "negative": false, "expected_text_contains": "press Rec"}
+{"query": "Enable count-in and press Rec to start a take", "expected_ids": ["record-arming"], "negative": false, "expected_text_contains": "press Rec"}
+{"query": "Which track should I arm before I hit record?", "expected_ids": ["record-arming"], "negative": false, "expected_text_contains": "Arm a track"}
+{"query": "How do I add notes to a MIDI clip on the grid?", "expected_ids": ["piano-roll-step-rec"], "negative": false, "expected_text_contains": "piano roll"}
+{"query": "Show the piano roll and let me click notes on the keyboard", "expected_ids": ["piano-roll-step-rec"], "negative": false, "expected_text_contains": "piano roll"}
+{"query": "What is Step Rec and how do I enter notes in time?", "expected_ids": ["piano-roll-step-rec"], "negative": false, "expected_text_contains": "Step Rec"}
+{"query": "Create a 4-bar MIDI clip in the piano roll", "expected_ids": ["piano-roll-step-rec"], "negative": false, "expected_text_contains": "piano roll"}
+{"query": "How do I balance the mix with the fader and EQ?", "expected_ids": ["mixer-eq-meters"], "negative": false, "expected_text_contains": "three-band EQ"}
+{"query": "Turn up the gain and watch the meter while I pan the track", "expected_ids": ["mixer-eq-meters"], "negative": false, "expected_text_contains": "fader for level"}
+{"query": "Set the volume and pan for each mixer channel", "expected_ids": ["mixer-eq-meters"], "negative": false, "expected_text_contains": "pan knob"}
+{"query": "Balance the mix to -14 LUFS", "expected_ids": ["mixer-eq-meters"], "negative": false, "expected_text_contains": "three-band EQ"}
+{"query": "How do I patch a cable between two modules?", "expected_ids": ["rack-patching-hardware"], "negative": false, "expected_text_contains": "drag between output and input pins"}
+{"query": "Add a TR-808 module to the rack", "expected_ids": ["rack-patching-hardware"], "negative": false, "expected_text_contains": "add a module"}
+{"query": "Connect the sampler output to the sidechain input", "expected_ids": ["rack-patching-hardware"], "negative": false, "expected_text_contains": "patch"}
+{"query": "Drag between output and input pins to patch the tape module", "expected_ids": ["rack-patching-hardware"], "negative": false, "expected_text_contains": "right-click a cable"}
+{"query": "Generate a 16-bar BGM in a cyberpunk genre", "expected_ids": ["bgm-solver"], "negative": false, "expected_text_contains": "Generate BGM"}
+{"query": "Pick a genre and key, then set the bars and seed", "expected_ids": ["bgm-solver"], "negative": false, "expected_text_contains": "choose a genre and key"}
+{"query": "How do I choose a song form for my beat?", "expected_ids": ["bgm-solver"], "negative": false, "expected_text_contains": "Generate BGM"}
+{"query": "Randomize the seed and generate a new song", "expected_ids": ["bgm-solver"], "negative": false, "expected_text_contains": "Randomize"}
+{"query": "How do I normalize and reverse the selected clip?", "expected_ids": ["waveform-bounce"], "negative": false, "expected_text_contains": "normalize"}
+{"query": "Bounce this take after I reverse the fade", "expected_ids": ["waveform-bounce"], "negative": false, "expected_text_contains": "take"}
+{"query": "Edit the wave and apply a fade to the clip", "expected_ids": ["waveform-bounce"], "negative": false, "expected_text_contains": "Wave Edit"}
+{"query": "Select an audio clip and open Wave Edit", "expected_ids": ["waveform-bounce"], "negative": false, "expected_text_contains": "Wave Edit"}
+{"query": "How do I export a stereo mixdown?", "expected_ids": ["mixdown-export"], "negative": false, "expected_text_contains": "Export WAV"}
+{"query": "Render the master file as a WAV", "expected_ids": ["mixdown-export"], "negative": false, "expected_text_contains": "44.1 kHz"}
+{"query": "Export the loop as 44.1 kHz 16-bit PCM", "expected_ids": ["mixdown-export"], "negative": false, "expected_text_contains": "44.1 kHz"}
+{"query": "Set the export range for the final mix", "expected_ids": ["mixdown-export"], "negative": false, "expected_text_contains": "Export WAV"}
+{"query": "Transcribe this audio clip to MIDI", "expected_ids": ["transcription"], "negative": false, "expected_text_contains": "Wave-to-MIDI"}
+{"query": "What pitch is this note, and can you identify it?", "expected_ids": ["transcription"], "negative": false, "expected_text_contains": "YIN"}
+{"query": "Run Wave-to-MIDI on the selected clip", "expected_ids": ["transcription"], "negative": false, "expected_text_contains": "Wave-to-MIDI"}
+{"query": "Use basic pitch detection to generate MIDI notes", "expected_ids": ["transcription"], "negative": false, "expected_text_contains": "basic-pitch"}
+{"query": "Load a practice script into the teleprompter", "expected_ids": ["voice-acting-booth"], "negative": false, "expected_text_contains": "teleprompter"}
+{"query": "Use Punch and Roll in the voice booth to replace a take", "expected_ids": ["voice-acting-booth"], "negative": false, "expected_text_contains": "Punch and Roll"}
+{"query": "Read the script in the booth with the character voice", "expected_ids": ["voice-acting-booth"], "negative": false, "expected_text_contains": "teleprompter"}
+{"query": "Clone my voice locally for the VO booth", "expected_ids": ["voice-acting-booth"], "negative": false, "expected_text_contains": "Punch and Roll"}
+{"query": "Does this build on Linux and macOS?", "expected_ids": ["cross-platform"], "negative": false, "expected_text_contains": "tcs_core stays platform-neutral"}
+{"query": "Can I run the core on Android with Oboe?", "expected_ids": ["cross-platform"], "negative": false, "expected_text_contains": "Oboe"}
+{"query": "Windows and Ubuntu builds with VST3 support", "expected_ids": ["cross-platform"], "negative": false, "expected_text_contains": "tcs_core"}
+{"query": "How does core isolation keep the build platform-neutral?", "expected_ids": ["cross-platform"], "negative": false, "expected_text_contains": "platform-neutral"}
+{"query": "Forge six UI clicks for my game", "expected_ids": ["game-audio-forge"], "negative": false, "expected_text_contains": "Godot audio pack"}
+{"query": "Export a seamless loop of adaptive stems for Godot", "expected_ids": ["game-audio-forge"], "negative": false, "expected_text_contains": "adaptive stems"}
+{"query": "Build a Godot audio pack with the manifest", "expected_ids": ["game-audio-forge"], "negative": false, "expected_text_contains": "audio_manifest.json"}
+{"query": "Generate bark variations for the game", "expected_ids": ["game-audio-forge"], "negative": false, "expected_text_contains": "seeded SFX"}
+{"query": "Play a pad sound for this biome and mood", "expected_ids": ["live-soundboard"], "negative": false, "expected_text_contains": "biome and mood"}
+{"query": "Reveal the boss encounter on the soundboard", "expected_ids": ["live-soundboard"], "negative": false, "expected_text_contains": "procedural SFX"}
+{"query": "Roll the dice for a dragon encounter", "expected_ids": ["live-soundboard"], "negative": false, "expected_text_contains": "procedural SFX"}
+{"query": "Swap the GM voice preset for the RPG board", "expected_ids": ["live-soundboard"], "negative": false, "expected_text_contains": "GM voice preset"}
+{"query": "What is the weather today?", "expected_ids": [], "negative": true}
+{"query": "How do I save my project as a PDF?", "expected_ids": [], "negative": true}
+{"query": "Can I change the app theme to dark mode?", "expected_ids": [], "negative": true}
+{"query": "Where is my license paperwork?", "expected_ids": [], "negative": true}
+{"query": "How do I update the app to the latest version?", "expected_ids": [], "negative": true}
+{"query": "What time is it in Tokyo?", "expected_ids": [], "negative": true}
+{"query": "Tell me a joke about drummers", "expected_ids": [], "negative": true}
+{"query": "How many tracks can I have in a session?", "expected_ids": [], "negative": true}
+{"query": "What is the capital of France?", "expected_ids": [], "negative": true}
+{"query": "Remind me about the meeting tomorrow", "expected_ids": [], "negative": true}
+{"query": "How do I delete my account?", "expected_ids": [], "negative": true}
+{"query": "Play some jazz while I work", "expected_ids": [], "negative": true}

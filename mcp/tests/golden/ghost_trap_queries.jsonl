@@ -1,0 +1,5 @@
+{"query": "how do I tap tempo?", "trap_section": "rack-patching-hardware", "trap": "tap is a substring of the rack keyword tape, so the tempo question retrieves the rack guide"}
+{"query": "how do I rec a vocal take?", "trap_section": "piano-roll-step-rec", "trap": "rec is a literal keyword of step-rec, so a recording question also retrieves the piano roll"}
+{"query": "tap the beat to set the tempo", "trap_section": "rack-patching-hardware", "trap": "tap is a substring of tape"}
+{"query": "what key is this song in?", "trap_section": "piano-roll-step-rec", "trap": "key is a substring of the piano-roll keyword keyboard, so a musical-key question also retrieves the piano roll"}
+{"query": "are there any templates?", "trap_section": "rack-patching-hardware", "trap": "are is a substring of the rack title word hardware, so a templates question retrieves the rack guide"}
