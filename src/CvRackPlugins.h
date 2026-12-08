@@ -67,8 +67,10 @@ public:
     void deinitialise() override {}
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
-        // A-m2: denormal guard for calls outside Tracktion's device callback
-        // (smoke tests, offline renderer), which disables denormals itself.
+        // P-09: callee-side denormal guard for calls outside Tracktion's
+        // device callback (smoke tests, offline renderer). Whether the
+        // offline renderer itself disables denormals is unverified —
+        // this guard is what covers those calls, not the renderer.
         juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 1
@@ -176,8 +178,10 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
-        // A-m2: denormal guard for calls outside Tracktion's device callback
-        // (smoke tests, offline renderer), which disables denormals itself.
+        // P-09: callee-side denormal guard for calls outside Tracktion's
+        // device callback (smoke tests, offline renderer). Whether the
+        // offline renderer itself disables denormals is unverified —
+        // this guard is what covers those calls, not the renderer.
         juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 2
@@ -307,8 +311,10 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
-        // A-m2: denormal guard for calls outside Tracktion's device callback
-        // (smoke tests, offline renderer), which disables denormals itself.
+        // P-09: callee-side denormal guard for calls outside Tracktion's
+        // device callback (smoke tests, offline renderer). Whether the
+        // offline renderer itself disables denormals is unverified —
+        // this guard is what covers those calls, not the renderer.
         juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 1
@@ -457,8 +463,10 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
-        // A-m2: denormal guard for calls outside Tracktion's device callback
-        // (smoke tests, offline renderer), which disables denormals itself.
+        // P-09: callee-side denormal guard for calls outside Tracktion's
+        // device callback (smoke tests, offline renderer). Whether the
+        // offline renderer itself disables denormals is unverified —
+        // this guard is what covers those calls, not the renderer.
         juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 1
@@ -572,8 +580,10 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
-        // A-m2: denormal guard for calls outside Tracktion's device callback
-        // (smoke tests, offline renderer), which disables denormals itself.
+        // P-09: callee-side denormal guard for calls outside Tracktion's
+        // device callback (smoke tests, offline renderer). Whether the
+        // offline renderer itself disables denormals is unverified —
+        // this guard is what covers those calls, not the renderer.
         juce::ScopedNoDenormals noDenormals;
         if (fc.destBuffer == nullptr
             || fc.destBuffer->getNumChannels() < 1

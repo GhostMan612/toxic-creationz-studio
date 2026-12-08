@@ -8,6 +8,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <cmath>
+#include <iostream>
 
 //==============================================================================
 // Owned, Interruptible Background VST3 Scanner (Cooperative Cancellation)
@@ -2797,8 +2798,35 @@ void MainComponent::timerCallback()
     if (edit != nullptr && (edit->getTransport().isPlaying() || recordingManager.isRecording()))
     {
         const double posSec = edit->getTransport().getPosition().inSeconds();
+
+        // P-07: the engine already measures per-block CPU — Tracktion's
+        // DeviceManager wraps every device block in a
+        // ScopedPerformanceMeasurement (pinned tracktion_engine c629312,
+        // tracktion_DeviceManager.cpp) — but nothing in TCS ever read it.
+        // Polled here on the message thread only (no audio-thread work):
+        // getCpuUsage() is the 0..1 fraction of CPU time in the audio
+        // callback, and getCPUStatistics().meanSeconds is the mean block
+        // wall time. The 50% line is the Pack 5 rule of thumb, labelled
+        // as such — it is not a TCS requirement. The log line fires once
+        // per crossing (not every tick) so a hot session does not spam.
+        const float cpuUsage = engine.getDeviceManager().getCpuUsage();
+        const double meanBlockMs = engine.getDeviceManager().getCPUStatistics().meanSeconds * 1000.0;
+        const juce::String cpuText = " CPU " + juce::String (cpuUsage * 100.0f, 0) + "% (block "
+                                   + juce::String (meanBlockMs, 2) + " ms)";
+        if (cpuUsage > 0.5f && ! cpuOver50Logged)
+        {
+            cpuOver50Logged = true;
+            std::cerr << "[P-07] audio CPU above 50% (Pack 5 rule of thumb): "
+                      << (cpuUsage * 100.0f) << "%, mean block "
+                      << meanBlockMs << " ms" << std::endl;
+        }
+        else if (cpuUsage <= 0.5f)
+        {
+            cpuOver50Logged = false;
+        }
+
         statusLabel.setText (
-            (recordingManager.isRecording() ? "Recording: " : "Playing: ") + juce::String (posSec, 2) + "s",
+            (recordingManager.isRecording() ? "Recording: " : "Playing: ") + juce::String (posSec, 2) + "s" + cpuText,
             juce::dontSendNotification);
         arrangementView.repaint();
     }

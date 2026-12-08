@@ -129,6 +129,11 @@ public:
         if (! tcs::isSafeExportFileName (safeActor) || ! tcs::isSafeExportFileName (safeAction))
             return 0;
 
+        // P-09: the K-weighted meter in the per-file loop below runs two
+        // recursive IIR filters per frame; same guard as
+        // MixdownExporter::exportSeamlessLoopWav (see there for the why).
+        juce::ScopedNoDenormals noDenormals;
+
         const auto voxDir = outputRoot.getChildFile ("vox");
         voxDir.createDirectory();
         juce::AudioFormatManager fm;
@@ -241,6 +246,10 @@ public:
         asset.category = category;
         asset.loop = loop;
         asset.variationGroup = variationGroup.isEmpty() ? category : variationGroup;
+
+        // P-09: same denormal guard as processVoxBarkBatch above — the
+        // K-weighted meter loop below drives recursive IIR filters.
+        juce::ScopedNoDenormals noDenormals;
 
         juce::AudioFormatManager fm;
         fm.registerBasicFormats();

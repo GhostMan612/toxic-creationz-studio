@@ -74,6 +74,12 @@ public:
     static juce::AudioBuffer<float> renderSfx (SfxCategory category,
                                                const SfxRenderParams& params = {})
     {
+        // P-09: the one-pole `filteredNoise` state below decays over up to
+        // 20 s of rendered audio — the denormal generator shape. This runs
+        // on the message thread / IPC handlers, never the audio thread, so
+        // the cost here is render time, not glitches.
+        juce::ScopedNoDenormals noDenormals;
+
         constexpr double sampleRate = 44100.0;
         const int frames = juce::jlimit (64, static_cast<int> (20.0 * sampleRate),
                                          static_cast<int> (std::lround (params.durationSec * sampleRate)));
