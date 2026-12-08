@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ai_audio_worker import _write_bytes_atomic
+from tcs_audio_caps import check_audio_input_cap
 
 
 _SAFE_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -92,12 +93,22 @@ def _read_duration(path: Path) -> tuple[float, int, float]:
     try:
         with wave.open(str(path), "rb") as wav:
             nframes = wav.getnframes()
-            frames = wav.readframes(nframes)
+            frames = wav.readframes(min(nframes, 60 * max(1, wav.getframerate())))
             rate = wav.getframerate()
             sampwidth = wav.getsampwidth()
             duration = nframes / max(1, rate)
     except Exception as exc:  # pragma: no cover - corrupt fixture path
         raise VoiceCloneError(f"Invalid reference WAV: {exc}") from exc
+    # F-10: cap check on the header values (no second open, no frame read).
+    # A ValueError here is a validation failure, not a corrupt file, so it
+    # is translated to VoiceCloneError rather than wrapped as "Invalid
+    # reference WAV". The readframes above is capped at the 60 s enrollment
+    # window: enrollment rejects anything over 60 s below, so a longer file
+    # used to be read in full and *then* rejected.
+    try:
+        check_audio_input_cap(path, nframes=nframes, rate=rate)
+    except ValueError as exc:
+        raise VoiceCloneError(str(exc)) from exc
     peak = 0.0
     if frames:
         if sampwidth == 1:
