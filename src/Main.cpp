@@ -5273,7 +5273,7 @@ int MainComponent::runHeadlessSmokeTest()
         }
         const auto& tal = links.back();
         if (juce::String (tal.name) != "TAL-NoiseMaker" || tal.openSource
-            || juce::String (tal.license) != "Freeware")
+            || juce::String (tal.license) != "Freeware (not open source)")
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-031 freeware plugin mislabelled as open source" << std::endl;
             return 1;
