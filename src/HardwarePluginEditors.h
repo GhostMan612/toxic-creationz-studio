@@ -55,8 +55,19 @@ protected:
     virtual void updateMeters() {}
     virtual void syncPlayhead (double beats, bool isPlaying) { juce::ignoreUnused (beats, isPlaying); }
 
+    // N-01: the 30 Hz base timer repaints only when a subclass reports a
+    // visible change. Default is true (repaint every tick) so an editor
+    // that does not track its displayed state keeps the old behaviour;
+    // each faceplate below overrides this by comparing its displayed
+    // values against the last-painted snapshot.
+    virtual bool needsRepaint() { return true; }
+
     te::Plugin& plugin;
     juce::String title;
+    // N-02: precomputed once in the ctor — paint() must never call
+    // toUpperCase() or format strings per frame.
+    juce::String titleUpper;
+    juce::String footerText;
     juce::Colour accentColour;
     std::vector<KnobControl> knobs;
     std::vector<std::unique_ptr<juce::TextButton>> pads;
@@ -82,7 +93,11 @@ private:
     void updateMeters() override;
     void syncPlayhead (double beats, bool isPlaying) override;
     void paint (juce::Graphics& g) override;
+    bool needsRepaint() override;
     int activeStep = -1;
+    int lastPaintedStep = -2;
+    // N-02: upper-cased column labels, computed once in the ctor.
+    juce::String columnsUpper[11];
 };
 
 class VintageSamplerEditor : public HardwareEditorBase
@@ -93,10 +108,16 @@ public:
     void paint (juce::Graphics& g) override;
 private:
     void updateMeters() override;
+    bool needsRepaint() override;
     juce::TextButton loadButton;
     juce::TextButton resetButton;
     juce::Label sampleLabel;
     std::unique_ptr<juce::FileChooser> chooser;
+    // N-01: fingerprint of the preview buffer last painted (length +
+    // two probe samples). A load/reset that changes the buffer repaints;
+    // an idle editor does not.
+    int lastPaintedNumSamples = -1;
+    float lastPaintedProbe0 = 0.0f, lastPaintedProbeMid = 0.0f;
 };
 
 class AnalogTapeEditor : public HardwareEditorBase
@@ -109,8 +130,14 @@ public:
 private:
     void updateMeters() override;
     void syncPlayhead (double beats, bool isPlaying) override;
+    bool needsRepaint() override;
+    // M-02: UI-side one-pole smoothed needle values (corrected EMA
+    // weights, 0.82/0.18 per 30 Hz tick, tau ~= 168 ms). The audio-thread
+    // atomics are read raw and never written from the UI.
     float leftNeedle = -60.0f, rightNeedle = -60.0f;
+    float lastPaintedLeftNeedle = -60.0f, lastPaintedRightNeedle = -60.0f;
     float reelAngle = 0.0f;
+    float lastPaintedReelAngle = 0.0f;
 };
 
 class SidechainCompEditor : public HardwareEditorBase
@@ -120,7 +147,11 @@ public:
     void paint (juce::Graphics& g) override;
 private:
     void updateMeters() override;
+    bool needsRepaint() override;
+    // M-02: UI-side one-pole smoothed GR (0.82/0.18 per 30 Hz tick).
+    // The label shows the smoothed value, matching the bar.
     float reductionDb = 0.0f;
+    float lastPaintedReductionDb = 0.0f;
 };
 
 class VocalChannelEditor : public HardwareEditorBase
@@ -130,7 +161,11 @@ public:
     void paint (juce::Graphics& g) override;
 private:
     void updateMeters() override;
+    bool needsRepaint() override;
+    // M-02: UI-side one-pole smoothed limiter GR (0.82/0.18 per 30 Hz
+    // tick). The label shows the smoothed value, matching the bar.
     float limiterGrDb = 0.0f;
+    float lastPaintedLimiterGrDb = 0.0f;
 };
 
 class AutoPitchTunerEditor : public HardwareEditorBase
@@ -140,7 +175,14 @@ public:
     void paint (juce::Graphics& g) override;
 private:
     void updateMeters() override;
+    bool needsRepaint() override;
     float detectedHz = 0.0f;
     int nearestMidi = 69;
     float centsError = 0.0f;
+    // N-02: preformatted in updateMeters(); paint() only draws them.
+    juce::String tunerNoteName { "--" };
+    juce::String tunerReadout;
+    float lastPaintedHz = -1.0f;
+    int lastPaintedMidi = -1;
+    float lastPaintedCents = 0.0f;
 };

@@ -28,6 +28,9 @@ HardwareEditorBase::HardwareEditorBase (te::Plugin& targetPlugin, juce::String f
       accentColour (accent),
       panelWidth (width), panelHeight (height)
 {
+    // N-02: upper-case once here; paint() draws the stored strings.
+    titleUpper = title.toUpperCase();
+    footerText = "TOXIC CREATIONZ STUDIO  /  " + titleUpper;
     setOpaque (true);
     titleLabel.setText (title, juce::dontSendNotification);
     titleLabel.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
@@ -177,9 +180,12 @@ int HardwareEditorBase::countUnboundSliders() const noexcept
 void HardwareEditorBase::drawSilkscreen (juce::Graphics& g, const juce::String& text,
                                          juce::Rectangle<float> area, juce::Colour colour) const
 {
+    // N-02: no toUpperCase() here — callers pass already-upper-case text
+    // (faceplate titles are upper-cased once in the ctor; the TR-808
+    // column labels are cached upper-case in Tr808Editor).
     g.setColour (colour);
     g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle ("Bold")));
-    g.drawText (text.toUpperCase(), area, juce::Justification::centred, false);
+    g.drawText (text, area, juce::Justification::centred, false);
 }
 
 void HardwareEditorBase::drawSectionBlock (juce::Graphics& g, juce::Rectangle<float> area,
@@ -243,7 +249,7 @@ void HardwareEditorBase::paint (juce::Graphics& g)
 
     g.setColour (muted);
     g.setFont (juce::Font (juce::FontOptions (9.0f)));
-    g.drawText ("TOXIC CREATIONZ STUDIO  /  " + title.toUpperCase(),
+    g.drawText (footerText,
                 4, getHeight() - 16, getWidth() - 8, 12, juce::Justification::centredLeft, false);
 }
 
@@ -268,13 +274,27 @@ void HardwareEditorBase::timerCallback()
     const auto& transport = plugin.edit.getTransport();
     const double beats = plugin.edit.tempoSequence.toBeats (transport.getPosition()).inBeats();
     syncPlayhead (beats, transport.isPlaying());
-    repaint();
+    // N-01: the base timer no longer repaints unconditionally. Each
+    // faceplate reports whether a displayed value moved since the last
+    // paint; an idle editor (transport stopped, meters at rest) issues
+    // no repaint at all. Child controls (knobs, buttons, labels) repaint
+    // themselves.
+    if (needsRepaint())
+        repaint();
 }
 
 //------------------------------------------------------------------------------
 Tr808Editor::Tr808Editor (te::Plugin& p)
     : HardwareEditorBase (p, "TR-808 DRUM SYNTH", crimson, 880, 360)
 {
+    // N-02: upper-case the constant column labels once; paint() draws
+    // the cached strings (drawSilkscreen no longer upper-cases).
+    const char* columns[11] = {
+        "AC", "BD", "SD", "LT/LC", "MT/MC", "HT/HC",
+        "RS/CL", "CP/MA", "CB", "CY", "OH/CH"
+    };
+    for (int i = 0; i < 11; ++i)
+        columnsUpper[i] = juce::String (columns[i]).toUpperCase();
     setSectionDividers ({ crimson, juce::Colour (0xffff8000), amber, juce::Colour (0xffd4d4d4), silkscreen });
     addKnob ("kickDecay", "KICK DEC", 20, 52, 66);
     addKnob ("kickTone", "KICK TONE", 96, 52, 66);
@@ -315,20 +335,23 @@ void Tr808Editor::syncPlayhead (double beats, bool isPlaying)
 {
     const int next = isPlaying ? (static_cast<int> (beats * 4.0) % 16 + 16) % 16 : -1;
     if (next != activeStep)
-    {
         activeStep = next;
-        repaint();
-    }
+    // N-01: no repaint() here — the base timer repaints when
+    // needsRepaint() sees the step change.
+}
+
+bool Tr808Editor::needsRepaint()
+{
+    if (activeStep == lastPaintedStep)
+        return false;
+    lastPaintedStep = activeStep;
+    return true;
 }
 
 void Tr808Editor::paint (juce::Graphics& g)
 {
     HardwareEditorBase::paint (g);
     drawRackEars (g);
-    const char* columns[11] = {
-        "AC", "BD", "SD", "LT/LC", "MT/MC", "HT/HC",
-        "RS/CL", "CP/MA", "CB", "CY", "OH/CH"
-    };
     const float columnWidth = static_cast<float> (getWidth() - 40) / 11.0f;
     for (int i = 0; i < 11; ++i)
     {
@@ -338,8 +361,8 @@ void Tr808Editor::paint (juce::Graphics& g)
         if (active)
             drawSectionBlock (g, area, i < 4 ? crimson : amber);
         else
-            drawDummyCap (g, area, columns[i]);
-        drawSilkscreen (g, columns[i], area, active ? juce::Colour (0xffffffff) : muted);
+            drawDummyCap (g, area, columnsUpper[i]);
+        drawSilkscreen (g, columnsUpper[i], area, active ? juce::Colour (0xffffffff) : muted);
     }
 
     const float stepWidth = static_cast<float> (getWidth() - 40) / 16.0f;
@@ -457,6 +480,27 @@ void VintageSamplerEditor::updateMeters()
         sampleLabel.setText (sampler->getLoadedSampleName(), juce::dontSendNotification);
 }
 
+bool VintageSamplerEditor::needsRepaint()
+{
+    // N-01: the waveform preview only changes when the sample buffer
+    // does (Load / Reset). Compare a cheap fingerprint; idle editors
+    // do not repaint.
+    auto* sampler = dynamic_cast<VintageSamplerPlugin*> (&plugin);
+    if (sampler == nullptr)
+        return false;
+    const auto& buffer = sampler->getSampleBufferForPreview();
+    const int numSamples = buffer.getNumSamples();
+    const float probe0 = numSamples > 0 ? buffer.getSample (0, 0) : 0.0f;
+    const float probeMid = numSamples > 0 ? buffer.getSample (0, numSamples / 2) : 0.0f;
+    if (numSamples == lastPaintedNumSamples && probe0 == lastPaintedProbe0
+        && probeMid == lastPaintedProbeMid)
+        return false;
+    lastPaintedNumSamples = numSamples;
+    lastPaintedProbe0 = probe0;
+    lastPaintedProbeMid = probeMid;
+    return true;
+}
+
 //------------------------------------------------------------------------------
 AnalogTapeEditor::AnalogTapeEditor (te::Plugin& p)
     : HardwareEditorBase (p, "ANALOG TAPE DECK", amber, 640, 320)
@@ -521,18 +565,39 @@ void AnalogTapeEditor::syncPlayhead (double beats, bool isPlaying)
         const float twoPi = juce::MathConstants<float>::twoPi;
         reelAngle = std::fmod (static_cast<float> (beats) * 0.35f, twoPi);
     }
-    repaint();
+    // N-01: no repaint() here — the base timer repaints when
+    // needsRepaint() sees a needle or reel move.
+}
+
+bool AnalogTapeEditor::needsRepaint()
+{
+    // 0.05 dB needle epsilon and ~0.06 deg reel epsilon: below the
+    // smallest visible needle step at this faceplate size.
+    const bool changed = std::abs (leftNeedle - lastPaintedLeftNeedle) > 0.05f
+                      || std::abs (rightNeedle - lastPaintedRightNeedle) > 0.05f
+                      || std::abs (reelAngle - lastPaintedReelAngle) > 0.001f;
+    if (! changed)
+        return false;
+    lastPaintedLeftNeedle = leftNeedle;
+    lastPaintedRightNeedle = rightNeedle;
+    lastPaintedReelAngle = reelAngle;
+    return true;
 }
 
 void AnalogTapeEditor::updateMeters()
 {
     if (auto* tape = dynamic_cast<AnalogTapePlugin*> (&plugin))
     {
-        const float db = tape->currentLevelDb.load();
-        leftNeedle = db;
-        rightNeedle = db - 0.5f;
+        // M-02 + M-03: one-pole EMA (0.82/0.18 per 30 Hz tick) applied
+        // UI-side to each channel's own atomic — the fake-stereo
+        // "R = L - 0.5 dB" is gone. The label shows the smoothed value,
+        // matching the needles.
+        constexpr float keep = 0.82f;
+        constexpr float take = 0.18f;
+        leftNeedle  = keep * leftNeedle  + take * tape->currentLevelDbL.load();
+        rightNeedle = keep * rightNeedle + take * tape->currentLevelDbR.load();
         if (! meterLabels.empty())
-            meterLabels[0]->setText ("VU " + juce::String (db, 1) + " dB",
+            meterLabels[0]->setText ("VU " + juce::String (leftNeedle, 1) + " dB",
                                      juce::dontSendNotification);
     }
 }
@@ -573,11 +638,22 @@ void SidechainCompEditor::updateMeters()
 {
     if (auto* comp = dynamic_cast<SidechainCompressorPlugin*> (&plugin))
     {
-        reductionDb = comp->currentGainReductionDb.load();
+        // M-02: one-pole EMA (0.82/0.18 per 30 Hz tick) applied UI-side;
+        // the audio-thread atomic is read raw and never written here.
+        // The label shows the smoothed value, matching the bar.
+        reductionDb = 0.82f * reductionDb + 0.18f * comp->currentGainReductionDb.load();
         if (! meterLabels.empty())
             meterLabels[0]->setText ("GR " + juce::String (reductionDb, 1) + " dB",
                                      juce::dontSendNotification);
     }
+}
+
+bool SidechainCompEditor::needsRepaint()
+{
+    if (std::abs (reductionDb - lastPaintedReductionDb) <= 0.05f)
+        return false;
+    lastPaintedReductionDb = reductionDb;
+    return true;
 }
 
 //------------------------------------------------------------------------------
@@ -610,11 +686,21 @@ void VocalChannelEditor::updateMeters()
 {
     if (auto* vocal = dynamic_cast<VocalChannelPlugin*> (&plugin))
     {
-        limiterGrDb = vocal->currentLimiterGrDb.load();
+        // M-02: one-pole EMA (0.82/0.18 per 30 Hz tick) applied UI-side.
+        // The label shows the smoothed value, matching the bar.
+        limiterGrDb = 0.82f * limiterGrDb + 0.18f * vocal->currentLimiterGrDb.load();
         if (! meterLabels.empty())
             meterLabels[0]->setText ("LIMITER GR " + juce::String (limiterGrDb, 1) + " dB",
                                      juce::dontSendNotification);
     }
+}
+
+bool VocalChannelEditor::needsRepaint()
+{
+    if (std::abs (limiterGrDb - lastPaintedLimiterGrDb) <= 0.05f)
+        return false;
+    lastPaintedLimiterGrDb = limiterGrDb;
+    return true;
 }
 
 //------------------------------------------------------------------------------
@@ -640,19 +726,17 @@ void AutoPitchTunerEditor::paint (juce::Graphics& g)
     g.setColour (edge);
     g.drawRoundedRectangle (tunerRect, 6.0f, 1.2f);
 
-    // Note badge + Hz readout
-    const auto noteName = juce::MidiMessage::getMidiNoteName (nearestMidi, true, true, 4);
+    // Note badge + Hz readout (N-02: preformatted in updateMeters();
+    // paint() only draws the stored strings).
     g.setColour (std::abs (centsError) < 10.0f ? emerald : amber);
     g.setFont (juce::Font (juce::FontOptions (26.0f, juce::Font::bold)));
-    g.drawText (detectedHz > 20.0f ? noteName : "--",
+    g.drawText (detectedHz > 20.0f ? tunerNoteName : "--",
                 tunerRect.withHeight (52.0f).translated (0.0f, 8.0f).toNearestInt(),
                 juce::Justification::centred);
 
     g.setColour (muted);
     g.setFont (juce::Font (juce::FontOptions (11.5f)));
-    g.drawText (detectedHz > 20.0f
-                    ? (juce::String (detectedHz, 1) + " Hz (" + (centsError >= 0.0f ? "+" : "") + juce::String (centsError, 1) + " ct)")
-                    : "Waiting for pitch...",
+    g.drawText (detectedHz > 20.0f ? tunerReadout : "Waiting for pitch...",
                 tunerRect.withTrimmedTop (56.0f).withHeight (22.0f).toNearestInt(),
                 juce::Justification::centred);
 
@@ -681,17 +765,35 @@ void AutoPitchTunerEditor::updateMeters()
         detectedHz = tuner->detectedHz.load();
         nearestMidi = tuner->nearestMidi.load();
         centsError = tuner->centsError.load();
+        // N-02: format once here, on the timer side; paint() draws the
+        // stored strings. The tuner is excluded from M-02 smoothing —
+        // smoothing Hz/cents would misreport pitch.
+        tunerNoteName = juce::MidiMessage::getMidiNoteName (nearestMidi, true, true, 4);
+        tunerReadout = juce::String (detectedHz, 1) + " Hz ("
+                     + (centsError >= 0.0f ? "+" : "") + juce::String (centsError, 1) + " ct)";
         if (! meterLabels.empty())
         {
-            const auto noteName = juce::MidiMessage::getMidiNoteName (nearestMidi, true, true, 4);
             meterLabels[0]->setText (detectedHz > 20.0f
-                                         ? ("PITCH " + noteName + " | " + juce::String (detectedHz, 1)
-                                            + " Hz (" + juce::String (centsError, 1) + " ct)")
+                                         ? ("PITCH " + tunerNoteName + " | " + tunerReadout)
                                          : "PITCH --",
                                      juce::dontSendNotification);
         }
-        repaint();
+        // N-01: no repaint() here — the base timer repaints when
+        // needsRepaint() sees a pitch change.
     }
+}
+
+bool AutoPitchTunerEditor::needsRepaint()
+{
+    const bool changed = std::abs (detectedHz - lastPaintedHz) > 0.05f
+                      || nearestMidi != lastPaintedMidi
+                      || std::abs (centsError - lastPaintedCents) > 0.05f;
+    if (! changed)
+        return false;
+    lastPaintedHz = detectedHz;
+    lastPaintedMidi = nearestMidi;
+    lastPaintedCents = centsError;
+    return true;
 }
 
 //------------------------------------------------------------------------------

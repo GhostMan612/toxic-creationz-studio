@@ -47,7 +47,9 @@ public:
     // (audit A-m3); `options` carries the progress / cancel / timeout
     // contract, and the clip source swap + UndoManager transaction happen on
     // the message thread only after the pool job succeeds, so a cancelled
-    // bounce leaves no partial take and no undo entry.
+    // bounce leaves no partial take and no undo entry. `outErrorMessage`
+    // (when non-null) receives a human-readable failure reason for the
+    // status path — currently only the C-06 oversize rejection sets it.
     static bool applyBounceToTakeDsp (te::Edit& edit,
                                       tracktion::EditItemID clipID,
                                       DspOperation op,
@@ -55,7 +57,8 @@ public:
                                       double normEnd,
                                       const juce::File& takesDirectory,
                                       juce::File* outBouncedFile = nullptr,
-                                      const MixdownExporter::RenderOptions& options = {});
+                                      const MixdownExporter::RenderOptions& options = {},
+                                      juce::String* outErrorMessage = nullptr);
 
     static juce::File getDefaultTakesDirectory (const juce::File& currentEditFile);
 
@@ -79,6 +82,10 @@ public:
 private:
     te::WaveAudioClip* resolveWaveClip() const;
     void reloadWaveformSummary();
+    // C-02: rebuilds the footer line from the cached summary fields.
+    // Runs on the message thread (callAsync swap-in / clear path);
+    // paint() only draws the stored string.
+    void rebuildMetaText();
     void triggerOperation (DspOperation op);
     juce::Rectangle<int> getWaveformBounds() const;
     double xToNorm (int x) const;
@@ -93,6 +100,9 @@ private:
     double cachedSampleRate = 44100.0;
     juce::int64 cachedTotalSamples = 0;
     int cachedChannels = 0;
+    // C-02: footer line, precomputed by rebuildMetaText() — paint()
+    // must not build Strings per frame.
+    juce::String metaText;
 
     std::vector<float> peakMinL, peakMaxL;
     std::vector<float> peakMinR, peakMaxR;

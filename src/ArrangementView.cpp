@@ -243,6 +243,11 @@ void ArrangementView::setEdit (te::Edit* newEdit)
     horizontalScrollBeats = 0.0;
     verticalScrollOffsetPx = 0;
     waveformCache.clear();
+    // C-01: drop in-flight pool builds for the old edit (their swap-in
+    // is generation-checked and would no-op, but the pending set must
+    // not keep the new edit's files marked as building).
+    pendingWaveformBuilds.clear();
+    ++waveformGeneration;
 
     // Auto-select the first available MIDI clip in the Edit.
     if (edit != nullptr)
@@ -464,24 +469,32 @@ float ArrangementView::getAutomationValueAtY (int y, int trackIdx) const
     return -60.0f + norm * 66.0f;
 }
 
-const ArrangementView::WaveformSummary* ArrangementView::getOrBuildWaveformSummary (const juce::File& file)
+// C-01: cache-only lookup for paint() — a pure map find by full path.
+// No file open, no existsAsFile(), no mod-time syscall. A miss draws
+// nothing this frame; the caller kicks off requestWaveformSummary().
+const ArrangementView::WaveformSummary* ArrangementView::getCachedWaveformSummary (const juce::File& file)
+{
+    auto it = waveformCache.find (file.getFullPathName());
+    return it == waveformCache.end() ? nullptr : &it->second;
+}
+
+// C-01: worker-thread half — the old getOrBuildWaveformSummary body,
+// minus the cache insert (that happens on the message thread in the
+// callAsync swap-in below). Checks existence + mod time at build time
+// and stores the mod time with the entry.
+bool ArrangementView::buildWaveformSummary (const juce::File& file, WaveformSummary& summary)
 {
     if (! file.existsAsFile())
-        return nullptr;
+        return false;
 
-    const auto key = file.getFullPathName();
     const auto mod = file.getLastModificationTime().toMilliseconds();
-    auto it = waveformCache.find (key);
-    if (it != waveformCache.end() && it->second.modTimeMs == mod)
-        return &it->second;
 
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
     if (reader == nullptr || reader->lengthInSamples <= 0)
-        return nullptr;
+        return false;
 
-    WaveformSummary summary;
     summary.modTimeMs = mod;
     constexpr int numBuckets = 96;
     const juce::int64 total = reader->lengthInSamples;
@@ -490,14 +503,52 @@ const ArrangementView::WaveformSummary* ArrangementView::getOrBuildWaveformSumma
 
     for (int b = 0; b < numBuckets; ++b)
     {
-        const juce::int64 startSample = (static_cast<juce::int64> (b) * total) / numBuckets;
+        const int64_t startSample = (static_cast<juce::int64> (b) * total) / numBuckets;
         const int readN = static_cast<int> (std::min<juce::int64> (block, total - startSample));
         if (readN > 0 && reader->read (&tmp, 0, readN, startSample, true, false))
             summary.peaks[static_cast<size_t> (b)] = juce::jlimit (0.0f, 1.0f, tmp.getMagnitude (0, 0, readN));
     }
 
-    auto [inserted, _] = waveformCache.insert_or_assign (key, summary);
-    return &inserted->second;
+    return true;
+}
+
+// C-01: schedules a render-pool build for one file. Coalesced by path
+// (a second paint while the job is in flight does not queue another),
+// SafePointer-guarded and generation-checked exactly like
+// WaveformEditorComponent::reloadWaveformSummary, so a stale job (edit
+// reloaded) is dropped and a destroyed view is never touched.
+void ArrangementView::requestWaveformSummary (const juce::File& file)
+{
+    const auto key = file.getFullPathName();
+    if (waveformCache.find (key) != waveformCache.end()
+        || pendingWaveformBuilds.find (key) != pendingWaveformBuilds.end())
+        return;
+
+    pendingWaveformBuilds.insert (key);
+    const int generation = waveformGeneration;
+    juce::Component::SafePointer<ArrangementView> safeThis (this);
+
+    auto* job = new MixdownExporter::LambdaJob ("Timeline waveform summary",
+        [file, key, safeThis, generation]
+        {
+            WaveformSummary summary;
+            const bool built = buildWaveformSummary (file, summary);
+
+            juce::MessageManager::callAsync ([safeThis, generation, key, summary, built]
+            {
+                if (safeThis == nullptr || safeThis->waveformGeneration != generation)
+                    return;
+
+                safeThis->pendingWaveformBuilds.erase (key);
+                if (built)
+                    safeThis->waveformCache.insert_or_assign (key, summary);
+                safeThis->repaint();
+            });
+
+            return juce::ThreadPoolJob::jobHasFinished;
+        });
+
+    MixdownExporter::getRenderThreadPool().addJob (job, true);
 }
 
 void ArrangementView::paint (juce::Graphics& g)
@@ -721,7 +772,12 @@ void ArrangementView::paint (juce::Graphics& g)
                 {
                     if (clipW > 24)
                     {
-                        if (const auto* summary = getOrBuildWaveformSummary (waveClip->getSourceFileReference().getFile()))
+                        // C-01: cache-only read inside paint(). On a miss
+                        // the peaks build on the render pool and this
+                        // frame draws nothing for the clip; the swap-in
+                        // repaints when the summary lands.
+                        const juce::File clipFile = waveClip->getSourceFileReference().getFile();
+                        if (const auto* summary = getCachedWaveformSummary (clipFile))
                         {
                             const int bodyY = clipRect.getY() + 18;
                             const int bodyH = std::max (8, clipRect.getHeight() - 22);
@@ -734,6 +790,13 @@ void ArrangementView::paint (juce::Graphics& g)
                                 const float amp = summary->peaks[std::min<size_t> (b, 95)] * static_cast<float> (bodyH) * 0.48f;
                                 g.drawVerticalLine (clipRect.getX() + 4 + px, midY - amp, midY + amp + 1.0f);
                             }
+                        }
+                        else
+                        {
+                            // C-01: cache miss — queue the pool build.
+                            // The summary swaps in (and repaints) later;
+                            // this frame draws no peaks for the clip.
+                            requestWaveformSummary (clipFile);
                         }
 
                         // Fade ramps + Clip gain badge
