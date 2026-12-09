@@ -54,8 +54,9 @@ Copy-Item "docs\PLUGIN_LINKS.md" (Join-Path $StageDir "PLUGIN_LINKS.md")
 
 # VERSION.txt (W-02): the tag is the source of truth for the version; the
 # EXE's file version follows the CMake version, derived from the same tag.
-# No LICENSE.txt is staged: the repo has no licence (D7, Glenn's call) and
-# no licence file may be invented for the package.
+# LICENSE is not staged in the ZIP: the repo license is the
+# personal-use LICENSE at the root (Glenn's decision, 8 Dec 2026),
+# and the 13-file package gate is unchanged.
 $VersionTag = (git describe --tags --match "v*" --abbrev=0 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $VersionTag) { $VersionTag = "dev" }
 $CommitSha = (git rev-parse HEAD 2>$null)

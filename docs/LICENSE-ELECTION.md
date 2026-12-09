@@ -1,13 +1,12 @@
 # Licence Election — Toxic Creationz Studio
 
-> Status: **undecided, pending decision D7 (Glenn's call)**. This file records
-> the position; it does not elect a licence, and it must not be read as
-> electing one. No commercial licence is recorded in this repo — **do NOT
-> assume one is held or not held**.
->
-> TCS's own code has no licence (see "TCS's own code" below). Until D7 is
-> decided, no `LICENSE`, `LICENSE.txt`, `NOTICE`, or `THIRD_PARTY_LICENSES.md`
-> is created for the repo, and no licence is named for the repo.
+> Status: **TCS's own licence DECIDED 8 Dec 2026 (Glenn, main chat
+> ~18:50 CST): private, personal use — see `LICENSE` at the repo
+> root.** TCS is not open source; the repo stays public on GitHub.
+> The body of this file is a dated record of the position before
+> that decision (the upstream JUCE/Tracktion commercial-vs-open
+> elections remain open — no commercial licence is recorded in this
+> repo, **do NOT assume one is held or not held**).
 
 ## The two horns
 
