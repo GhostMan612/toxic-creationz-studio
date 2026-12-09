@@ -873,9 +873,12 @@ MainComponent::MainComponent()
         options.resizable = false;
         options.launchAsync();
     };
-    aiBrainButton.onClick = []
+    aiBrainButton.onClick = [this]
     {
         auto panel = std::make_unique<AiBrainSettingsComponent>();
+        // WO-032 Phase B: the dialog is a separate top-level window, so it
+        // does NOT inherit MainComponent's look-and-feel — style it explicitly.
+        panel->setLookAndFeel (&studioLookAndFeel);
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned (panel.release());
         options.content->setSize (520, 320);
