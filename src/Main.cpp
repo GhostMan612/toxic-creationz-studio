@@ -5872,6 +5872,47 @@ int MainComponent::runHeadlessSmokeTest()
     // WO-032: Hybrid AI brain settings hygiene
     //===========================================================================
     {
+        // Phase B: point the dialog at a temp config file so --smoke-test
+        // never touches the real ~/Documents config (isolation invariant).
+        // While the override is set, the panel ctor also skips the legacy
+        // migration, so a smoke run can never read or delete the real
+        // pre-recon6 ai_brain.json either.
+        const auto brainConfig = tempDir.getChildFile ("ai_brain_config.json");
+        AiBrainSettingsComponent::setSettingsFileOverrideForTesting (brainConfig);
+
+        // Legacy migration (temp paths only): a pre-recon6 ai_brain.json
+        // carrying a plaintext api_key migrates its non-secret settings and
+        // the legacy file — key included — is deleted, never copied.
+        const auto legacyConfig = tempDir.getChildFile ("ai_brain_legacy.json");
+        {
+            auto* legacy = new juce::DynamicObject();
+            legacy->setProperty ("routing", "local_only");
+            legacy->setProperty ("provider", "custom");
+            legacy->setProperty ("base_url", "https://example.invalid/v1");
+            legacy->setProperty ("model", "sentinel-model");
+            legacy->setProperty ("uvr_dir", tempDir.getFullPathName());
+            legacy->setProperty ("api_key", "SENTINEL-LEGACY-KEY-DO-NOT-USE");
+            if (! legacyConfig.replaceWithText (juce::JSON::toString (juce::var (legacy), true)))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-032 legacy AI Brain fixture write" << std::endl;
+                return 1;
+            }
+        }
+        if (! AiBrainSettingsComponent::migrateLegacySettingsFile (legacyConfig, brainConfig)
+            || legacyConfig.existsAsFile())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-032 legacy AI Brain settings migration" << std::endl;
+            return 1;
+        }
+        const auto migratedText = brainConfig.loadFileAsString();
+        if (! migratedText.contains ("local_only") || ! migratedText.contains ("sentinel-model")
+            || migratedText.containsIgnoreCase ("api_key")
+            || migratedText.contains ("SENTINEL-LEGACY-KEY-DO-NOT-USE"))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-032 migrated AI Brain config leaks or drops settings" << std::endl;
+            return 1;
+        }
+
         {
             AiBrainSettingsComponent panel;
             panel.setSize (520, 300);
@@ -5890,7 +5931,51 @@ int MainComponent::runHeadlessSmokeTest()
                 std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain panel child not laid out" << std::endl;
                 return 1;
             }
+
+            // Phase B round-trip: drive the dialog controls, save, reload.
+            AiBrainSettingsComponent::Settings sentinel;
+            sentinel.routing = "cloud_primary";
+            sentinel.provider = "custom";
+            sentinel.baseUrl = "https://example.invalid/v1";
+            sentinel.model = "sentinel-model";
+            sentinel.uvrDir = tempDir.getFullPathName();
+            panel.setSettings (sentinel);
+            const auto echoed = panel.getSettings();
+            if (echoed.routing != sentinel.routing || echoed.provider != sentinel.provider
+                || echoed.baseUrl != sentinel.baseUrl || echoed.model != sentinel.model
+                || echoed.uvrDir != sentinel.uvrDir)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain panel settings echo" << std::endl;
+                return 1;
+            }
+            if (! panel.saveToDisk())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain settings save" << std::endl;
+                return 1;
+            }
         }
+
+        // Fresh load with no panel alive must round-trip, and the file must
+        // carry zero key material.
+        const auto reloaded = AiBrainSettingsComponent::loadFromDisk();
+        if (reloaded.routing != "cloud_primary" || reloaded.provider != "custom"
+            || reloaded.baseUrl != "https://example.invalid/v1"
+            || reloaded.model != "sentinel-model"
+            || reloaded.uvrDir != tempDir.getFullPathName())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-032 AI Brain settings round-trip" << std::endl;
+            return 1;
+        }
+        const auto configText = brainConfig.loadFileAsString();
+        if (configText.containsIgnoreCase ("api_key")
+            || configText.containsIgnoreCase ("OPENROUTER_API_KEY")
+            || configText.containsIgnoreCase ("TCS_CUSTOM_LLM_API_KEY"))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-032 API key leaked into AI Brain config" << std::endl;
+            return 1;
+        }
+        brainConfig.deleteFile();
+        AiBrainSettingsComponent::clearSettingsFileOverrideForTesting();
 
         const auto brainSession = tempDir.getChildFile ("aidaw_wo032_brain.tracktionedit");
         app.currentEditFile = brainSession;

@@ -585,6 +585,7 @@ if(TCS_BUILD_TESTS AND NOT ANDROID)
         tests/TcsDspTests.cpp
         tests/TcsExportPathGuardTests.cpp
         tests/TcsLoudnessTests.cpp
+        tests/TcsAiBrainSettingsTests.cpp
         # GhostBrain/GhostKnowledge are desktop-only sources (AIDAW
         # target); compiling them into this target too is intentional —
         # same as CoreIsolationCheck.cpp in tcs_core_isolation and AIDAW.
