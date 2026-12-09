@@ -35,23 +35,35 @@
       "speaker": null
     },
     "imported": {
-      "imported": 4,
-      "ok": true
+      "clips_imported": 4,
+      "track_indices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "tracks_created": 4
     },
     "transcriptions": [
       {
+        "clip_index": 0,
         "file_path": "<TMP>/SeparatedStems/song_<TS>/bass.wav",
+        "name": "bass",
         "result": {
           "ok": true
         },
-        "stem": "bass"
+        "stem": "bass",
+        "track_index": 1
       },
       {
+        "clip_index": 0,
         "file_path": "<TMP>/SeparatedStems/song_<TS>/vocals.wav",
+        "name": "vocals",
         "result": {
           "ok": true
         },
-        "stem": "vocals"
+        "stem": "vocals",
+        "track_index": 2
       }
     ]
   },
@@ -59,33 +71,44 @@
     {
       "method": "audio.import_arrangement",
       "params": {
-        "atomic": true,
-        "files": [
-          "<TMP>/SeparatedStems/song_<TS>/drums.wav",
-          "<TMP>/SeparatedStems/song_<TS>/bass.wav",
-          "<TMP>/SeparatedStems/song_<TS>/vocals.wav",
-          "<TMP>/SeparatedStems/song_<TS>/other.wav"
-        ],
-        "target_stems": [
-          "vocals",
-          "guitar",
-          "bass",
-          "drums"
+        "stems": [
+          {
+            "file_path": "<TMP>/SeparatedStems/song_<TS>/drums.wav",
+            "name": "drums",
+            "start_beat": 0.0
+          },
+          {
+            "file_path": "<TMP>/SeparatedStems/song_<TS>/bass.wav",
+            "name": "bass",
+            "start_beat": 0.0
+          },
+          {
+            "file_path": "<TMP>/SeparatedStems/song_<TS>/vocals.wav",
+            "name": "vocals",
+            "start_beat": 0.0
+          },
+          {
+            "file_path": "<TMP>/SeparatedStems/song_<TS>/other.wav",
+            "name": "other",
+            "start_beat": 0.0
+          }
         ]
       }
     },
     {
       "method": "audio.transcribe_to_midi",
       "params": {
-        "file_path": "<TMP>/SeparatedStems/song_<TS>/bass.wav",
-        "polyphonic": true
+        "clip_index": 0,
+        "polyphonic": true,
+        "track_index": 1
       }
     },
     {
       "method": "audio.transcribe_to_midi",
       "params": {
-        "file_path": "<TMP>/SeparatedStems/song_<TS>/vocals.wav",
-        "polyphonic": true
+        "clip_index": 0,
+        "polyphonic": true,
+        "track_index": 2
       }
     }
   ],
@@ -93,8 +116,14 @@
     {
       "method": "audio.import_arrangement",
       "result": {
-        "imported": 4,
-        "ok": true
+        "clips_imported": 4,
+        "track_indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "tracks_created": 4
       }
     },
     {

@@ -1739,24 +1739,61 @@ class McpWorkerTests(unittest.TestCase):
         import audio_identify_worker
 
         srv = _load_daw_mcp_server()
-        split = {"backend_used": "uvr5", "fallback_reason": "",
-                 "stems": ["C:/stems/vocals.wav", "C:/stems/guitar.wav"]}
-        with patch.object(ai_audio_worker, "separate_stems", return_value=split) as mock_split, \
-             patch.object(audio_identify_worker, "identify_clip", return_value={"key": "C"}), \
-             patch.object(srv, "send_daw_rpc", new_callable=AsyncMock) as mock_rpc:
-            mock_rpc.side_effect = [
-                {"imported": 2},
-                {"clip": "guitar"},
-                {"clip": "vocals"},
-            ]
-            result = asyncio.run(srv.deconstruct_song_to_midi("C:/song.wav"))
-            self.assertEqual(result["backend_used"], "uvr5")
-            self.assertEqual(len(result["transcriptions"]), 2)
-            methods = [call.args[0] for call in mock_rpc.await_args_list]
-            self.assertEqual(methods[0], "audio.import_arrangement")
-            self.assertEqual(methods[1:], ["audio.transcribe_to_midi", "audio.transcribe_to_midi"])
-            self.assertTrue(all(call.args[1]["polyphonic"] for call in mock_rpc.await_args_list[1:]))
-            mock_split.assert_called_once()
+        # W2-15a: the real dict shape separate_stems returns on every
+        # backend — {name: absolute_path} — not the list-of-paths shape
+        # this mock used to carry (a fourth shape no backend produces).
+        # The stem files are real (empty) temp files: deconstruct only
+        # imports stems whose file exists, so the stem -> track mapping
+        # cannot shift on a missing file.
+        with tempfile.TemporaryDirectory() as tmp:
+            stems_dir = Path(tmp) / "stems"
+            stems_dir.mkdir()
+            vocals = stems_dir / "vocals.wav"
+            guitar = stems_dir / "guitar.wav"
+            vocals.touch()
+            guitar.touch()
+            split = {"backend_used": "uvr5", "fallback_reason": "",
+                     "stems": {"vocals": str(vocals), "guitar": str(guitar)}}
+            with patch.object(ai_audio_worker, "separate_stems", return_value=split) as mock_split, \
+                 patch.object(audio_identify_worker, "identify_clip", return_value={"key": "C"}), \
+                 patch.object(srv, "send_daw_rpc", new_callable=AsyncMock) as mock_rpc:
+                mock_rpc.side_effect = [
+                    {"tracks_created": 2, "clips_imported": 2, "track_indices": [3, 4]},
+                    {"clip": "guitar"},
+                    {"clip": "vocals"},
+                ]
+                result = asyncio.run(srv.deconstruct_song_to_midi("C:/song.wav"))
+                self.assertEqual(result["backend_used"], "uvr5")
+                self.assertEqual(len(result["transcriptions"]), 2)
+                methods = [call.args[0] for call in mock_rpc.await_args_list]
+                self.assertEqual(methods[0], "audio.import_arrangement")
+                self.assertEqual(methods[1:], ["audio.transcribe_to_midi", "audio.transcribe_to_midi"])
+                self.assertTrue(all(call.args[1]["polyphonic"] for call in mock_rpc.await_args_list[1:]))
+                # W2-15a: the import payload is the WO-028 stems shape, and
+                # each transcription addresses its IMPORTED clip by index.
+                import_params = mock_rpc.await_args_list[0].args[1]
+                self.assertEqual(import_params, {
+                    "stems": [
+                        {"name": "vocals", "file_path": str(vocals), "start_beat": 0.0},
+                        {"name": "guitar", "file_path": str(guitar), "start_beat": 0.0},
+                    ],
+                })
+                self.assertNotIn("files", import_params)
+                self.assertNotIn("target_stems", import_params)
+                self.assertNotIn("atomic", import_params)
+                # Transcribe order follows transcribe_stems (guitar, then
+                # vocals); track indices come from the import result.
+                self.assertEqual(mock_rpc.await_args_list[1].args[1],
+                                 {"track_index": 4, "clip_index": 0, "polyphonic": True})
+                self.assertEqual(mock_rpc.await_args_list[2].args[1],
+                                 {"track_index": 3, "clip_index": 0, "polyphonic": True})
+                self.assertNotIn("file_path", mock_rpc.await_args_list[1].args[1])
+                self.assertNotIn("file_path", mock_rpc.await_args_list[2].args[1])
+                self.assertEqual(
+                    [(t["stem"], t["track_index"], t["clip_index"])
+                     for t in result["transcriptions"]],
+                    [("guitar", 4, 0), ("vocals", 3, 0)])
+                mock_split.assert_called_once()
 
         with patch.object(ai_audio_worker, "discover_uvr5_models",
                           return_value={"models_dir": "C:/models", "models": []}) as mock_discover:
@@ -3760,29 +3797,66 @@ class TestUvr5PhaseA(unittest.TestCase):
         import audio_identify_worker
 
         srv = _load_daw_mcp_server()
-        split = {"backend_used": "uvr5", "fallback_reason": "",
-                 "stems": {"vocals": "C:/stems/vocals.wav",
-                           "guitar": "C:/stems/guitar.wav",
-                           "piano": "C:/stems/piano.wav"}}
-        with patch.object(ai_audio_worker, "separate_stems", return_value=split) as mock_split, \
-             patch.object(audio_identify_worker, "identify_clip", return_value={"key": "C"}), \
-             patch.object(srv, "send_daw_rpc", new_callable=AsyncMock) as mock_rpc:
-            mock_rpc.side_effect = [
-                {"imported": 3},
-                {"clip": "guitar"},
-                {"clip": "vocals"},
-                {"clip": "piano"},
-            ]
-            result = asyncio.run(srv.deconstruct_song_to_midi("C:/song.wav"))
-            self.assertEqual(len(result["transcriptions"]), 3)
-            self.assertEqual([t["stem"] for t in result["transcriptions"]],
-                             ["guitar", "vocals", "piano"])
-            methods = [call.args[0] for call in mock_rpc.await_args_list]
-            self.assertEqual(methods[0], "audio.import_arrangement")
-            import_params = mock_rpc.await_args_list[0].args[1]
-            self.assertEqual(import_params["files"],
-                             ["C:/stems/vocals.wav", "C:/stems/guitar.wav", "C:/stems/piano.wav"])
-            mock_split.assert_called_once()
+        # W2-15a: stem files are real (empty) temp files — deconstruct
+        # only imports stems whose file exists. The import result's
+        # track_indices map stems to tracks in stems order.
+        with tempfile.TemporaryDirectory() as tmp:
+            stems_dir = Path(tmp) / "stems"
+            stems_dir.mkdir()
+            paths = {}
+            for name in ("vocals", "guitar", "piano"):
+                p = stems_dir / f"{name}.wav"
+                p.touch()
+                paths[name] = str(p)
+            split = {"backend_used": "uvr5", "fallback_reason": "",
+                     "stems": {"vocals": paths["vocals"],
+                               "guitar": paths["guitar"],
+                               "piano": paths["piano"]}}
+            with patch.object(ai_audio_worker, "separate_stems", return_value=split) as mock_split, \
+                 patch.object(audio_identify_worker, "identify_clip", return_value={"key": "C"}), \
+                 patch.object(srv, "send_daw_rpc", new_callable=AsyncMock) as mock_rpc:
+                mock_rpc.side_effect = [
+                    {"tracks_created": 3, "clips_imported": 3, "track_indices": [0, 1, 2]},
+                    {"clip": "guitar"},
+                    {"clip": "vocals"},
+                    {"clip": "piano"},
+                ]
+                result = asyncio.run(srv.deconstruct_song_to_midi("C:/song.wav"))
+                self.assertEqual(len(result["transcriptions"]), 3)
+                self.assertEqual([t["stem"] for t in result["transcriptions"]],
+                                 ["guitar", "vocals", "piano"])
+                methods = [call.args[0] for call in mock_rpc.await_args_list]
+                self.assertEqual(methods[0], "audio.import_arrangement")
+                # W2-15a: the import payload is the WO-028 stems shape —
+                # the old {"files", "target_stems", "atomic"} payload
+                # always failed with -32602 "Missing stems array".
+                import_params = mock_rpc.await_args_list[0].args[1]
+                self.assertEqual(import_params, {
+                    "stems": [
+                        {"name": "vocals", "file_path": paths["vocals"], "start_beat": 0.0},
+                        {"name": "guitar", "file_path": paths["guitar"], "start_beat": 0.0},
+                        {"name": "piano", "file_path": paths["piano"], "start_beat": 0.0},
+                    ],
+                })
+                self.assertNotIn("files", import_params)
+                self.assertNotIn("target_stems", import_params)
+                self.assertNotIn("atomic", import_params)
+                # Each transcription addresses its IMPORTED clip by index
+                # (stems order vocals@0, guitar@1, piano@2; transcribe
+                # order follows transcribe_stems: guitar, vocals, piano).
+                self.assertEqual(mock_rpc.await_args_list[1].args[1],
+                                 {"track_index": 1, "clip_index": 0, "polyphonic": True})
+                self.assertEqual(mock_rpc.await_args_list[2].args[1],
+                                 {"track_index": 0, "clip_index": 0, "polyphonic": True})
+                self.assertEqual(mock_rpc.await_args_list[3].args[1],
+                                 {"track_index": 2, "clip_index": 0, "polyphonic": True})
+                for call in mock_rpc.await_args_list[1:]:
+                    self.assertNotIn("file_path", call.args[1])
+                self.assertEqual(
+                    [(t["stem"], t["track_index"], t["clip_index"])
+                     for t in result["transcriptions"]],
+                    [("guitar", 1, 0), ("vocals", 0, 0), ("piano", 2, 0)])
+                mock_split.assert_called_once()
 
     def test_phase_a_configure_default_model_and_ensembles(self) -> None:
         srv = _load_daw_mcp_server()
@@ -3803,6 +3877,214 @@ class TestUvr5PhaseA(unittest.TestCase):
             saved2 = asyncio.run(srv.save_uvr5_ensemble("karaoke2", ["model_c"], cfg_file))
             self.assertEqual(saved2["saved"], "karaoke2")
             self.assertIn("vocal_duo", saved2["ensembles"])
+
+    def test_w15a_separate_audio_stems_uvr5_dict_shape(self) -> None:
+        """W2-15a: separate_audio_stems works with a UVR5-shaped result.
+
+        The UVR5 backend returns stems as a {name: absolute_path} dict
+        (a 6-stem model adds guitar + piano). The old
+        ``sep_meta["stems"].get(stem_name)`` call crashed with
+        AttributeError on any non-dict shape; this pins the dict path
+        end to end — every stem gets a track + an import, with the
+        right file_path — so a shape regression fails here, not in
+        production after minutes of separation work.
+        """
+        from ai_audio_worker import generate_stem
+
+        srv = _load_daw_mcp_server()
+        fake_sep = {"backend_used": "uvr5", "fallback_reason": "",
+                    "stems": {"vocals": "C:/stems/vocals.wav",
+                              "drums": "C:/stems/drums.wav",
+                              "bass": "C:/stems/bass.wav",
+                              "guitar": "C:/stems/guitar.wav",
+                              "piano": "C:/stems/piano.wav",
+                              "other": "C:/stems/other.wav"}}
+
+        async def _fake_run_worker(func, *args, **kwargs):
+            return fake_sep
+
+        track_counter = {"next": 10}
+        import_calls: list[dict] = []
+
+        async def _fake_rpc(method: str, params: dict | None = None, **_kwargs):
+            if method == "track.create":
+                idx = track_counter["next"]
+                track_counter["next"] += 1
+                return {"track_index": idx}
+            import_calls.append(dict(params or {}))
+            return {"track_index": params["track_index"], "clip_name": params["clip_name"]}
+
+        mock_rpc = AsyncMock(side_effect=_fake_rpc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src_wav = Path(tmp) / "mix.wav"
+            generate_stem("synth bass", 0.75, src_wav, backend="offline")
+            with patch.object(srv, "run_worker", _fake_run_worker), \
+                 patch.object(srv, "send_daw_rpc", mock_rpc):
+                res = asyncio.run(srv.separate_audio_stems(
+                    str(src_wav), import_to_daw=True, backend="uvr5",
+                    model_name="UVR-MDX-NET-Inst_HQ_3",
+                ))
+        self.assertEqual(len(res["imported"]), 6)
+        self.assertEqual(mock_rpc.await_count, 12)
+        self.assertEqual(
+            [c["file_path"] for c in import_calls],
+            [fake_sep["stems"][name] for name in
+             ("vocals", "drums", "bass", "guitar", "piano", "other")])
+        self.assertTrue(all(c["start_beat"] == 0.0 for c in import_calls))
+
+    def test_w15l_read_stereo_wav_widths(self) -> None:
+        """W2-15l: _read_stereo_wav accepts 8/16/24/32-bit PCM, exact values.
+
+        The 16-bit row pins the pre-change decode byte-identically
+        (same array("h") decode and 1/32768 scale); the other rows pin
+        the new width branches to float in [-1, 1].
+        """
+        from ai_audio_worker import _read_stereo_wav
+
+        cases = [
+            # (sampwidth, interleaved raw ints/bytes, expected (left, right))
+            (2, [0, -32768, 32767, 16384],
+             ([0.0, 32767 / 32768.0], [-1.0, 0.5])),
+            (1, [128, 0, 255, 192],
+             ([0.0, 127 / 128.0], [-1.0, 0.5])),
+            (3, [0, -8388608, 8388607, 4194304],
+             ([0.0, 8388607 / 8388608.0], [-1.0, 0.5])),
+            (4, [0, -2147483648, 2147483647, 1073741824],
+             ([0.0, 2147483647 / 2147483648.0], [-1.0, 0.5])),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for sampwidth, values, (exp_left, exp_right) in cases:
+                with self.subTest(sampwidth=sampwidth):
+                    path = Path(tmp) / f"w{sampwidth}.wav"
+                    if sampwidth == 1:
+                        frames = bytes(values)
+                    elif sampwidth == 2:
+                        frames = struct.pack("<4h", *values)
+                    else:
+                        frames = b"".join(
+                            int(v).to_bytes(sampwidth, "little", signed=True)
+                            for v in values
+                        )
+                    with wave.open(str(path), "wb") as wf:
+                        wf.setnchannels(2)
+                        wf.setsampwidth(sampwidth)
+                        wf.setframerate(44100)
+                        wf.writeframes(frames)
+                    left, right, rate = _read_stereo_wav(path)
+                    self.assertEqual(rate, 44100)
+                    self.assertEqual(left, exp_left)
+                    self.assertEqual(right, exp_right)
+            # Mono duplicates the single channel (unchanged behaviour).
+            with self.subTest(sampwidth="mono-16"):
+                path = Path(tmp) / "mono.wav"
+                with wave.open(str(path), "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(44100)
+                    wf.writeframes(struct.pack("<2h", 0, 32767))
+                left, right, _rate = _read_stereo_wav(path)
+                self.assertEqual(left, [0.0, 32767 / 32768.0])
+                self.assertEqual(right, [0.0, 32767 / 32768.0])
+
+    def test_w15l_separate_stems_24bit(self) -> None:
+        """W2-15l: separate_stems on a DAW-bounced 24-bit WAV.
+
+        A 24-bit source (the DAW's bounce bit depth) separates into 4
+        valid stereo 16-bit stems; 8/32-bit inputs separate without
+        error too. The 16-bit behaviour is pinned by
+        test_separate_stems_offline_four_wav_integrity.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            src16 = Path(tmp) / "mix16.wav"
+            generate_stem(
+                prompt="full electronic groove",
+                duration_sec=1.0,
+                output_path=src16,
+                backend="offline",
+                key="Am",
+                bpm=124.0,
+            )
+            with wave.open(str(src16), "rb") as wf:
+                frames16 = wf.readframes(wf.getnframes())
+                rate = wf.getframerate()
+            samples16 = struct.unpack(f"<{len(frames16) // 2}h", frames16)
+            for sampwidth, scale in ((3, 256), (4, 65536), (1, None)):
+                with self.subTest(sampwidth=sampwidth):
+                    src = Path(tmp) / f"mix{sampwidth * 8}bit.wav"
+                    if sampwidth == 1:
+                        frames = bytes(
+                            max(0, min(255, (s // 256) + 128)) for s in samples16
+                        )
+                    else:
+                        frames = b"".join(
+                            int(max(-(1 << (sampwidth * 8 - 1)),
+                                    min((1 << (sampwidth * 8 - 1)) - 1,
+                                        s * scale))).to_bytes(
+                                sampwidth, "little", signed=True)
+                            for s in samples16
+                        )
+                    with wave.open(str(src), "wb") as wf:
+                        wf.setnchannels(2)
+                        wf.setsampwidth(sampwidth)
+                        wf.setframerate(rate)
+                        wf.writeframes(frames)
+                    stems_dir = Path(tmp) / f"stems{sampwidth}"
+                    res = separate_stems(src, stems_dir, backend="offline")
+                    self.assertEqual(res["backend_used"], "offline_spectral_splitter")
+                    self.assertEqual(set(res["stems"].keys()),
+                                     {"drums", "bass", "vocals", "other"})
+                    for stem_name, stem_path_str in res["stems"].items():
+                        stem_path = Path(stem_path_str)
+                        self.assertTrue(stem_path.is_file(), f"Missing stem {stem_name}")
+                        with wave.open(str(stem_path), "rb") as wf:
+                            self.assertEqual(wf.getnchannels(), 2)
+                            self.assertEqual(wf.getsampwidth(), 2)
+                            self.assertEqual(wf.getframerate(), 44100)
+                            frames_out = wf.readframes(wf.getnframes())
+                        if sampwidth == 3:
+                            unpacked = struct.unpack(
+                                f"<{len(frames_out) // 2}h", frames_out)
+                            self.assertGreater(
+                                max(abs(s) for s in unpacked), 100,
+                                f"Stem {stem_name} was silent")
+
+    def test_w15n_separate_stems_cap(self) -> None:
+        """W2-15n: separate_stems rejects over-cap inputs before reading.
+
+        The shared caps module (tcs_audio_caps) is the one cap for all
+        readers; the fixtures are sparse (a header claiming 2 hours, a
+        header truncated to just over 500 MB), so the rejection must be
+        fast (< 1 s) and name the cap — no frames are ever read.
+        """
+        def _write_wav_header(path: Path, seconds: float) -> None:
+            data_bytes = int(seconds * 44100 * 2 * 2)
+            header = (
+                b"RIFF" + struct.pack("<I", 36 + data_bytes) + b"WAVE"
+                + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 44100 * 4, 4, 16)
+                + b"data" + struct.pack("<I", data_bytes)
+            )
+            path.write_bytes(header)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Over the duration cap: 2-hour header, 44-byte file.
+            long_wav = Path(tmp) / "two_hours.wav"
+            _write_wav_header(long_wav, 2 * 3600)
+            started = time.monotonic()
+            with self.assertRaises(ValueError) as ctx:
+                separate_stems(long_wav, Path(tmp) / "out_long", backend="offline")
+            self.assertLess(time.monotonic() - started, 1.0)
+            self.assertIn("600s", str(ctx.exception))
+            # Over the byte cap: valid 1-second header, sparse 500 MB + 1.
+            big_wav = Path(tmp) / "big.wav"
+            _write_wav_header(big_wav, 1.0)
+            with open(big_wav, "r+b") as fh:
+                fh.truncate(500 * 1024 * 1024 + 1)
+            started = time.monotonic()
+            with self.assertRaises(ValueError) as ctx:
+                separate_stems(big_wav, Path(tmp) / "out_big", backend="offline")
+            self.assertLess(time.monotonic() - started, 1.0)
+            self.assertIn("524288000", str(ctx.exception))
 
     def test_phase_a_separate_tool_passes_uvr5_params(self) -> None:
         from ai_audio_worker import generate_stem
