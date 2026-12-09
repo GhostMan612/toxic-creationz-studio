@@ -3572,7 +3572,13 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         ipcLoopOptions.timeoutMs = 30000;
         ipcLoopOptions.protectedFile = projectFile;
 
-        if (! MixdownExporter::exportSeamlessLoopWav (*edit, startBeat, endBeat, outWav, targetLufs, tailSeconds, ipcLoopOptions, sampleRate, format))
+        // Spec 02, rule 4: the result records whether the sample-peak
+        // ceiling bound (`limited`) and the LUFS actually achieved —
+        // a limited export reports limited, never silent success at
+        // the target. The ceiling is labelled sample-peak (rule 6):
+        // there is still no true-peak estimator.
+        tcs::loudness::LoudnessApplyResult loopApply;
+        if (! MixdownExporter::exportSeamlessLoopWav (*edit, startBeat, endBeat, outWav, targetLufs, tailSeconds, ipcLoopOptions, sampleRate, format, &loopApply))
             return makeErrorResponse (id, -32603, "Seamless loop render failed");
 
         const double actualRate = sampleRate > 0.0
@@ -3584,6 +3590,9 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         res->setProperty ("end_beat", endBeat);
         res->setProperty ("tail_seconds", tailSeconds);
         res->setProperty ("target_lufs", targetLufs);
+        res->setProperty ("achieved_lufs", loopApply.achievedLufs);
+        res->setProperty ("limited", loopApply.limited);
+        res->setProperty ("peak_ceiling", "sample-peak");
         res->setProperty ("sample_rate", actualRate);
         res->setProperty ("format", format);
         res->setProperty ("measurement", "bs1770_k_weighted_gated");
@@ -3721,9 +3730,15 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
 
         // T-13: intentionally transaction-free — render/file output only, no
         // Edit mutation.
+        // Spec 02, rule 4: the result records, per written bark, whether
+        // the sample-peak ceiling bound (`limited_count`, plus the
+        // per-bark `achieved_lufs`) — a limited bark reports limited,
+        // never silent success at the target. The ceiling is labelled
+        // sample-peak (rule 6): there is still no true-peak estimator.
         juce::Array<juce::File> files;
+        juce::Array<tcs::loudness::LoudnessApplyResult> applyResults;
         const int written = tcs::game::GameAssetExporter::processVoxBarkBatch (
-            inputs, outDir, actor, action, targetLufs, &files);
+            inputs, outDir, actor, action, targetLufs, &files, &applyResults);
         if (written <= 0)
             return makeErrorResponse (id, -32603, "No VOX barks were processed");
 
@@ -3731,10 +3746,22 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         for (const auto& file : files)
             paths.add (file.getFullPathName());
 
+        int limitedCount = 0;
+        juce::Array<juce::var> achievedLufs;
+        for (const auto& apply : applyResults)
+        {
+            if (apply.limited)
+                ++limitedCount;
+            achievedLufs.add (apply.achievedLufs);
+        }
+
         auto* res = new juce::DynamicObject();
         res->setProperty ("count", written);
         res->setProperty ("output_dir", outDir.getFullPathName());
         res->setProperty ("target_lufs", targetLufs);
+        res->setProperty ("achieved_lufs", juce::var (achievedLufs));
+        res->setProperty ("limited_count", limitedCount);
+        res->setProperty ("peak_ceiling", "sample-peak");
         res->setProperty ("files", juce::var (paths));
         return makeResultResponse (id, juce::var (res));
     }

@@ -23,6 +23,55 @@ namespace tcs
 {
 namespace loudness
 {
+// Result of applying one loudness gain under a sample-peak ceiling
+// (spec 02, rule 4 — the Waveform "Limited" precedent): the export
+// outcome records when the ceiling bound, and the LUFS actually
+// achieved, instead of silently reporting success at the target.
+struct LoudnessApplyResult
+{
+    // True ONLY when the sample-peak ceiling bound and reduced the gain
+    // below the value the LUFS target alone would have needed. A clean
+    // hit of the target is never limited.
+    bool limited = false;
+    // LUFS actually achieved after the applied gain: the measured LUFS
+    // plus the applied gain in dB. Equals the target when not limited,
+    // below the target when limited. This is the gain-implied value, not
+    // a re-measurement — the export applies one scalar gain, it does not
+    // re-render or re-measure (spec 02, rules 2-3).
+    double achievedLufs = -70.0;
+    // The (already clamped, call-site) LUFS target the gain was computed
+    // against. Callers keep their own clamps; this function changes no
+    // target or ceiling value.
+    double targetLufs = -70.0;
+    // The linear gain actually applied.
+    double gain = 1.0;
+};
+
+// One scalar loudness gain under a SAMPLE-peak ceiling (spec 02, rule 4).
+// `targetLufs` is the caller's already-clamped target; `ceilingDb` is the
+// sample-peak ceiling in dBFS (today -1.0 dBFS on both normalize paths).
+// F-04: this is a sample-peak ceiling, NOT a true-peak ceiling — there is
+// still no 4x oversampled true-peak estimator, and no path may claim one.
+// The ceiling binds only when peak * gain would exceed it; only then is
+// the gain reduced (to ceiling / peak) and `limited` set.
+inline LoudnessApplyResult computeLimitedGain (double measuredLufs, double peak,
+                                              double targetLufs, double ceilingDb)
+{
+    LoudnessApplyResult result;
+    result.targetLufs = targetLufs;
+    const double gainDb = targetLufs - measuredLufs;
+    double gain = std::pow (10.0, gainDb / 20.0);
+    const double ceiling = std::pow (10.0, ceilingDb / 20.0);
+    if (peak > 1.0e-6 && peak * gain > ceiling)
+    {
+        gain = ceiling / peak;
+        result.limited = true;
+    }
+    result.gain = gain;
+    result.achievedLufs = measuredLufs + 20.0 * std::log10 (std::max (1.0e-12, gain));
+    return result;
+}
+
 class KWeightedLoudnessMeter
 {
 public:
@@ -49,6 +98,25 @@ public:
         }
 
         blockSamples = std::max (64, static_cast<int> (std::lround (sr * 0.1)));
+
+        // Spec 02, rule 5 (Audacity AllocBuffers precedent): pre-allocate
+        // the block store once up front instead of growing it per 100 ms
+        // block. 64 blocks cover ~6.4 s; longer audio grows past the
+        // reserve, amortised, as before — the reserve is a starting
+        // capacity, never a cap. Callers that know the frame count use
+        // reserveForFrames() for an exact fit.
+        blockMeans.reserve (64);
+    }
+
+    // Pre-allocate block storage for an expected frame count (spec 02,
+    // rule 5): one allocation up front, none per 100 ms block. Safe to
+    // call before any processFrame(); the meter still works past the
+    // reserve.
+    void reserveForFrames (int numFrames)
+    {
+        if (numFrames > 0)
+            blockMeans.reserve (blockMeans.size ()
+                + static_cast<size_t> (numFrames / blockSamples) + 2);
     }
 
     // Feed one interleaved frame (channel 1 required, channel 2 optional).
