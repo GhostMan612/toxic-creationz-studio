@@ -2975,18 +2975,18 @@ class Recon6AuthTests(unittest.TestCase):
         self.assertEqual(res, {"removed": 1})
         mock_forget.assert_called_once_with(None, True)
 
-    def test_scope_table_covers_all_78_tools(self) -> None:
+    def test_scope_table_covers_all_83_tools(self) -> None:
         srv = _load_daw_mcp_server()
         tools = {name for name, fn in vars(srv).items() if getattr(fn, "_tcs_tool", False)}
 
-        self.assertEqual(len(tools), 78)
+        self.assertEqual(len(tools), 83)
         self.assertEqual(set(srv.TOOL_SCOPES), tools)
         for name, scope in srv.TOOL_SCOPES.items():
             self.assertIsInstance(scope, srv.IpcScope)
             self.assertEqual(getattr(srv, name)._required_scope, scope)
 
         read_only = {n for n, s in srv.TOOL_SCOPES.items() if s == srv.IpcScope.READ_ONLY}
-        self.assertEqual(len(read_only), 20)
+        self.assertEqual(len(read_only), 21)
         destructive = {n for n, s in srv.TOOL_SCOPES.items() if s == srv.IpcScope.DESTRUCTIVE}
         self.assertEqual(destructive, {"forget_voice", "ask_hybrid_brain"})
 
@@ -3194,8 +3194,9 @@ class Recon6PyHardATests(unittest.TestCase):
         # W2-15i: 19 base call sites + 8 bounded ones (config mkdir,
         # save_config, 2x load_config, 3x _load_uvr5_brain_config,
         # generate_ai_audio_stem mkdir) — every to_thread-style call goes
-        # through run_worker so it carries a budget.
-        self.assertEqual(text.count("run_worker("), 27)
+        # through run_worker so it carries a budget. W-MAG adds 5 more
+        # (one per Magenta generate tool).
+        self.assertEqual(text.count("run_worker("), 32)
 
     def test_cpp_ghost_ask_extended_timeout_c02(self) -> None:
         cpp = (_MCP_DIR.parent / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
@@ -5024,6 +5025,334 @@ class W215PaginationSchemaTests(unittest.TestCase):
             "transport.control", {"action": "", "bpm": 120.0})
         self.assertFalse(res["is_playing"])
 
+
+class MagentaWorkerTests(unittest.TestCase):
+    """Magenta sidecar wiring: lazy import, config validation, mocked generate.
+
+    The real generate path needs TensorFlow + note-seq + a checkpoint, so
+    only the mocked test exercises generation; the rest pin the contract
+    that must hold with neither installed (server start, list, fail-fast
+    validation) and the scope registration of the five new tools.
+    """
+
+    def test_magenta_worker_imports_without_tensorflow(self) -> None:
+        import magenta_worker
+
+        self.assertNotIn("tensorflow", sys.modules)
+        self.assertNotIn("note_seq", sys.modules)
+        info = magenta_worker.list_magenta_models()
+        self.assertEqual(
+            sorted(info["families"]),
+            ["drums_rnn", "melody_rnn", "music_vae", "performance_rnn"])
+        self.assertEqual(
+            info["families"]["melody_rnn"]["configs"],
+            ["basic_rnn", "mono_rnn", "lookback_rnn", "attention_rnn"])
+        self.assertEqual(
+            info["families"]["drums_rnn"]["configs"],
+            ["one_drum", "drum_kit"])
+        self.assertEqual(
+            len(info["families"]["performance_rnn"]["configs"]), 9)
+        self.assertEqual(len(info["families"]["music_vae"]["configs"]), 23)
+        self.assertEqual(info["requirements"], "mcp/requirements-magenta.txt")
+        for present in info["dependencies"].values():
+            self.assertIsInstance(present, bool)
+
+    def test_magenta_generate_rejects_missing_checkpoint(self) -> None:
+        import magenta_worker
+
+        with self.assertRaises(magenta_worker.MagentaConfigError) as ctx:
+            magenta_worker.generate_magenta_melody(output_dir="/tmp/x")
+        self.assertIn("Exactly one of checkpoint_file", str(ctx.exception))
+        # Validation fails before the lazy heavy import.
+        self.assertNotIn("tensorflow", sys.modules)
+
+    def test_magenta_generate_rejects_unknown_config(self) -> None:
+        import magenta_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "ckpt"
+            ckpt.write_bytes(b"x")
+            with self.assertRaises(magenta_worker.MagentaConfigError) as ctx:
+                magenta_worker.generate_magenta_melody(
+                    checkpoint_file=str(ckpt), config="nope",
+                    output_dir=tmp)
+        self.assertIn("Unknown melody_rnn config", str(ctx.exception))
+
+    def test_magenta_generate_rejects_bad_primer(self) -> None:
+        import magenta_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "ckpt"
+            ckpt.write_bytes(b"x")
+            with self.assertRaises(magenta_worker.MagentaConfigError):
+                magenta_worker.generate_magenta_drums(
+                    checkpoint_file=str(ckpt),
+                    primer_drums=[[999]], output_dir=tmp)
+            with self.assertRaises(magenta_worker.MagentaConfigError):
+                magenta_worker.generate_magenta_performance(
+                    checkpoint_file=str(ckpt),
+                    primer_pitches=[60, 999], output_dir=tmp)
+
+    def test_magenta_checkpoint_prefix_accepted(self) -> None:
+        import magenta_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # A V2 checkpoint prefix has no file at the prefix itself,
+            # only <prefix>.index / .data-* — upstream accepts it.
+            (Path(tmp) / "model.ckpt.index").write_bytes(b"x")
+            checkpoint, bundle = magenta_worker._validate_checkpoint_or_bundle(
+                str(Path(tmp) / "model.ckpt"), None)
+            self.assertEqual(bundle, None)
+            self.assertTrue(checkpoint.endswith("model.ckpt"))
+            with self.assertRaises(magenta_worker.MagentaConfigError):
+                magenta_worker._validate_checkpoint_or_bundle(
+                    str(Path(tmp) / "missing.ckpt"), None)
+
+    def test_magenta_music_vae_interpolate_requires_two_midis(self) -> None:
+        import magenta_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "ckpt"
+            ckpt.write_bytes(b"x")
+            with self.assertRaises(magenta_worker.MagentaConfigError) as ctx:
+                magenta_worker.generate_magenta_music_vae(
+                    checkpoint_file=str(ckpt), mode="interpolate",
+                    input_midi_1=None, input_midi_2=None, output_dir=tmp)
+        self.assertIn("both input_midi_1 and input_midi_2",
+                      str(ctx.exception))
+
+    def test_magenta_music_vae_rejects_bundle(self) -> None:
+        import magenta_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(magenta_worker.MagentaConfigError) as ctx:
+                magenta_worker.generate_magenta_music_vae(
+                    bundle_file=str(Path(tmp) / "model.mag"), output_dir=tmp)
+        self.assertIn("no generator-bundle format", str(ctx.exception))
+
+    def test_magenta_shadowed_package_refused(self) -> None:
+        import magenta_worker
+
+        foreign = types.ModuleType("magenta")
+        foreign.__file__ = "/somewhere/else/magenta/__init__.py"
+        with patch.dict(sys.modules, {"magenta": foreign}):
+            with self.assertRaises(
+                    magenta_worker.MagentaDependencyError) as ctx:
+                magenta_worker._require_magenta_package()
+        self.assertIn("shadows", str(ctx.exception))
+
+    def test_magenta_shadowed_namespace_package_refused(self) -> None:
+        import magenta_worker
+
+        # Namespace packages have no __file__; the guard must check
+        # __path__ instead of treating a missing __file__ as foreign.
+        foreign = types.ModuleType("magenta")
+        foreign.__path__ = ["/somewhere/else/magenta"]
+        with patch.dict(sys.modules, {"magenta": foreign}):
+            with self.assertRaises(magenta_worker.MagentaDependencyError):
+                magenta_worker._require_magenta_package()
+
+    def test_magenta_vendored_namespace_package_accepted(self) -> None:
+        import magenta_worker
+
+        vendored = types.ModuleType("magenta")
+        vendored.__path__ = [str(_MCP_DIR / "magenta")]
+        with patch.dict(sys.modules, {"magenta": vendored}):
+            self.assertIs(magenta_worker._require_magenta_package(),
+                          vendored)
+
+    def test_magenta_server_tools_registered_and_listable(self) -> None:
+        srv = _load_daw_mcp_server()
+        tools = {name for name, fn in vars(srv).items()
+                 if getattr(fn, "_tcs_tool", False)}
+        magenta_tools = (
+            "list_magenta_models",
+            "generate_magenta_melody",
+            "generate_magenta_drums",
+            "generate_magenta_performance",
+            "generate_magenta_music_vae",
+        )
+        for name in magenta_tools:
+            self.assertIn(name, tools)
+            self.assertIn(name, srv.TOOL_SCOPES)
+        self.assertEqual(srv.TOOL_SCOPES["list_magenta_models"],
+                         srv.IpcScope.READ_ONLY)
+        for name in magenta_tools[1:]:
+            self.assertEqual(srv.TOOL_SCOPES[name], srv.IpcScope.MUTATE)
+        res = asyncio.run(srv.list_magenta_models())
+        self.assertEqual(
+            sorted(res["families"]),
+            ["drums_rnn", "melody_rnn", "music_vae", "performance_rnn"])
+
+    def _install_fake_magenta(self):
+        """Prime sys.modules with fake Magenta modules + fake note_seq.
+
+        The worker's _ensure_magenta is patched to return them, so the
+        mocked generate path never imports TensorFlow or note-seq.
+        Returns the (mods, cleanup) pair; caller registers cleanup.
+        """
+        import magenta_worker
+
+        class _FakeTempo:
+            def __init__(self, qpm):
+                self.qpm = qpm
+
+        class _FakeNote:
+            def __init__(self, end_time):
+                self.end_time = end_time
+
+        class _FakeSeq:
+            def __init__(self):
+                self.notes = [_FakeNote(0.25)]
+                self.tempos = [_FakeTempo(120.0)]
+                self.total_time = 0.25
+
+        class _FakeMelody:
+            def __init__(self, events):
+                self.events = list(events)
+
+            def to_sequence(self, qpm=120.0):
+                return _FakeSeq()
+
+        class _FakeArg:
+            def __init__(self):
+                self.float_value = 0.0
+                self.int_value = 0
+                self.string_value = ""
+
+        class _FakeArgs(dict):
+            def __missing__(self, key):
+                arg = _FakeArg()
+                self[key] = arg
+                return arg
+
+        class _FakeSections:
+            def add(self, start_time, end_time):
+                from types import SimpleNamespace
+
+                return SimpleNamespace(
+                    start_time=start_time, end_time=end_time)
+
+        class _FakeOptions:
+            def __init__(self):
+                self.args = _FakeArgs()
+                self.generate_sections = _FakeSections()
+
+        class _FakePb2:
+            def GeneratorOptions(self):
+                return _FakeOptions()
+
+        fake_note_seq = types.ModuleType("note_seq")
+        fake_note_seq.Melody = _FakeMelody
+        fake_note_seq.DEFAULT_QUARTERS_PER_MINUTE = 120.0
+        fake_note_seq.STANDARD_PPQ = 384
+        fake_note_seq.sequence_proto_to_midi_file = (
+            lambda seq, path: Path(path).write_bytes(b"fake-midi-bytes"))
+
+        class _FakeConfig:
+            def __init__(self):
+                self.details = object()
+                self.steps_per_quarter = 4
+
+        class _FakeModel:
+            def __init__(self, config):
+                self.config = config
+
+        class _FakeGenerator:
+            def __init__(self, model, details, steps_per_quarter,
+                         checkpoint, bundle):
+                self.model = model
+                self.checkpoint = checkpoint
+                self.bundle = bundle
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def close(self):
+                return None
+
+            def generate(self, sequence, options):
+                return _FakeSeq()
+
+        model_mod = types.ModuleType(
+            "magenta.models.melody_rnn.melody_rnn_model")
+        model_mod.default_configs = {"basic_rnn": _FakeConfig()}
+        model_mod.MelodyRnnModel = _FakeModel
+        gen_mod = types.ModuleType(
+            "magenta.models.melody_rnn.melody_rnn_sequence_generator")
+        gen_mod.MelodyRnnSequenceGenerator = _FakeGenerator
+
+        fakes = {
+            "magenta": types.ModuleType("magenta"),
+            "magenta.models": types.ModuleType("magenta.models"),
+            "magenta.models.melody_rnn": types.ModuleType(
+                "magenta.models.melody_rnn"),
+            "magenta.models.melody_rnn.melody_rnn_model": model_mod,
+            "magenta.models.melody_rnn.melody_rnn_sequence_generator": gen_mod,
+        }
+        saved = {name: sys.modules.get(name) for name in fakes}
+        sys.modules.update(fakes)
+        mods = {
+            "tf": object(),
+            "magenta": fakes["magenta"],
+            "note_seq": fake_note_seq,
+            "generator_pb2": _FakePb2(),
+            "music_pb2": object(),
+        }
+
+        def _cleanup():
+            for name, prev in saved.items():
+                if prev is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = prev
+
+        return mods, _cleanup
+
+    def test_magenta_generate_melody_mocked(self) -> None:
+        import magenta_worker
+
+        mods, cleanup = self._install_fake_magenta()
+        self.addCleanup(cleanup)
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "ckpt"
+            ckpt.write_bytes(b"x")
+            out = Path(tmp) / "out"
+            with patch.object(magenta_worker, "_ensure_magenta",
+                              return_value=mods):
+                res = magenta_worker.generate_magenta_melody(
+                    checkpoint_file=str(ckpt), config="basic_rnn",
+                    primer_melody=[60, -2, 60, -2, 67, -2, 67, -2],
+                    num_steps=32, num_outputs=1, output_dir=str(out))
+            self.assertEqual(res["family"], "melody_rnn")
+            self.assertEqual(res["config"], "basic_rnn")
+            self.assertEqual(len(res["midi_files"]), 1)
+            self.assertEqual(
+                Path(res["midi_files"][0]).read_bytes(), b"fake-midi-bytes")
+        self.assertNotIn("tensorflow", sys.modules)
+
+    def test_magenta_generate_melody_mocked_primer_too_long(self) -> None:
+        import magenta_worker
+
+        mods, cleanup = self._install_fake_magenta()
+        self.addCleanup(cleanup)
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "ckpt"
+            ckpt.write_bytes(b"x")
+            # Fake primer ends at 0.25 s; num_steps=1 is 0.125 s total, so
+            # the upstream tf.logging.fatal becomes a ValueError here.
+            with patch.object(magenta_worker, "_ensure_magenta",
+                              return_value=mods):
+                with self.assertRaises(magenta_worker.MagentaConfigError) as ctx:
+                    magenta_worker.generate_magenta_melody(
+                        checkpoint_file=str(ckpt), config="basic_rnn",
+                        primer_melody=[60], num_steps=1, num_outputs=1,
+                        output_dir=tmp)
+        self.assertIn("longer than the total number of steps",
+                      str(ctx.exception))
 
 
 if __name__ == "__main__":

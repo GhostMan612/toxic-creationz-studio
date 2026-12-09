@@ -17,7 +17,7 @@ pre-share one by setting TCS_DAW_IPC_TOKEN in the environment before
 launching both processes (the reliable path for a GUI double-click launch).
 
 The token carries a scope (TCS_DAW_IPC_SCOPE, default "read_only"): every
-one of the 75 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
+one of the 83 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
 DESTRUCTIVE, and require_scope enforces the mapping before dispatch — a
 tool called without its required scope fails with a clear error instead of
 silently succeeding. The DAW enforces the same read-only line on its side,
@@ -62,6 +62,13 @@ from ai_audio_worker import (
     generate_vo_practice_script as generate_vo_practice_script_worker,
     parse_uvr5_stem_name,
     separate_stems,
+)
+from magenta_worker import (
+    generate_magenta_drums as generate_magenta_drums_worker,
+    generate_magenta_melody as generate_magenta_melody_worker,
+    generate_magenta_music_vae as generate_magenta_music_vae_worker,
+    generate_magenta_performance as generate_magenta_performance_worker,
+    list_magenta_models as list_magenta_models_worker,
 )
 from consent_gate import CONSENT_GATE
 from mcp_guards import (
@@ -629,7 +636,7 @@ async def send_daw_rpc(
 # P-01: per-tool authorization. Every @mcp.tool() in this module MUST have
 # exactly one entry here, keyed by the tool function's name; require_scope
 # raises at import time for a tool with no entry, so an unmapped tool can
-# never run (fail closed). The count stays 78 — tools are not consolidated
+# never run (fail closed). The count stays 83 — tools are not consolidated
 # (M-D4 is Glenn's call).
 #
 #   READ_ONLY   — pure reads / local computation; no DAW, file, or settings
@@ -649,7 +656,7 @@ async def send_daw_rpc(
 #                 configured; they stay MUTATE because their default backends
 #                 are local and the spend needs an explicit backend choice.
 TOOL_SCOPES: dict[str, IpcScope] = {
-    # READ_ONLY (20)
+    # READ_ONLY (21)
     "get_session_state": IpcScope.READ_ONLY,
     "get_piano_roll_notes": IpcScope.READ_ONLY,
     "list_recording_inputs": IpcScope.READ_ONLY,
@@ -664,6 +671,7 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     "list_voices": IpcScope.READ_ONLY,
     "list_uvr5_models": IpcScope.READ_ONLY,
     "list_uvr5_ensembles": IpcScope.READ_ONLY,
+    "list_magenta_models": IpcScope.READ_ONLY,
     "get_vo_academy_quiz": IpcScope.READ_ONLY,
     "grade_vo_academy_quiz": IpcScope.READ_ONLY,
     "get_vo_tryout_drill": IpcScope.READ_ONLY,
@@ -673,7 +681,7 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     # DESTRUCTIVE (2)
     "forget_voice": IpcScope.DESTRUCTIVE,
     "ask_hybrid_brain": IpcScope.DESTRUCTIVE,
-    # MUTATE (56)
+    # MUTATE (60)
     "create_instrument_track": IpcScope.MUTATE,
     "write_piano_roll_notes": IpcScope.MUTATE,
     "set_mixer_channel": IpcScope.MUTATE,
@@ -730,6 +738,10 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     "write_drum_step_pattern": IpcScope.MUTATE,
     "capture_retrospective_midi": IpcScope.MUTATE,
     "apply_mastering_preset": IpcScope.MUTATE,
+    "generate_magenta_melody": IpcScope.MUTATE,
+    "generate_magenta_drums": IpcScope.MUTATE,
+    "generate_magenta_performance": IpcScope.MUTATE,
+    "generate_magenta_music_vae": IpcScope.MUTATE,
 }
 
 
@@ -2396,6 +2408,173 @@ async def list_uvr5_ensembles(config_path: str | None = None) -> dict[str, Any]:
     except Exception:
         cfg = {}
     return {"ensembles": cfg.get("uvr5_ensembles") or {}}
+
+
+# Magenta classic-model sidecar (mcp/magenta_worker.py): generation-only,
+# offline, lazy import. The server starts with no TensorFlow / note-seq
+# installed; each generate tool fails with a clear MagentaDependencyError
+# naming the missing packages only when generation is requested.
+# Checkpoints / .mag bundles are caller-supplied local files — nothing is
+# downloaded, and no weights are bundled. The 600 s worker budget is a
+# judgment call (TF model load + sampling on CPU is the long pole, same
+# class as the 300 s separation budget); the stem-gen concurrency slot
+# caps concurrent generations at 2.
+_MAGENTA_WORKER_BUDGET = 600.0
+
+
+@mcp.tool()
+@require_scope
+async def list_magenta_models() -> dict[str, Any]:
+    """List the wired Magenta classic models, their configs, and whether the TF/note-seq runtime is installed (no downloads)."""
+    return await run_worker(list_magenta_models_worker)
+
+
+@mcp.tool()
+@require_scope
+async def generate_magenta_melody(
+    checkpoint_file: str | None = None,
+    bundle_file: str | None = None,
+    config: str | None = None,
+    primer_melody: list[int] | None = None,
+    primer_midi: str | None = None,
+    num_steps: int = 128,
+    num_outputs: int = 1,
+    temperature: float = 1.0,
+    beam_size: int = 1,
+    branch_factor: int = 1,
+    steps_per_iteration: int = 1,
+    qpm: float | None = None,
+) -> dict[str, Any]:
+    """Generate monophonic melodies with Melody RNN from a local checkpoint or .mag bundle (offline, MIDI out)."""
+    out_dir = get_generated_stems_dir() / f"magenta-melody_{int(time.time() * 1000)}"
+    async with concurrency_slot("stem-gen"):
+        return await run_worker(
+            generate_magenta_melody_worker,
+            checkpoint_file=checkpoint_file,
+            bundle_file=bundle_file,
+            config=config,
+            primer_melody=primer_melody,
+            primer_midi=primer_midi,
+            num_steps=num_steps,
+            num_outputs=num_outputs,
+            temperature=temperature,
+            beam_size=beam_size,
+            branch_factor=branch_factor,
+            steps_per_iteration=steps_per_iteration,
+            qpm=qpm,
+            output_dir=out_dir,
+            budget=_MAGENTA_WORKER_BUDGET,
+        )
+
+
+@mcp.tool()
+@require_scope
+async def generate_magenta_drums(
+    checkpoint_file: str | None = None,
+    bundle_file: str | None = None,
+    config: str | None = None,
+    primer_drums: list[list[int]] | None = None,
+    primer_midi: str | None = None,
+    num_steps: int = 128,
+    num_outputs: int = 1,
+    temperature: float = 1.0,
+    beam_size: int = 1,
+    branch_factor: int = 1,
+    steps_per_iteration: int = 1,
+    qpm: float | None = None,
+) -> dict[str, Any]:
+    """Generate drum tracks with Drums RNN from a local checkpoint or .mag bundle (offline, MIDI out)."""
+    out_dir = get_generated_stems_dir() / f"magenta-drums_{int(time.time() * 1000)}"
+    async with concurrency_slot("stem-gen"):
+        return await run_worker(
+            generate_magenta_drums_worker,
+            checkpoint_file=checkpoint_file,
+            bundle_file=bundle_file,
+            config=config,
+            primer_drums=primer_drums,
+            primer_midi=primer_midi,
+            num_steps=num_steps,
+            num_outputs=num_outputs,
+            temperature=temperature,
+            beam_size=beam_size,
+            branch_factor=branch_factor,
+            steps_per_iteration=steps_per_iteration,
+            qpm=qpm,
+            output_dir=out_dir,
+            budget=_MAGENTA_WORKER_BUDGET,
+        )
+
+
+@mcp.tool()
+@require_scope
+async def generate_magenta_performance(
+    checkpoint_file: str | None = None,
+    bundle_file: str | None = None,
+    config: str | None = None,
+    primer_pitches: list[int] | None = None,
+    primer_melody: list[int] | None = None,
+    primer_midi: str | None = None,
+    num_steps: int = 3000,
+    num_outputs: int = 1,
+    temperature: float = 1.0,
+    beam_size: int = 1,
+    branch_factor: int = 1,
+    steps_per_iteration: int = 1,
+    controls: dict[str, str] | None = None,
+    disable_conditioning: str | None = None,
+) -> dict[str, Any]:
+    """Generate expressive performances with Performance RNN from a local checkpoint or .mag bundle (offline, MIDI out)."""
+    out_dir = get_generated_stems_dir() / f"magenta-performance_{int(time.time() * 1000)}"
+    async with concurrency_slot("stem-gen"):
+        return await run_worker(
+            generate_magenta_performance_worker,
+            checkpoint_file=checkpoint_file,
+            bundle_file=bundle_file,
+            config=config,
+            primer_pitches=primer_pitches,
+            primer_melody=primer_melody,
+            primer_midi=primer_midi,
+            num_steps=num_steps,
+            num_outputs=num_outputs,
+            temperature=temperature,
+            beam_size=beam_size,
+            branch_factor=branch_factor,
+            steps_per_iteration=steps_per_iteration,
+            controls=controls,
+            disable_conditioning=disable_conditioning,
+            output_dir=out_dir,
+            budget=_MAGENTA_WORKER_BUDGET,
+        )
+
+
+@mcp.tool()
+@require_scope
+async def generate_magenta_music_vae(
+    checkpoint_file: str | None = None,
+    config: str | None = None,
+    mode: str = "sample",
+    input_midi_1: str | None = None,
+    input_midi_2: str | None = None,
+    num_outputs: int = 1,
+    temperature: float = 0.5,
+    length: int | None = None,
+) -> dict[str, Any]:
+    """Sample or interpolate with MusicVAE from a local checkpoint (offline, MIDI out)."""
+    out_dir = get_generated_stems_dir() / f"magenta-music-vae_{int(time.time() * 1000)}"
+    async with concurrency_slot("stem-gen"):
+        return await run_worker(
+            generate_magenta_music_vae_worker,
+            checkpoint_file=checkpoint_file,
+            config=config,
+            mode=mode,
+            input_midi_1=input_midi_1,
+            input_midi_2=input_midi_2,
+            num_outputs=num_outputs,
+            temperature=temperature,
+            length=length,
+            output_dir=out_dir,
+            budget=_MAGENTA_WORKER_BUDGET,
+        )
 
 
 @mcp.tool()

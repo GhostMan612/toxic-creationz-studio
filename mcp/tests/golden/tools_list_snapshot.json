@@ -1,6 +1,6 @@
 {
-  "tool_count": 78,
-  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 78 (re-recorded 2026-12-08 against main 40ded797 after UVR5 Phase A: 75 -> 78).",
+  "tool_count": 83,
+  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 83 (re-recorded 2026-12-09 against main 4efa9722 (post-#81) after the Magenta sidecar wiring: 78 -> 83).",
   "tools": [
     {
       "name": "get_session_state",
@@ -643,6 +643,81 @@
       "description": "List saved UVR5 ensembles from AI brain config (no downloads).",
       "parameters": [
         "config_path"
+      ]
+    },
+    {
+      "name": "list_magenta_models",
+      "description": "List the wired Magenta classic models, their configs, and whether the TF/note-seq runtime is installed (no downloads).",
+      "parameters": []
+    },
+    {
+      "name": "generate_magenta_melody",
+      "description": "Generate monophonic melodies with Melody RNN from a local checkpoint or .mag bundle (offline, MIDI out).",
+      "parameters": [
+        "checkpoint_file",
+        "bundle_file",
+        "config",
+        "primer_melody",
+        "primer_midi",
+        "num_steps",
+        "num_outputs",
+        "temperature",
+        "beam_size",
+        "branch_factor",
+        "steps_per_iteration",
+        "qpm"
+      ]
+    },
+    {
+      "name": "generate_magenta_drums",
+      "description": "Generate drum tracks with Drums RNN from a local checkpoint or .mag bundle (offline, MIDI out).",
+      "parameters": [
+        "checkpoint_file",
+        "bundle_file",
+        "config",
+        "primer_drums",
+        "primer_midi",
+        "num_steps",
+        "num_outputs",
+        "temperature",
+        "beam_size",
+        "branch_factor",
+        "steps_per_iteration",
+        "qpm"
+      ]
+    },
+    {
+      "name": "generate_magenta_performance",
+      "description": "Generate expressive performances with Performance RNN from a local checkpoint or .mag bundle (offline, MIDI out).",
+      "parameters": [
+        "checkpoint_file",
+        "bundle_file",
+        "config",
+        "primer_pitches",
+        "primer_melody",
+        "primer_midi",
+        "num_steps",
+        "num_outputs",
+        "temperature",
+        "beam_size",
+        "branch_factor",
+        "steps_per_iteration",
+        "controls",
+        "disable_conditioning"
+      ]
+    },
+    {
+      "name": "generate_magenta_music_vae",
+      "description": "Sample or interpolate with MusicVAE from a local checkpoint (offline, MIDI out).",
+      "parameters": [
+        "checkpoint_file",
+        "config",
+        "mode",
+        "input_midi_1",
+        "input_midi_2",
+        "num_outputs",
+        "temperature",
+        "length"
       ]
     },
     {

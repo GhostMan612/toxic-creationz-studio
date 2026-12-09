@@ -1,0 +1,36 @@
+# Magenta classic-model sidecar — runtime dependencies (generation only).
+#
+# Re-pinned 9 Dec 2026 for Python 3.12. The upstream pins (setup.py at
+# magenta/magenta @ c15687eb: tensorflow == 2.9.1, numpy == 1.21.6,
+# note-seq == 0.0.3, tensorflow-probability == 0.17.0,
+# tensorflow-datasets == 4.6.0) have no cp312 wheels, so these are the
+# newest versions that resolve on Python 3.12.3 (pip dry-run + real
+# install in an isolated venv, 9 Dec 2026). Import + end-to-end
+# generation (random-init checkpoints, all 4 families, sample +
+# interpolate) verified under exactly these versions; see the wiring
+# PR body for the full resolved set and the test log.
+#
+# setuptools: restores `import distutils` (removed from the stdlib in
+# 3.12), which tensorflow-probability 0.25.0 still does at import time.
+# Without it, `import tensorflow_probability` fails with
+# "No module named 'distutils'".
+#
+# tf-keras: provides the legacy RNN cells. TF 2.16+ ships Keras 3, under
+# which tf.compat.v1.nn.rnn_cell raises "RNNCell is not available with
+# Keras 3"; the vendored magenta/contrib/rnn.py subclasses that base
+# class. With tf-keras installed and TF_USE_LEGACY_KERAS=1 (set by
+# magenta_worker._ensure_magenta before importing TensorFlow), the
+# legacy cells load and the copied code runs unmodified.
+#
+# No weights are pinned or downloaded here: checkpoints / .mag bundles
+# are caller-supplied local files (Magenta's published checkpoints are
+# CC-BY-4.0 and are never bundled).
+tensorflow==2.22.0
+note-seq==0.0.5
+numpy==2.5.5
+tf-slim==1.1.0
+tensorflow-probability==0.25.0
+tensorflow-datasets==4.9.10
+six==1.17.0
+setuptools==84.2.1
+tf-keras==2.22.0
