@@ -178,6 +178,14 @@ public:
     // with other render work.
     static juce::ThreadPool& getRenderThreadPool();
 
+    // Spec 06 (b) — autosave gate only: true while a mixdown/stem render
+    // is running (set on entry to renderEditToFile / renderTrackStem once
+    // the busy guard is claimed, cleared on every exit path by RAII).
+    // This is the autosave timer's "do not snapshot mid-render" signal,
+    // NOT the spec-08 handover guard: no RenderQueue, RenderTailRule,
+    // RenderHandoverGuard or LufsNormalizeStep lives here.
+    static bool isRenderInProgress() noexcept;
+
     // Posts `job` to the shared pool and waits for it on the message thread
     // while pumping the message loop. `progress` is polled on the message
     // thread for the `onProgress` callback; `cancelRequested` is the shared

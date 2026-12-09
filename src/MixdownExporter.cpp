@@ -55,6 +55,22 @@ struct RenderBusyGuard
     bool claimed = false;
 };
 
+// Spec 06 (b): set while a render is actually running, so the autosave
+// timer can skip snapshotting mid-render. Same RAII shape as
+// RenderBusyGuard — constructed only after the busy guard is claimed, so
+// validation failures that return before any render starts never set it,
+// and every exit path after that point clears it via the destructor.
+// exportSeamlessLoopWav delegates to renderEditToFile, so its render leg
+// is covered; its post-render loop-folding does not touch the Edit, so
+// the flag clearing on render return is correct there.
+std::atomic<bool> renderInProgress { false };
+
+struct RenderInProgressGuard
+{
+    RenderInProgressGuard() { renderInProgress.store (true, std::memory_order_release); }
+    ~RenderInProgressGuard() { renderInProgress.store (false, std::memory_order_release); }
+};
+
 // F-06: the session rate is the device rate (which falls back to 44100
 // when no device is open — Tracktion pin c629312,
 // tracktion_DeviceManager.cpp:980-986). Export paths must render at the
@@ -98,6 +114,11 @@ juce::ThreadPool& MixdownExporter::getRenderThreadPool()
 {
     static juce::ThreadPool pool (1);
     return pool;
+}
+
+bool MixdownExporter::isRenderInProgress() noexcept
+{
+    return renderInProgress.load (std::memory_order_acquire);
 }
 
 MixdownExporter::EditEpoch MixdownExporter::captureEditEpoch (te::Edit& edit)
@@ -288,6 +309,10 @@ MixdownExporter::RenderOutcome MixdownExporter::renderEditToFile (te::Edit& edit
     RenderBusyGuard busyGuard;
     if (! busyGuard.claimed)
         return RenderOutcome::busy;
+
+    // Spec 06 (b): the autosave gate's render signal — cleared on every
+    // exit path below by RAII.
+    RenderInProgressGuard inProgressGuard;
 
     outputFile.getParentDirectory().createDirectory();
 
@@ -510,6 +535,10 @@ MixdownExporter::RenderOutcome MixdownExporter::renderTrackStem (te::Edit& edit,
     RenderBusyGuard busyGuard;
     if (! busyGuard.claimed)
         return RenderOutcome::busy;
+
+    // Spec 06 (b): the autosave gate's render signal — cleared on every
+    // exit path below by RAII.
+    RenderInProgressGuard inProgressGuard;
 
     outputWavFile.getParentDirectory().createDirectory();
 

@@ -2411,6 +2411,7 @@ void MainComponent::createNewSession (const juce::File& targetFile, bool seedDef
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
     sessionDirty = false;
+    hasAutosaveEpoch = false; // spec 06 (c): the epoch belongs to this Edit
     snapshotSavedState();
     suppressDirtyTracking = false;
 
@@ -2493,6 +2494,7 @@ bool MainComponent::loadSessionFromFileSafely (const juce::File& fileToLoad, juc
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
     sessionDirty = false;
+    hasAutosaveEpoch = false; // spec 06 (c): the epoch belongs to this Edit
     snapshotSavedState();
     suppressDirtyTracking = false;
 
@@ -2655,25 +2657,39 @@ void MainComponent::writeAutosave()
     // but a recovery copy only: dirty state, the saved snapshot and the
     // status line are all untouched, and a failed write is silent — the
     // next interval retries and the real session file is never at risk.
-    // Deliberately a direct write, not the atomic save path: T-11 owns
-    // atomic saves for the real session file, and this is best-effort data.
+    // Spec 06, criterion 2: the recovery write is atomic — the XML goes
+    // to a `.tmp` sibling (tcs::tempSiblingFor) and is renamed into place
+    // (tcs::atomicReplaceFile), so a crash mid-write leaves either the old
+    // recovery or the new one, never a half-file. Only the temp-sibling +
+    // atomic-replace primitives are reused here, NOT the guard's
+    // audio-extension validators: the recovery file is .tracktionedit.
+    // This does not touch T-11, which owns atomic saves for the REAL
+    // session file; making the recovery write atomic is a separate path.
+    // On failure only the `.tmp` is deleted, never the destination, so a
+    // failed write leaves the previous good recovery intact.
     suppressDirtyTracking = true;
     edit->flushState();
 
     bool written = false;
+    const auto tmpFile = tcs::tempSiblingFor (recoveryFile);
+    tmpFile.deleteFile(); // stale .tmp from a crashed write is ours to remove
     if (auto xml = edit->state.createXml())
-        written = xml->writeTo (recoveryFile);
+        written = xml->writeTo (tmpFile);
 
     suppressDirtyTracking = false;
 
-    if (written)
+    if (written && tcs::atomicReplaceFile (tmpFile, recoveryFile))
     {
         // One-line sidecar: the session file this recovery was taken from.
         getAutosaveSidecarFor (currentEditFile).replaceWithText (currentEditFile.getFullPathName());
+        // Spec 06 (c): remember the edit epoch at this write, so the
+        // timer can skip the next interval when nothing changed since.
+        lastAutosaveEpoch = MixdownExporter::captureEditEpoch (*edit);
+        hasAutosaveEpoch = true;
     }
     else
     {
-        recoveryFile.deleteFile();
+        tmpFile.deleteFile();
     }
 }
 
@@ -2995,9 +3011,22 @@ void MainComponent::timerCallback()
     // take) and in headless smoke-test runs. The dirty flag, the saved
     // snapshot and the status line are untouched: only a manual save clears
     // them, so an autosave can never masquerade as a save.
+    // Spec 06, criterion 5 — further safety gates. A blocked gate leaves
+    // lastAutosaveAt untouched, so the write fires on the next tick once
+    // the gate clears instead of waiting out another full interval:
+    // (a) a modal dialog is open (JUCE ModalComponentManager); (b) a
+    // mixdown/stem render is in progress (MixdownExporter flag — the
+    // render wait pumps the message loop, so the timer can fire
+    // mid-render); (c) nothing changed since the last autosave (edit
+    // epoch, undo-time only). NOT gated: mid-action — no clean
+    // UndoManager signal exists for "a user gesture is open" (see the
+    // PR body); the epoch gate is the closest available signal.
     if (! headlessSmokeTest && edit != nullptr && sessionDirty
         && ! recordingManager.isRecording()
-        && juce::Time::getCurrentTime() > lastAutosaveAt + juce::RelativeTime::seconds (autosaveIntervalSeconds))
+        && juce::Time::getCurrentTime() > lastAutosaveAt + juce::RelativeTime::seconds (autosaveIntervalSeconds)
+        && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0
+        && ! MixdownExporter::isRenderInProgress()
+        && (! hasAutosaveEpoch || MixdownExporter::captureEditEpoch (*edit).movedSince (lastAutosaveEpoch)))
     {
         lastAutosaveAt = juce::Time::getCurrentTime();
         writeAutosave();

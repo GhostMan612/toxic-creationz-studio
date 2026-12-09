@@ -286,6 +286,18 @@ private:
     juce::ValueTree savedEditState;
     juce::Time lastAutosaveAt;  // T-02: last periodic-autosave attempt.
 
+    // Spec 06 (c): undo-time epoch captured at the last successful
+    // autosave write. sessionDirty means "dirty since the last SAVE", so
+    // without this the timer rewrote an identical recovery every
+    // interval; the epoch lets the timer skip when nothing changed since
+    // the last autosave. Undo-time-only via
+    // MixdownExporter::EditEpoch::movedSince (round-5 rule) — a bare
+    // transaction-begin that flips the action count without moving undo
+    // time is not an edit. Reset on every session switch: the epoch
+    // belongs to one Edit.
+    MixdownExporter::EditEpoch lastAutosaveEpoch;
+    bool hasAutosaveEpoch = false; // false until the first autosave of this session
+
     // P-07: edge latch for the >50% CPU log line in timerCallback — the
     // line fires once per crossing, not every 30 Hz tick.
     bool cpuOver50Logged = false;
