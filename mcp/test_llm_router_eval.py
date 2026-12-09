@@ -15,12 +15,15 @@ urllib.request.build_opener, not urlopen, so patching urlopen would not
 reach the code path. The test patches llm_router._default_opener
 instead — route_chat stays fully real and only the transport is faked.
 
-Heavy-by-default, PINNED NOT CHANGED: ask_hybrid_brain defaults
-task_tier="heavy" while route_chat defaults "auto". The tool-level test
-asserts the current behaviour (default call routes heavy -> cloud when
-a cloud provider is configured). Changing that default is a
-cost/privacy decision for Glenn; if it changes to "auto", update the
-tool-level expectation and the routing goldens together.
+Default tier is "auto", CHANGED by W2-15e (spec pack 4 Dec 2026):
+ask_hybrid_brain used to default task_tier="heavy" while route_chat
+defaults "auto", so a no-arg tool call always went cloud-first (cost +
+key use) where the router's own default would have let the prompt's
+hints decide. The tool now defaults to "auto" like route_chat: a
+no-hint prompt routes fast/local, a heavy-hint prompt still routes
+heavy/cloud. The tool-level test below pins the new behaviour; the
+routing goldens are unchanged (route_chat's own default was always
+"auto" and every case passes requested_tier explicitly).
 """
 
 from __future__ import annotations
@@ -198,13 +201,14 @@ class RoutingEvalTests(unittest.TestCase):
                         self.assertIsNone(result["fallback_reason"])
                     self.assertEqual(result["text"], "answered")
 
-    def test_ask_hybrid_brain_tool_default_is_heavy(self) -> None:
-        """Tool-level: ask_hybrid_brain with no task_tier routes heavy.
+    def test_ask_hybrid_brain_tool_default_is_auto(self) -> None:
+        """Tool-level: ask_hybrid_brain with no task_tier routes by hint.
 
-        PINNED current behaviour (see module docstring): with a hybrid +
-        cloud-provider config the default call hits the cloud leg, and an
-        explicit fast call stays local. Transport is faked at
-        llm_router._default_opener; route_chat is fully real.
+        W2-15e: the tool default changed from "heavy" to "auto" (see module
+        docstring). With a hybrid + cloud-provider config, a no-hint
+        default call stays local, a heavy-hint default call still hits the
+        cloud leg, and an explicit fast call stays local. Transport is
+        faked at llm_router._default_opener; route_chat is fully real.
         """
         llm_router.reset_ollama_breaker()
         srv = _load_daw_mcp_server()
@@ -217,11 +221,15 @@ class RoutingEvalTests(unittest.TestCase):
                             {"OPENROUTER_API_KEY": _FAKE_KEY}), \
                     patch.object(llm_router, "_default_opener",
                                  lambda: _fake_opener_factory()):
-                heavy = asyncio.run(srv.ask_hybrid_brain(
+                default_no_hint = asyncio.run(srv.ask_hybrid_brain(
+                    "Explain sidechaining", config_path=cfg_path))
+                self.assertEqual(default_no_hint["provider_used"], "ollama")
+                self.assertEqual(default_no_hint["text"], "answered")
+                self.assertNotIn(_FAKE_KEY, str(default_no_hint))
+                default_heavy_hint = asyncio.run(srv.ask_hybrid_brain(
                     "plan an arrangement", config_path=cfg_path))
-                self.assertEqual(heavy["provider_used"], "openrouter")
-                self.assertEqual(heavy["text"], "answered")
-                self.assertNotIn(_FAKE_KEY, str(heavy))
+                self.assertEqual(default_heavy_hint["provider_used"], "openrouter")
+                self.assertEqual(default_heavy_hint["text"], "answered")
                 fast = asyncio.run(srv.ask_hybrid_brain(
                     "plan an arrangement", task_tier="fast",
                     config_path=cfg_path))

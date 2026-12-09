@@ -1074,7 +1074,10 @@ class McpWorkerTests(unittest.TestCase):
 
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.export_adaptive_bgm_stems(
-                0.0, 8.0, "C:/pack", {"calm": [0], "combat": [1, 2]}, -99.0))
+                0.0, 8.0, "C:/pack",
+                [srv.BgmLayer(name="calm", track_indices=[0]),
+                 srv.BgmLayer(name="combat", track_indices=[1, 2])],
+                -99.0))
 
         # B-02: mock-echo assertion dropped — the call/payload
         # assertion pins the wrapper; result shape is covered by
@@ -2109,9 +2112,14 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_piano_roll_notes(0, start_beat=2.0, end_beat=8.0))
 
-        # B-02: mock-echo assertion dropped — the call/payload
-        # assertion pins the wrapper; result shape is covered by
-        # the contract test (B-05's plan).
+        # W2-15d: page-shape assertions — these assert values the wrapper
+        # itself computes (total/returned/next_offset/truncated), not
+        # mock echo (B-02).
+        self.assertEqual(res["items"], [])
+        self.assertEqual(res["total_matches"], 0)
+        self.assertEqual(res["returned"], 0)
+        self.assertIsNone(res["next_offset"])
+        self.assertFalse(res["truncated"])
         mock_rpc.assert_awaited_once_with(
             "midi.get_notes",
             {"track_index": 0, "start_beat": 2.0, "end_beat": 8.0},
@@ -2232,7 +2240,7 @@ class McpWorkerTests(unittest.TestCase):
         # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.export_wav",
-            {"output_path": "/tmp/master.wav", "start_beat": 0.0, "end_beat": 64.0},
+            {"output_path": "/tmp/master.wav", "start_beat": 0.0, "end_beat": 64.0, "format": "wav16"},
         )
 
     def test_identify_audio_clip_tool_direct_file(self) -> None:
@@ -4383,6 +4391,357 @@ class TestW2_15(unittest.TestCase):
         self.assertNotEqual(seen_dirs[0], seen_dirs[1])
         self.assertRegex(Path(seen_dirs[0]).name, r"^songA_\d{13}$")
         self.assertRegex(Path(seen_dirs[1]).name, r"^songB_\d{13}$")
+
+
+class W215PaginationSchemaTests(unittest.TestCase):
+    """W2-15d/e/f/g: bounded pages, typed shapes, RPG levels, schema drift.
+
+    Mocks sit at send_daw_rpc / route_chat / run_worker, so these tests pin
+    the Python tool behaviour (paging, validation, payload shape), not the
+    DAW. Live-DAW checks stay laptop-only.
+    """
+
+    @staticmethod
+    def _notes(n: int) -> list[dict[str, Any]]:
+        return [
+            {"pitch": 60 + (i % 12), "start_beat": float(i), "length_beats": 0.5, "velocity": 100}
+            for i in range(n)
+        ]
+
+    # ---- W2-15d: pagination ----
+
+    def test_piano_roll_notes_default_page_is_50_of_200(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 0, "notes": self._notes(200)})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.get_piano_roll_notes(0))
+
+        self.assertEqual(res["total_matches"], 200)
+        self.assertEqual(res["returned"], 50)
+        self.assertEqual(res["next_offset"], 50)
+        self.assertTrue(res["truncated"])
+        self.assertEqual(len(res["items"]), 50)
+        self.assertEqual(res["track_index"], 0)
+
+    def test_piano_roll_notes_limit_ceiling_is_50(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 0, "notes": self._notes(200)})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            over = asyncio.run(srv.get_piano_roll_notes(0, limit=500))
+            small = asyncio.run(srv.get_piano_roll_notes(0, limit=10))
+
+        self.assertEqual(over["returned"], 50)
+        self.assertEqual(small["returned"], 10)
+        self.assertEqual(small["next_offset"], 10)
+
+    def test_piano_roll_offset_paging_reconstructs_full_set(self) -> None:
+        srv = _load_daw_mcp_server()
+        notes = self._notes(200)
+        mock_rpc = AsyncMock(return_value={"track_index": 0, "notes": notes})
+
+        seen: list[dict[str, Any]] = []
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            offset: int | None = 0
+            while offset is not None:
+                res = asyncio.run(srv.get_piano_roll_notes(0, offset=offset))
+                seen.extend(res["items"])
+                offset = res["next_offset"]
+
+        self.assertEqual(seen, notes)
+        self.assertEqual(len({(n["pitch"], n["start_beat"]) for n in seen}), 200)
+
+    def test_get_track_automation_pages_points(self) -> None:
+        srv = _load_daw_mcp_server()
+        points = [{"beat": float(i), "value": -12.0 + i * 0.1} for i in range(120)]
+        mock_rpc = AsyncMock(
+            return_value={"track_index": 0, "parameter": "volume", "points": points}
+        )
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            first = asyncio.run(srv.get_track_automation(0))
+            last = asyncio.run(srv.get_track_automation(0, offset=100))
+
+        self.assertEqual((first["total_matches"], first["returned"], first["next_offset"]), (120, 50, 50))
+        self.assertEqual((last["returned"], last["next_offset"], last["truncated"]), (20, None, False))
+        self.assertEqual(first["parameter"], "volume")
+
+    def test_transcribe_pages_notes_and_keeps_rpc_keys(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={
+            "target_track_index": 2, "clip_name": "Vox MIDI",
+            "notes_transcribed": 75, "notes": self._notes(75),
+        })
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            first = asyncio.run(srv.transcribe_audio_to_midi(1))
+            rest = asyncio.run(srv.transcribe_audio_to_midi(1, offset=50))
+
+        self.assertEqual((first["total_matches"], first["returned"], first["next_offset"]), (75, 50, 50))
+        self.assertEqual((rest["returned"], rest["next_offset"]), (25, None))
+        self.assertEqual(first["target_track_index"], 2)
+        self.assertEqual(first["clip_name"], "Vox MIDI")
+        self.assertEqual(first["notes_transcribed"], 75)
+
+    def test_list_voices_pages(self) -> None:
+        srv = _load_daw_mcp_server()
+        voices = [{"voice_id": f"v{i}", "name": f"Voice {i}"} for i in range(60)]
+
+        async def _fake_run_worker(func, *args, **kwargs):
+            return list(voices)
+
+        with patch.object(srv, "run_worker", _fake_run_worker):
+            first = asyncio.run(srv.list_voices())
+            rest = asyncio.run(srv.list_voices(offset=50))
+
+        self.assertEqual((first["total_matches"], first["returned"], first["next_offset"]), (60, 50, 50))
+        self.assertEqual((rest["returned"], rest["next_offset"], rest["truncated"]), (10, None, False))
+        self.assertEqual(first["items"][0]["voice_id"], "v0")
+
+    def test_get_session_state_summary_only(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={
+            "bpm": 120.0, "is_playing": False,
+            "tracks": [
+                {"index": 0, "name": "Drums", "clip_count": 2},
+                {"index": 1, "name": "Bass", "clip_count": 0},
+            ],
+        })
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            summary = asyncio.run(srv.get_session_state(summary_only=True))
+            full = asyncio.run(srv.get_session_state())
+
+        self.assertEqual(summary["track_count"], 2)
+        self.assertEqual(summary["track_names"], ["Drums", "Bass"])
+        self.assertNotIn("tracks", summary)
+        self.assertEqual(summary["bpm"], 120.0)
+        self.assertEqual(len(full["tracks"]), 2)
+        self.assertEqual(full["tracks"][0]["clip_count"], 2)
+
+    def test_ask_hybrid_brain_caps_text_at_8000_chars(self) -> None:
+        srv = _load_daw_mcp_server()
+        long_text = "x" * 9000
+
+        with patch(
+            "llm_router.route_chat",
+            return_value={"text": long_text, "provider_used": "openrouter"},
+        ):
+            res = asyncio.run(srv.ask_hybrid_brain("Explain sidechaining"))
+
+        self.assertEqual(len(res["text"]), 8000)
+        self.assertTrue(res["truncated"])
+        self.assertEqual(res["text_char_limit"], 8000)
+
+        with patch(
+            "llm_router.route_chat",
+            return_value={"text": "short", "provider_used": "ollama"},
+        ):
+            short = asyncio.run(srv.ask_hybrid_brain("Explain sidechaining"))
+
+        # Short text is returned untouched — no truncation markers.
+        self.assertEqual(short["text"], "short")
+        self.assertNotIn("truncated", short)
+        self.assertNotIn("text_char_limit", short)
+
+    # ---- W2-15e: typed shapes + task_tier ----
+
+    def test_bgm_layer_model_and_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"count": 2})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.export_adaptive_bgm_stems(
+                0.0, 8.0, "C:/pack",
+                [srv.BgmLayer(name="calm", track_indices=[0]),
+                 srv.BgmLayer(name="combat", track_indices=[1, 2])],
+                -14.0))
+            # Plain dicts are accepted too and normalized through the model.
+            asyncio.run(srv.export_adaptive_bgm_stems(
+                0.0, 8.0, "C:/pack",
+                [{"name": "calm", "track_indices": [0]}], -14.0))
+
+        self.assertEqual(res["count"], 2)
+        mock_rpc.assert_awaited_with(
+            "game.export_adaptive_stems",
+            {"start_beat": 0.0, "end_beat": 8.0, "output_dir": "C:/pack",
+             "layers": {"calm": [0]}, "target_lufs": -14.0},
+        )
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.export_adaptive_bgm_stems(
+                    0.0, 8.0, "C:/pack", [{"name": "calm"}], -14.0))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.export_adaptive_bgm_stems(
+                    0.0, 8.0, "C:/pack",
+                    [srv.BgmLayer(name="", track_indices=[0])], -14.0))
+
+    def test_mix_cd_track_model_and_tool(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"success": True, "tracks_blended": 2})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.render_mix_cd_blend(
+                [srv.MixCdTrack(file_path="a.wav", bpm=124, key="C", is_major=True),
+                 srv.MixCdTrack(file_path="b.wav")],
+                "mix.wav", crossfade_sec=2.0))
+
+        self.assertTrue(res["success"])
+        _method, params = mock_rpc.await_args.args
+        self.assertEqual(_method, "mixcd.render_blend")
+        self.assertEqual(params["tracks"], [
+            {"file_path": "a.wav", "bpm": 124.0, "key": "C", "is_major": True},
+            {"file_path": "b.wav", "bpm": 120.0, "key": "C", "is_major": True},
+        ])
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.render_mix_cd_blend(
+                    [{"bpm": 120, "key": "C"}], "mix.wav"))
+
+    def test_drum_step_row_requires_steps(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 0, "notes_written": 8})
+        good_row = srv.DrumStepRow(
+            pitch=36, steps=[112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0])
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.write_drum_step_pattern(0, [good_row], 1, 0.2, 0.0))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.write_drum_step_pattern(0, [{"pitch": 36}], 1, 0.2, 0.0))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.write_drum_step_pattern(
+                    0, [{"pitch": 999, "steps": [0] * 16}], 1, 0.2, 0.0))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.write_drum_step_pattern(
+                    0, [{"pitch": 36, "steps": [0] * 15}], 1, 0.2, 0.0))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.write_drum_step_pattern(
+                    0, [{"pitch": 36, "steps": [200] + [0] * 15}], 1, 0.2, 0.0))
+
+        self.assertEqual(res["notes_written"], 8)
+        _method, params = mock_rpc.await_args.args
+        self.assertEqual(params["rows"], [
+            {"pitch": 36, "steps": [112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0]},
+        ])
+
+    def test_ask_hybrid_brain_default_tier_is_auto(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        with patch(
+            "llm_router.route_chat",
+            return_value={"text": "ok", "provider_used": "ollama"},
+        ) as mock_route:
+            asyncio.run(srv.ask_hybrid_brain("Explain sidechaining"))
+
+        mock_route.assert_called_once_with("Explain sidechaining", "auto", None, None)
+
+    def test_ask_hybrid_brain_invalid_tier_raises(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        with patch(
+            "llm_router.route_chat",
+            return_value={"text": "ok"},
+        ) as mock_route:
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.ask_hybrid_brain("Explain sidechaining", task_tier="banana"))
+
+        mock_route.assert_not_called()
+
+    # ---- W2-15f: RPG scene levels ----
+
+    def test_set_rpg_scene_omits_levels_by_default(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"active_biome": "drowned_stars"})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            asyncio.run(srv.set_rpg_scene("drowned_stars"))
+
+        _method, params = mock_rpc.await_args.args
+        self.assertEqual(_method, "rpg.set_scene")
+        self.assertNotIn("ambient_level", params)
+        self.assertNotIn("sfx_level", params)
+
+    def test_set_rpg_scene_forwards_explicit_levels(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"active_biome": "boss_altar"})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            asyncio.run(srv.set_rpg_scene("boss_altar", ambient_level=0.5, sfx_level=0.9))
+            asyncio.run(srv.set_rpg_scene("boss_altar", ambient_level=2.0, sfx_level=-1.0))
+
+        _method, params = mock_rpc.await_args.args
+        self.assertEqual(params["ambient_level"], 1.0)
+        self.assertEqual(params["sfx_level"], 0.0)
+
+    # ---- W2-15g: schema drift ----
+
+    def test_export_master_wav_format(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"output_path": "/tmp/master.flac", "format": "flac"})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.export_master_wav("/tmp/master.flac", format="flac"))
+            asyncio.run(srv.export_master_wav("/tmp/master.wav", format="WAV24"))
+
+        self.assertEqual(res["format"], "flac")
+        _method, params = mock_rpc.await_args.args
+        self.assertEqual(params["format"], "wav24")
+
+        mock_rpc2 = AsyncMock(return_value={})
+        with patch.object(srv, "send_daw_rpc", mock_rpc2):
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.export_master_wav("/tmp/master.mp3", format="mp3"))
+        mock_rpc2.assert_not_awaited()
+
+    def test_build_guitar_pedalboard_full_board(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"plugins_inserted": 5})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.build_guitar_pedalboard(1, "full_board"))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.build_guitar_pedalboard(1, "bogus"))
+
+        self.assertEqual(res["plugins_inserted"], 5)
+        _method, params = mock_rpc.await_args.args
+        self.assertEqual(params["preset"], "full_board")
+
+    def test_process_audio_clip_denoise(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 2, "clip_index": 1, "operation": "denoise"})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.process_audio_clip(2, operation="denoise", clip_index=1))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.process_audio_clip(2, operation="bogus"))
+
+        self.assertEqual(res["operation"], "denoise")
+        mock_rpc.assert_awaited_once_with(
+            "audio.process_clip",
+            {"track_index": 2, "clip_index": 1, "operation": "denoise",
+             "start_norm": 0.0, "end_norm": 1.0},
+        )
+
+    def test_control_transport_rejects_pause(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"is_playing": False})
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            with self.assertRaises(ValueError) as ctx:
+                asyncio.run(srv.control_transport(action="pause"))
+            self.assertIn("play", str(ctx.exception))
+            with self.assertRaises(ValueError):
+                asyncio.run(srv.control_transport(action="PAUSE"))
+            # Empty action stays allowed: a params-only call (e.g. BPM).
+            res = asyncio.run(srv.control_transport(action="", bpm=120.0))
+
+        mock_rpc.assert_awaited_once_with(
+            "transport.control", {"action": "", "bpm": 120.0})
+        self.assertFalse(res["is_playing"])
+
 
 
 if __name__ == "__main__":

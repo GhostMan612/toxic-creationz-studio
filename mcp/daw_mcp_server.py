@@ -397,6 +397,152 @@ class AutomationPoint(BaseModel):
     curve: float = Field(0.0, ge=-1.0, le=1.0, description="Tracktion curve curvature (-1..1, 0 = linear)")
 
 
+# W2-15e (P-20 Python half): typed shapes for the three tool params that
+# carried a bare dict/Any. These are the schema FastMCP validates against
+# with real pydantic (requirements.txt pins pydantic>=2,<3); the tools
+# below ALSO validate explicitly, because the unit-test environment runs
+# the stub BaseModel in test_mcp_server.py, which does not validate
+# (D6/S-4 unresolved) — the explicit checks are what fail fast there.
+class BgmLayer(BaseModel):
+    name: str = Field(..., description="Layer name; used as the stem file-name fragment, so it must be a plain file name")
+    track_indices: list[int] = Field(..., description="DAW track indices mixed into this layer")
+
+
+class MixCdTrack(BaseModel):
+    file_path: str = Field(..., description="WAV file to blend")
+    bpm: float = Field(120.0, gt=0.0, description="Track tempo in BPM for beat matching")
+    key: str = Field("C", description="Track key name for Camelot-wheel harmonic ordering")
+    is_major: bool = Field(True, description="True for a major key, False for minor")
+
+
+class DrumStepRow(BaseModel):
+    pitch: int = Field(..., ge=0, le=127, description="MIDI note number for this drum row")
+    steps: list[int] = Field(..., min_length=16, max_length=16, description="16 step velocities (0 = rest, 1-127 = hit velocity)")
+
+
+# W2-15d (M-B2): output paging. Hard ceiling 50 items per page (the book's
+# number); total_matches is computed before slicing.
+_PAGE_LIMIT = 50
+# W2-15d: cap on ask_hybrid_brain returned text.
+_HYBRID_BRAIN_TEXT_LIMIT = 8000
+
+
+def _paginate_items(items: list[Any], limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """Slice ``items`` into the book's Pack 6 page shape.
+
+    ``limit`` is clamped to the hard ceiling of 50 (and floored at 0);
+    ``offset`` is floored at 0. ``total_matches`` is the pre-slice count.
+    """
+    try:
+        limit = int(limit)
+        offset = int(offset)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"limit and offset must be integers, got limit={limit!r}, offset={offset!r}") from exc
+    limit = max(0, min(_PAGE_LIMIT, limit))
+    offset = max(0, offset)
+    page = list(items[offset:offset + limit]) if limit else []
+    end = offset + len(page)
+    total = len(items)
+    return {
+        "total_matches": total,
+        "returned": len(page),
+        "next_offset": end if end < total else None,
+        "truncated": end < total,
+        "items": page,
+    }
+
+
+def _paginated_result(result: Any, key: str, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """Page the list under ``key`` of an RPC result, keeping the other keys.
+
+    A bare-list result pages as-is; a dict result keeps every key except
+    ``key`` (e.g. track_index, clip_name, notes_transcribed) alongside the
+    page fields. The RPC still returns the full array — for midi.get_notes
+    the IPC frame still carries it, so the 4 MiB cap can still fire on a
+    huge range; the handler-side cap is a follow-up if Glenn wants it.
+    """
+    if isinstance(result, list):
+        items, rest = result, {}
+    elif isinstance(result, dict):
+        raw = result.get(key, [])
+        items = raw if isinstance(raw, list) else []
+        rest = {k: v for k, v in result.items() if k != key}
+    else:
+        items, rest = [], {}
+    return {**rest, **_paginate_items(items, limit, offset)}
+
+
+def _normalize_bgm_layers(layers: list[BgmLayer] | list[dict[str, Any]] | None) -> dict[str, list[int]]:
+    """Validate BGM layers into the handler's {name: [track indices]} map."""
+    if layers is None:
+        return {"calm": [0], "combat": [1]}
+    result: dict[str, list[int]] = {}
+    for layer in layers:
+        if isinstance(layer, dict):
+            layer = BgmLayer(**layer)
+        if not isinstance(layer, BgmLayer):
+            raise ValueError(f"BgmLayer expected, got {layer!r}")
+        name = getattr(layer, "name", None)
+        indices = getattr(layer, "track_indices", None)
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"BgmLayer.name must be a non-empty string, got {name!r}")
+        if not isinstance(indices, list) or any(
+            not isinstance(i, int) or isinstance(i, bool) or i < 0 for i in indices
+        ):
+            raise ValueError(f"BgmLayer.track_indices must be a list of track indices >= 0, got {indices!r}")
+        result[name.strip()] = [int(i) for i in indices]
+    return result
+
+
+def _normalize_mix_cd_tracks(tracks: list[MixCdTrack] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Validate Mix-CD tracks into the handler's per-track dicts."""
+    result: list[dict[str, Any]] = []
+    for track in tracks:
+        if isinstance(track, dict):
+            track = MixCdTrack(**track)
+        if not isinstance(track, MixCdTrack):
+            raise ValueError(f"MixCdTrack expected, got {track!r}")
+        file_path = getattr(track, "file_path", None)
+        bpm = getattr(track, "bpm", None)
+        key = getattr(track, "key", None)
+        is_major = getattr(track, "is_major", None)
+        if not isinstance(file_path, str) or not file_path.strip():
+            raise ValueError(f"MixCdTrack.file_path must be a non-empty string, got {file_path!r}")
+        if not isinstance(bpm, (int, float)) or isinstance(bpm, bool) or not bpm > 0:
+            raise ValueError(f"MixCdTrack.bpm must be a number > 0, got {bpm!r}")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f"MixCdTrack.key must be a non-empty string, got {key!r}")
+        result.append({
+            "file_path": file_path.strip(),
+            "bpm": float(bpm),
+            "key": key.strip(),
+            "is_major": bool(is_major),
+        })
+    return result
+
+
+def _normalize_drum_rows(rows: list[DrumStepRow] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Validate drum step rows into the handler's per-row dicts."""
+    result: list[dict[str, Any]] = []
+    for row in rows:
+        if isinstance(row, dict):
+            row = DrumStepRow(**row)
+        if not isinstance(row, DrumStepRow):
+            raise ValueError(f"DrumStepRow expected, got {row!r}")
+        pitch = getattr(row, "pitch", None)
+        steps = getattr(row, "steps", None)
+        if not isinstance(pitch, int) or isinstance(pitch, bool) or not 0 <= pitch <= 127:
+            raise ValueError(f"DrumStepRow.pitch must be a MIDI note 0-127, got {pitch!r}")
+        if (
+            not isinstance(steps, list)
+            or len(steps) != 16
+            or any(not isinstance(s, int) or isinstance(s, bool) or not 0 <= s <= 127 for s in steps)
+        ):
+            raise ValueError("DrumStepRow.steps must be 16 velocities, each 0-127")
+        result.append({"pitch": pitch, "steps": list(steps)})
+    return result
+
+
 async def send_daw_rpc(
     method: str, params: dict[str, Any] | None = None, timeout: float | None = None
 ) -> dict[str, Any]:
@@ -674,9 +820,24 @@ def require_scope(fn):
 
 @mcp.tool()
 @require_scope
-async def get_session_state() -> dict[str, Any]:
-    """Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks."""
-    return await send_daw_rpc("daw.get_state")
+async def get_session_state(summary_only: bool = False) -> dict[str, Any]:
+    """Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks.
+
+    The full dump is unbounded: it enumerates every audio track with full
+    per-track detail, so a large session's state is one unbounded JSON
+    object. Pass summary_only=True for track count + track names only, with
+    no per-track detail.
+    """
+    state = await send_daw_rpc("daw.get_state")
+    if not summary_only or not isinstance(state, dict):
+        return state
+    tracks = state.get("tracks")
+    track_list = tracks if isinstance(tracks, list) else []
+    names = [t["name"] for t in track_list if isinstance(t, dict) and isinstance(t.get("name"), str)]
+    summary = {k: v for k, v in state.items() if k != "tracks"}
+    summary["track_count"] = len(track_list)
+    summary["track_names"] = names
+    return summary
 
 
 @mcp.tool()
@@ -703,13 +864,23 @@ async def write_piano_roll_notes(
 @mcp.tool()
 @require_scope
 async def get_piano_roll_notes(
-    track_index: int, start_beat: float = 0.0, end_beat: float = 64.0
+    track_index: int, start_beat: float = 0.0, end_beat: float = 64.0,
+    limit: int = 50, offset: int = 0,
 ) -> dict[str, Any]:
-    """Read existing MIDI notes from a track within [start_beat, end_beat]."""
-    return await send_daw_rpc(
+    """Read existing MIDI notes from a track within [start_beat, end_beat].
+
+    Returns a page: {"total_matches", "returned", "next_offset", "truncated",
+    "items"} plus the RPC's other keys. ``limit`` defaults to 50 and is
+    capped at 50 (hard ceiling); ``offset`` pages through the full set.
+    The notes are sliced Python-side after the RPC — the IPC frame still
+    carries the full array, so the 4 MiB frame cap can still fire on a huge
+    range (a handler-side cap is a follow-up, not this change).
+    """
+    result = await send_daw_rpc(
         "midi.get_notes",
         {"track_index": track_index, "start_beat": start_beat, "end_beat": end_beat},
     )
+    return _paginated_result(result, "notes", limit, offset)
 
 
 @mcp.tool()
@@ -759,7 +930,19 @@ async def control_transport(
     loop_end_beat: float | None = None,
     count_in_bars: int | None = None,
 ) -> dict[str, Any]:
-    """Control DAW transport: play/stop/record, BPM, playhead seek, metronome click, count-in, and loop range."""
+    """Control DAW transport: play/stop/record, BPM, playhead seek, metronome click, count-in, and loop range.
+
+    ``action`` must be "", "play", "stop", or "record" — "" means no
+    transport action (other params only). Anything else (notably "pause",
+    which the handler used to silently accept) raises ValueError here,
+    before any RPC is sent.
+    """
+    action = action.strip().lower()
+    if action not in ("", "play", "stop", "record"):
+        raise ValueError(
+            f"Unknown transport action: {action!r} "
+            "(expected '', 'play', 'stop', or 'record')"
+        )
     params: dict[str, Any] = {"action": action}
 
     if bpm is not None:
@@ -830,7 +1013,18 @@ async def process_audio_clip(
     start_norm: float = 0.0,
     end_norm: float = 1.0,
 ) -> dict[str, Any]:
-    """Apply non-destructive bounce-to-take DSP (normalize/reverse/fade_in/fade_out/silence) to a clip."""
+    """Apply non-destructive bounce-to-take DSP (normalize/reverse/fade_in/fade_out/silence/denoise) to a clip.
+
+    ``operation`` must be one of "normalize", "reverse", "fade_in",
+    "fade_out", "silence", or "denoise"; anything else raises ValueError
+    here, before any RPC is sent.
+    """
+    operation = operation.strip().lower()
+    if operation not in ("normalize", "reverse", "fade_in", "fade_out", "silence", "denoise"):
+        raise ValueError(
+            f"Unknown audio operation: {operation!r} "
+            "(expected 'normalize', 'reverse', 'fade_in', 'fade_out', 'silence', or 'denoise')"
+        )
     return await send_daw_rpc(
         "audio.process_clip",
         {
@@ -906,9 +1100,21 @@ async def export_master_wav(
     output_path: str,
     start_beat: float | None = None,
     end_beat: float | None = None,
+    format: str = "wav16",
 ) -> dict[str, Any]:
-    """Render a stereo master mixdown WAV of the current DAW session."""
-    params: dict[str, Any] = {"output_path": output_path}
+    """Render a stereo master mixdown of the current DAW session.
+
+    ``format`` must be "wav16", "wav24", "flac", or "ogg" (default "wav16");
+    anything else raises ValueError here, before any RPC is sent. The
+    target file is overwritten by the render.
+    """
+    fmt = format.strip().lower()
+    if fmt not in ("wav16", "wav24", "flac", "ogg"):
+        raise ValueError(
+            f"Unknown export format: {format!r} "
+            "(expected 'wav16', 'wav24', 'flac', or 'ogg')"
+        )
+    params: dict[str, Any] = {"output_path": output_path, "format": fmt}
     if start_beat is not None:
         params["start_beat"] = max(0.0, start_beat)
     if end_beat is not None:
@@ -1039,12 +1245,20 @@ async def write_track_automation(
 async def get_track_automation(
     track_index: int,
     parameter: str = "volume",
+    limit: int = 50,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """Read automation curve points for a track parameter ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high')."""
-    return await send_daw_rpc(
+    """Read automation curve points for a track parameter ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high').
+
+    Returns a page: {"total_matches", "returned", "next_offset", "truncated",
+    "items"} plus the RPC's other keys. ``limit`` defaults to 50 and is
+    capped at 50 (hard ceiling); ``offset`` pages through the full set.
+    """
+    result = await send_daw_rpc(
         "automation.get_points",
         {"track_index": track_index, "parameter": parameter},
     )
+    return _paginated_result(result, "points", limit, offset)
 
 
 @mcp.tool()
@@ -1079,8 +1293,17 @@ async def transcribe_audio_to_midi(
     min_note_beats: float = 0.125,
     polyphonic: bool = False,
     max_voices: int = 4,
+    limit: int = 50,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """Transcribe an audio clip into an editable MIDI clip (YIN mono or polyphonic peak tracker)."""
+    """Transcribe an audio clip into an editable MIDI clip (YIN mono or polyphonic peak tracker).
+
+    Returns a page of transcribed notes: {"total_matches", "returned",
+    "next_offset", "truncated", "items"} plus the RPC's other keys
+    (target_track_index, clip_name, notes_transcribed). ``limit`` defaults
+    to 50 and is capped at 50 (hard ceiling); ``offset`` pages through the
+    full set.
+    """
     params: dict[str, Any] = {
         "track_index": track_index,
         "clip_index": max(0, clip_index),
@@ -1090,7 +1313,8 @@ async def transcribe_audio_to_midi(
         "polyphonic": bool(polyphonic),
         "max_voices": max(1, min(8, int(max_voices))),
     }
-    return await send_daw_rpc("audio.transcribe_to_midi", params)
+    result = await send_daw_rpc("audio.transcribe_to_midi", params)
+    return _paginated_result(result, "notes", limit, offset)
 
 
 @mcp.tool()
@@ -1705,15 +1929,20 @@ async def export_adaptive_bgm_stems(
     start_beat: float = 0.0,
     end_beat: float = 8.0,
     output_path: str = "",
-    layers: dict[str, list[int]] | None = None,
+    layers: list[BgmLayer] | None = None,
     target_lufs: float = -14.0,
 ) -> dict[str, Any]:
-    """Export phase-locked adaptive intensity BGM stems for Godot 4 crossfades."""
+    """Export phase-locked adaptive intensity BGM stems for Godot 4 crossfades.
+
+    ``layers`` is a list of BgmLayer (name + track_indices); omit it for the
+    default calm/combat layers. Each layer name becomes a stem file-name
+    fragment, so it must be a plain file name.
+    """
     params: dict[str, Any] = {
         "start_beat": float(start_beat),
         "end_beat": float(end_beat),
         "output_dir": output_path.strip(),
-        "layers": layers or {"calm": [0], "combat": [1]},
+        "layers": _normalize_bgm_layers(layers),
         "target_lufs": min(-3.0, max(-40.0, float(target_lufs))),
     }
     return await send_daw_rpc("game.export_adaptive_stems", params)
@@ -1792,13 +2021,25 @@ async def set_rpg_scene(
     biome: str = "drowned_stars",
     mood_intensity: float = 0.35,
     crossfade_sec: float = 2.0,
+    ambient_level: float | None = None,
+    sfx_level: float | None = None,
 ) -> dict[str, Any]:
-    """Crossfade the live RPG soundboard ambience and set encounter mood."""
+    """Crossfade the live RPG soundboard ambience and set encounter mood.
+
+    ``ambient_level`` / ``sfx_level`` (0..1) are optional: when given they
+    are applied, when omitted they are NOT sent, so a scene change leaves
+    the user's ambient and SFX levels untouched instead of silently
+    resetting them.
+    """
     params: dict[str, Any] = {
         "biome": biome.strip().lower(),
         "mood_intensity": min(1.0, max(0.0, float(mood_intensity))),
         "crossfade_sec": min(5.0, max(0.5, float(crossfade_sec))),
     }
+    if ambient_level is not None:
+        params["ambient_level"] = min(1.0, max(0.0, float(ambient_level)))
+    if sfx_level is not None:
+        params["sfx_level"] = min(1.0, max(0.0, float(sfx_level)))
     return await send_daw_rpc("rpg.set_scene", params)
 
 
@@ -1915,11 +2156,17 @@ async def enroll_voice(
 
 @mcp.tool()
 @require_scope
-async def list_voices() -> list[dict[str, Any]]:
-    """List locally enrolled voice print metadata (never raw audio)."""
+async def list_voices(limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """List locally enrolled voice print metadata (never raw audio).
+
+    Returns a page: {"total_matches", "returned", "next_offset", "truncated",
+    "items"}. ``limit`` defaults to 50 and is capped at 50 (hard ceiling);
+    ``offset`` pages through the full set.
+    """
     from voice_clone_worker import list_voices as _list
 
-    return await run_worker(_list)
+    voices = await run_worker(_list)
+    return _paginate_items(voices if isinstance(voices, list) else [], limit, offset)
 
 
 @mcp.tool()
@@ -2258,19 +2505,44 @@ async def deconstruct_song_to_midi(
 @require_scope
 async def ask_hybrid_brain(
     prompt: str,
-    task_tier: str = "heavy",
+    task_tier: str = "auto",
     config_path: str | None = None,
 ) -> dict[str, Any]:
-    """Route a heavy/fast reasoning task through the hybrid local/cloud router."""
+    """Route a heavy/fast reasoning task through the hybrid local/cloud router.
+
+    ``task_tier`` defaults to "auto" (the router picks fast vs heavy from
+    the prompt's hints); "fast" routes local-first, "heavy" routes
+    cloud-first under hybrid routing (a paid call). Anything else raises
+    ValueError instead of silently degrading to auto. Returned ``text`` is
+    capped at 8000 chars: over-long text is truncated, and the result then
+    carries "truncated": true and "text_char_limit": 8000.
+    """
     from llm_router import route_chat
+
+    tier = task_tier.strip().lower()
+    if tier not in ("auto", "fast", "heavy"):
+        raise ValueError(
+            f"Unknown task_tier: {task_tier!r} "
+            "(expected 'auto', 'fast', or 'heavy')"
+        )
 
     # P-16: total wall-clock deadline for the whole route (45 s), on top of
     # the per-leg deadlines in llm_router (30 s Ollama / 15 s cloud).
     async with concurrency_slot("route_chat"):
-        return await asyncio.wait_for(
-            run_worker(route_chat, prompt, task_tier, None, config_path),
+        result = await asyncio.wait_for(
+            run_worker(route_chat, prompt, tier, None, config_path),
             timeout=45.0,
         )
+    if isinstance(result, dict) and isinstance(result.get("text"), str):
+        text = result["text"]
+        if len(text) > _HYBRID_BRAIN_TEXT_LIMIT:
+            return {
+                **result,
+                "text": text[:_HYBRID_BRAIN_TEXT_LIMIT],
+                "truncated": True,
+                "text_char_limit": _HYBRID_BRAIN_TEXT_LIMIT,
+            }
+    return result
 
 
 @mcp.tool()
@@ -2294,8 +2566,13 @@ async def build_guitar_pedalboard(
     track_index: int = 0,
     preset: str = "vintage_crunch",
 ) -> dict[str, Any]:
-    """Insert an ordered native guitar pedal chain in one undo transaction."""
-    if preset not in ("metal_high_gain", "clean_ambient", "vintage_crunch"):
+    """Insert an ordered native guitar pedal chain in one undo transaction.
+
+    ``preset`` must be "vintage_crunch", "clean_ambient", "metal_high_gain",
+    or "full_board" (all five pedals); anything else raises ValueError here,
+    before any RPC is sent.
+    """
+    if preset not in ("metal_high_gain", "clean_ambient", "vintage_crunch", "full_board"):
         raise ValueError(f"Unknown pedalboard preset: {preset!r}")
     return await send_daw_rpc("guitar.build_pedalboard", {
         "track_index": max(0, int(track_index)), "preset": preset,
@@ -2379,14 +2656,18 @@ async def remix_from_snatched_riff(
 @mcp.tool()
 @require_scope
 async def render_mix_cd_blend(
-    tracks: list[dict[str, Any]],
+    tracks: list[MixCdTrack],
     output_path: str,
     crossfade_sec: float = 4.0,
     harmonic_reorder: bool = True,
 ) -> dict[str, Any]:
-    """Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV."""
+    """Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV.
+
+    ``tracks`` is a list of MixCdTrack (file_path plus the bpm / key /
+    is_major the handler reads for beat matching and harmonic ordering).
+    """
     return await send_daw_rpc("mixcd.render_blend", {
-        "tracks": list(tracks),
+        "tracks": _normalize_mix_cd_tracks(tracks),
         "output_path": output_path,
         "crossfade_sec": max(0.2, min(16.0, float(crossfade_sec))),
         "harmonic_reorder": bool(harmonic_reorder),
@@ -2448,19 +2729,25 @@ async def bounce_track_to_stem(
 @require_scope
 async def write_drum_step_pattern(
     track_index: int = 0,
-    rows: list[dict[str, Any]] | None = None,
+    rows: list[DrumStepRow] | None = None,
     bars: int = 1,
     swing: float = 0.15,
     start_beat: float = 0.0,
 ) -> dict[str, Any]:
-    """Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip."""
+    """Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip.
+
+    ``rows`` is a list of DrumStepRow (pitch 0-127 + exactly 16 step
+    velocities, 0 = rest, 1-127 = hit); a row without "steps", a pitch
+    outside 0-127, or a steps list that is not 16 velocities raises
+    ValueError here, before any RPC is sent.
+    """
     default_rows = [
-        {"pitch": 36, "steps": [112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0]},
-        {"pitch": 38, "steps": [0, 0, 0, 0, 104, 0, 0, 0, 0, 0, 0, 0, 104, 0, 0, 0]},
+        DrumStepRow(pitch=36, steps=[112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0]),
+        DrumStepRow(pitch=38, steps=[0, 0, 0, 0, 104, 0, 0, 0, 0, 0, 0, 0, 104, 0, 0, 0]),
     ]
     return await send_daw_rpc("midi.write_step_pattern", {
         "track_index": max(0, int(track_index)),
-        "rows": rows if rows is not None else default_rows,
+        "rows": _normalize_drum_rows(rows if rows is not None else default_rows),
         "bars": max(1, min(8, int(bars))),
         "swing": max(0.0, min(0.75, float(swing))),
         "start_beat": max(0.0, float(start_beat)),

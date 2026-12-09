@@ -4,8 +4,10 @@
   "tools": [
     {
       "name": "get_session_state",
-      "description": "Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks.",
-      "parameters": []
+      "description": "Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks.\n\nThe full dump is unbounded: it enumerates every audio track with full\nper-track detail, so a large session's state is one unbounded JSON\nobject. Pass summary_only=True for track count + track names only, with\nno per-track detail.",
+      "parameters": [
+        "summary_only"
+      ]
     },
     {
       "name": "create_instrument_track",
@@ -26,11 +28,13 @@
     },
     {
       "name": "get_piano_roll_notes",
-      "description": "Read existing MIDI notes from a track within [start_beat, end_beat].",
+      "description": "Read existing MIDI notes from a track within [start_beat, end_beat].\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"} plus the RPC's other keys. ``limit`` defaults to 50 and is\ncapped at 50 (hard ceiling); ``offset`` pages through the full set.\nThe notes are sliced Python-side after the RPC \u2014 the IPC frame still\ncarries the full array, so the 4 MiB frame cap can still fire on a huge\nrange (a handler-side cap is a follow-up, not this change).",
       "parameters": [
         "track_index",
         "start_beat",
-        "end_beat"
+        "end_beat",
+        "limit",
+        "offset"
       ]
     },
     {
@@ -48,7 +52,7 @@
     },
     {
       "name": "control_transport",
-      "description": "Control DAW transport: play/stop/record, BPM, playhead seek, metronome click, count-in, and loop range.",
+      "description": "Control DAW transport: play/stop/record, BPM, playhead seek, metronome click, count-in, and loop range.\n\n``action`` must be \"\", \"play\", \"stop\", or \"record\" \u2014 \"\" means no\ntransport action (other params only). Anything else (notably \"pause\",\nwhich the handler used to silently accept) raises ValueError here,\nbefore any RPC is sent.",
       "parameters": [
         "action",
         "bpm",
@@ -82,7 +86,7 @@
     },
     {
       "name": "process_audio_clip",
-      "description": "Apply non-destructive bounce-to-take DSP (normalize/reverse/fade_in/fade_out/silence) to a clip.",
+      "description": "Apply non-destructive bounce-to-take DSP (normalize/reverse/fade_in/fade_out/silence/denoise) to a clip.\n\n``operation`` must be one of \"normalize\", \"reverse\", \"fade_in\",\n\"fade_out\", \"silence\", or \"denoise\"; anything else raises ValueError\nhere, before any RPC is sent.",
       "parameters": [
         "track_index",
         "operation",
@@ -123,11 +127,12 @@
     },
     {
       "name": "export_master_wav",
-      "description": "Render a stereo master mixdown WAV of the current DAW session.",
+      "description": "Render a stereo master mixdown of the current DAW session.\n\n``format`` must be \"wav16\", \"wav24\", \"flac\", or \"ogg\" (default \"wav16\");\nanything else raises ValueError here, before any RPC is sent. The\ntarget file is overwritten by the render.",
       "parameters": [
         "output_path",
         "start_beat",
-        "end_beat"
+        "end_beat",
+        "format"
       ]
     },
     {
@@ -167,10 +172,12 @@
     },
     {
       "name": "get_track_automation",
-      "description": "Read automation curve points for a track parameter ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high').",
+      "description": "Read automation curve points for a track parameter ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high').\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"} plus the RPC's other keys. ``limit`` defaults to 50 and is\ncapped at 50 (hard ceiling); ``offset`` pages through the full set.",
       "parameters": [
         "track_index",
-        "parameter"
+        "parameter",
+        "limit",
+        "offset"
       ]
     },
     {
@@ -186,7 +193,7 @@
     },
     {
       "name": "transcribe_audio_to_midi",
-      "description": "Transcribe an audio clip into an editable MIDI clip (YIN mono or polyphonic peak tracker).",
+      "description": "Transcribe an audio clip into an editable MIDI clip (YIN mono or polyphonic peak tracker).\n\nReturns a page of transcribed notes: {\"total_matches\", \"returned\",\n\"next_offset\", \"truncated\", \"items\"} plus the RPC's other keys\n(target_track_index, clip_name, notes_transcribed). ``limit`` defaults\nto 50 and is capped at 50 (hard ceiling); ``offset`` pages through the\nfull set.",
       "parameters": [
         "track_index",
         "clip_index",
@@ -194,7 +201,9 @@
         "quantize_beats",
         "min_note_beats",
         "polyphonic",
-        "max_voices"
+        "max_voices",
+        "limit",
+        "offset"
       ]
     },
     {
@@ -415,7 +424,7 @@
     },
     {
       "name": "export_adaptive_bgm_stems",
-      "description": "Export phase-locked adaptive intensity BGM stems for Godot 4 crossfades.",
+      "description": "Export phase-locked adaptive intensity BGM stems for Godot 4 crossfades.\n\n``layers`` is a list of BgmLayer (name + track_indices); omit it for the\ndefault calm/combat layers. Each layer name becomes a stem file-name\nfragment, so it must be a plain file name.",
       "parameters": [
         "start_beat",
         "end_beat",
@@ -464,11 +473,13 @@
     },
     {
       "name": "set_rpg_scene",
-      "description": "Crossfade the live RPG soundboard ambience and set encounter mood.",
+      "description": "Crossfade the live RPG soundboard ambience and set encounter mood.\n\n``ambient_level`` / ``sfx_level`` (0..1) are optional: when given they\nare applied, when omitted they are NOT sent, so a scene change leaves\nthe user's ambient and SFX levels untouched instead of silently\nresetting them.",
       "parameters": [
         "biome",
         "mood_intensity",
-        "crossfade_sec"
+        "crossfade_sec",
+        "ambient_level",
+        "sfx_level"
       ]
     },
     {
@@ -545,8 +556,11 @@
     },
     {
       "name": "list_voices",
-      "description": "List locally enrolled voice print metadata (never raw audio).",
-      "parameters": []
+      "description": "List locally enrolled voice print metadata (never raw audio).\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"}. ``limit`` defaults to 50 and is capped at 50 (hard ceiling);\n``offset`` pages through the full set.",
+      "parameters": [
+        "limit",
+        "offset"
+      ]
     },
     {
       "name": "forget_voice",
@@ -650,7 +664,7 @@
     },
     {
       "name": "ask_hybrid_brain",
-      "description": "Route a heavy/fast reasoning task through the hybrid local/cloud router.",
+      "description": "Route a heavy/fast reasoning task through the hybrid local/cloud router.\n\n``task_tier`` defaults to \"auto\" (the router picks fast vs heavy from\nthe prompt's hints); \"fast\" routes local-first, \"heavy\" routes\ncloud-first under hybrid routing (a paid call). Anything else raises\nValueError instead of silently degrading to auto. Returned ``text`` is\ncapped at 8000 chars: over-long text is truncated, and the result then\ncarries \"truncated\": true and \"text_char_limit\": 8000.",
       "parameters": [
         "prompt",
         "task_tier",
@@ -668,7 +682,7 @@
     },
     {
       "name": "build_guitar_pedalboard",
-      "description": "Insert an ordered native guitar pedal chain in one undo transaction.",
+      "description": "Insert an ordered native guitar pedal chain in one undo transaction.\n\n``preset`` must be \"vintage_crunch\", \"clean_ambient\", \"metal_high_gain\",\nor \"full_board\" (all five pedals); anything else raises ValueError here,\nbefore any RPC is sent.",
       "parameters": [
         "track_index",
         "preset"
@@ -695,7 +709,7 @@
     },
     {
       "name": "render_mix_cd_blend",
-      "description": "Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV.",
+      "description": "Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV.\n\n``tracks`` is a list of MixCdTrack (file_path plus the bpm / key /\nis_major the handler reads for beat matching and harmonic ordering).",
       "parameters": [
         "tracks",
         "output_path",
@@ -741,7 +755,7 @@
     },
     {
       "name": "write_drum_step_pattern",
-      "description": "Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip.",
+      "description": "Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip.\n\n``rows`` is a list of DrumStepRow (pitch 0-127 + exactly 16 step\nvelocities, 0 = rest, 1-127 = hit); a row without \"steps\", a pitch\noutside 0-127, or a steps list that is not 16 velocities raises\nValueError here, before any RPC is sent.",
       "parameters": [
         "track_index",
         "rows",
