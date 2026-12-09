@@ -85,16 +85,19 @@ another repo's `RULES.md` revision here — Vision-Engine's
 
 ## Hard invariants
 
-1. **No license on file — do not invent one.** TCS has NO repo
-   license (GitHub API `license` is `null`, `/license` 404s, no
-   LICENSE file at main `458406f` — verified live 8 Dec 2026).
-   The license election (D7) is Glenn's call alone: two separate
-   elections, JUCE AGPL-3.0-only vs commercial and Tracktion
-   GPL-3.0-or-later vs commercial. Until D7 lands, **no code from
-   any other project is copied into TCS** — permissive or copyleft
-   alike (the REA auto-copy program is BLOCKED here, even for the
-   two would-be-copyable candidates Spleeter MIT and sfizz
-   BSD-2-Clause).
+1. **License decided — private, personal use.** TCS's own license
+   is the Personal Use License in `LICENSE` at the repo root
+   (Glenn, main chat 8 Dec 2026 ~18:50 CST): private, personal
+   use only — TCS is not open source. The repo stays public on
+   GitHub; only the license is decided, not the visibility. The
+   upstream elections are a separate question and remain open: no
+   commercial JUCE or Tracktion licence is recorded in the repo —
+   do NOT assume one is held or not held. Permissive code copied
+   with attribution is compatible with the private personal-use
+   license (Apache-2.0, MIT, BSD); GPL/AGPL code stays ideas-only.
+   The Magenta classic-model copy turn is STOPPED on an
+   execution-risk flag (8 Dec ~18:52 CST) awaiting Glenn's call —
+   do not resume it from this file.
 2. **JUCE 9.0.5 is AGPL-3.0-only OR commercial dual; Tracktion is
    GPL-3.0-or-later OR commercial dual.** Never cite "GPLv3" for
    JUCE — the OSS Licensing book v1.1 overcorrected this and v1.2

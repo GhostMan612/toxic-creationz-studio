@@ -132,13 +132,20 @@ merged). What remains:
 - **REA program:** pass 1 (top 10) + pass 2 (top 12) DONE,
   read-only research, reports in `docs/state/rea/` (PR #53).
   Building from any of it is gated on Glenn's go — and on the
-  license decision (D7) first: even Spleeter (MIT) and sfizz
-  (BSD-2-Clause) stay gated until Glenn names a license for TCS.
+  license decision (D7) first: Glenn named it 8 Dec 2026
+  (private, personal use — `LICENSE` at repo root), so Spleeter
+  (MIT) and sfizz (BSD-2-Clause) are now compatible with
+  attribution; building from any of it is still gated on Glenn's
+  go, and the Magenta copy turn is stopped on an execution-risk
+  flag awaiting his call.
 
 ## Decision gates (Glenn's call — do not settle in a PR body)
 
-- **D7 — license election** (JUCE AGPL vs commercial; Tracktion GPL
-  vs commercial — two elections, not one). Gates every REA copy.
+- **D7 — TCS's own license DECIDED** (private, personal use,
+  Glenn 8 Dec 2026). Upstream elections (JUCE AGPL vs commercial;
+  Tracktion GPL vs commercial — two elections, not one) remain
+  open. No longer gates permissive REA copies; GPL/AGPL stay
+  ideas-only.
 - **WO-040+ pick** — 808 sequencer vs LAN Web Companion vs
   Android/Oboe shell (vs none yet).
 - **−16 LUFS default** (vs the current −14 LUFS default; streaming
@@ -167,8 +174,9 @@ merged). What remains:
   (`docs/LAN_COMPANION_SECURITY_GATE.md` is a GATE, not a build
   plan).
 - No 808 step-sequencer integration until the WO-040+ pick lands.
-- No license invented, no REA copy landed, no workflow file edited
-  from this VM.
+- No license invented (Glenn decided it: private, personal use —
+  `LICENSE` at repo root), no REA copy landed, no workflow file
+  edited from this VM.
 - No claim from this VM about Windows runtime behavior, clean-PC
   install, ASAN (MSVC-only), or device legs — those are
   laptop/device gates.

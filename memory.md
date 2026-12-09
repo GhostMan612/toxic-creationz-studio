@@ -143,8 +143,13 @@ not cite it as current.
 
 ## Decisions still Glenn's (do not settle in a PR body)
 
-- **D7** — license election (two elections: JUCE AGPL vs
-  commercial; Tracktion GPL vs commercial). Gates every REA copy.
+- **D7** — TCS's own license DECIDED (Glenn, main chat 8 Dec 2026
+  ~18:50 CST): private, personal use (`LICENSE` at repo root).
+  The upstream elections (JUCE AGPL vs commercial; Tracktion GPL
+  vs commercial) remain open — no commercial licence recorded.
+  REA copy is no longer license-blocked for permissive code with
+  attribution; the Magenta copy turn is stopped on an
+  execution-risk flag awaiting Glenn's call.
 - **WO-040+ pick** — 808 sequencer vs LAN Web Companion vs
   Android/Oboe shell.
 - **−16 LUFS default**; **/MT vs /MD + redist**; **signing**;
@@ -165,6 +170,7 @@ not cite it as current.
   storage root. TCS has zero on-device GGUF surface.
 - Merge rule: green CI on the head + MERGEABLE/CLEAN, drafts ready
   first, squash-merge, prune after confirming, red stays open.
-- JUCE 9.0.5 AGPL-3.0-only; Tracktion GPL-3.0-or-later; TCS has NO
-  license. DAW IPC `127.0.0.1:9450`; Ollama `127.0.0.1:11450`;
+- JUCE 9.0.5 AGPL-3.0-only; Tracktion GPL-3.0-or-later; TCS
+  license is private, personal use (`LICENSE`). DAW IPC
+  `127.0.0.1:9450`; Ollama `127.0.0.1:11450`;
   −14 LUFS default.

@@ -145,10 +145,14 @@ code. (`AGENTS.md` carries the same instruction.)
   commercial dual.** Verified three ways at the pinned submodules
   (`third_party/JUCE`, `third_party/tracktion_engine`). Never cite
   "GPLv3" for JUCE.
-- **TCS has NO license.** GitHub API `license` is `null`,
-  `/license` 404s, no LICENSE file at main `458406f` (verified live
-  8 Dec 2026). D7
-  (Glenn's license election) is open; REA auto-copy is BLOCKED.
+- **TCS license decided — private, personal use** (`LICENSE` at
+  the repo root, Glenn, main chat 8 Dec 2026 ~18:50 CST). TCS is
+  not open source; the repo stays public on GitHub. Permissive
+  code with attribution is compatible; GPL/AGPL stays ideas-only.
+  The Magenta copy turn is STOPPED on an execution-risk flag
+  (8 Dec ~18:52 CST) awaiting Glenn's call. The upstream JUCE /
+  Tracktion commercial-vs-open elections remain open (no
+  commercial licence recorded).
 - **GGUF canonical:** `/storage/emulated/0/Documents/.Sovereign_GGUFs`
   via SAF, never storage root. TCS is Windows desktop — zero
   on-device GGUF surface; the Ollama leg does not read GGUFs from
