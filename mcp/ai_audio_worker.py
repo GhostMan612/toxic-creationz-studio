@@ -28,6 +28,8 @@ import time
 import wave
 from typing import Any, Callable
 
+from tcs_audio_caps import check_audio_input_cap
+
 #==============================================================================
 # Atomic worker outputs + export-path choke point (recon6 batch B-EXPORT:
 # Q-02 + F-02 + Q-03, Python mirror of src/ExportPathGuard.h).
@@ -620,7 +622,17 @@ def generate_arrangement(
 
 
 def _read_stereo_wav(wav_path: Path) -> tuple[list[float], list[float], int]:
-    """Read a PCM WAV file and return (left, right, sample_rate) in [-1, 1]."""
+    """Read a PCM WAV file and return (left, right, sample_rate) in [-1, 1].
+
+    Accepts 8/16/24/32-bit PCM (F-07, W2-15l): the DAW's own stems bounce
+    at 24-bit, and the sibling readers (``audio_identify_worker._read_pcm``,
+    ``voice_clone_worker._read_duration``) already accept every width —
+    only this splitter was 16-bit-only. Width branches mirror
+    ``_read_pcm``'s, scaled to float in [-1, 1]. The 16-bit path is
+    unchanged (same ``array("h")`` decode and 1/32768 scale as before),
+    so 16-bit behaviour is byte-identical. The 16-bit write path
+    (``_write_stereo_wav``) is unchanged: stems are always written 16-bit.
+    """
     with wave.open(str(wav_path), "rb") as wf:
         n_channels = wf.getnchannels()
         sampwidth = wf.getsampwidth()
@@ -628,22 +640,38 @@ def _read_stereo_wav(wav_path: Path) -> tuple[list[float], list[float], int]:
         n_frames = wf.getnframes()
         raw = wf.readframes(n_frames)
 
-    if sampwidth != 2:
-        raise ValueError(f"Only 16-bit PCM WAV input is supported by stdlib splitter (got {sampwidth * 8}-bit).")
+    if sampwidth == 2:
+        samples = array("h")
+        samples.frombytes(raw)
+        inv_scale = 1.0 / 32768.0
+        flat = [s * inv_scale for s in samples]
+    elif sampwidth == 1:
+        flat = [(b - 128) / 128.0 for b in raw]
+    elif sampwidth == 3:
+        flat = [
+            int.from_bytes(raw[i : i + 3], "little", signed=True) / 8388608.0
+            for i in range(0, len(raw) - 2, 3)
+        ]
+    elif sampwidth == 4:
+        flat = [
+            int.from_bytes(raw[i : i + 4], "little", signed=True) / 2147483648.0
+            for i in range(0, len(raw) - 3, 4)
+        ]
+    else:
+        raise ValueError(
+            f"Only 8/16/24/32-bit PCM WAV input is supported by stdlib splitter (got {sampwidth * 8}-bit)."
+        )
 
-    samples = array("h")
-    samples.frombytes(raw)
-    inv_scale = 1.0 / 32768.0
     left: list[float] = []
     right: list[float] = []
 
     if n_channels == 1:
-        left = [s * inv_scale for s in samples]
-        right = list(left)
+        left = list(flat)
+        right = list(flat)
     else:
-        for i in range(0, len(samples), n_channels):
-            left.append(samples[i] * inv_scale)
-            right.append(samples[i + 1] * inv_scale)
+        for i in range(0, len(flat), n_channels):
+            left.append(flat[i])
+            right.append(flat[i + 1])
 
     return (left, right, sample_rate)
 
@@ -1389,7 +1417,9 @@ def separate_stems(
     ``fallback`` (deterministic 4-band splitter: drums, bass, vocals,
     other). A 2-stem model returns vocals + instrumental; a Demucs 4-stem
     model returns drums, bass, vocals, other; htdemucs_6s adds guitar and
-    piano. Stems are always returned as a {name: path} dict.
+    piano. Stems are always returned as a ``{name: absolute_path}`` dict —
+    ``dict[str, str]`` — on every backend, including UVR5 (full resolved
+    paths, never bare stem names); see W2-15a.
 
     ``model_name`` picks one local model; ``default_model`` is the
     configured fallback when no model is named (an explicit name always
@@ -1411,6 +1441,17 @@ def separate_stems(
     src_path = Path(input_wav)
     if not src_path.is_file():
         raise FileNotFoundError(f"Input WAV not found: {src_path}")
+
+    # F-10 (W2-15n): reject over-cap inputs from the shared caps module
+    # (tcs_audio_caps — the one cap for all readers) BEFORE any backend
+    # runs or _read_stereo_wav is called. The check reads only the file
+    # size + WAV header, so a 2-hour file is refused in milliseconds. The
+    # offline splitter builds ten full-length float lists per input, so
+    # the cap is the memory budget, not just a duration limit — refusal
+    # here is the budget enforcement (no chunking pass). Cap values are
+    # provisional (10 min / 500 MB, P-05's starting point, Glenn's call);
+    # change them in tcs_audio_caps.py only, never here.
+    check_audio_input_cap(src_path)
 
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)

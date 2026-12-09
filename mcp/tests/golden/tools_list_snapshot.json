@@ -633,7 +633,7 @@
     },
     {
       "name": "deconstruct_song_to_midi",
-      "description": "Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips.\n\nPiano joins the default target/transcribe stems (Phase A): a 6-stem\nmodel (htdemucs_6s) produces guitar + piano stems alongside the usual\nfour, and they route through the same import + transcription path.",
+      "description": "Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips.\n\nPiano joins the default target/transcribe stems (Phase A): a 6-stem\nmodel (htdemucs_6s) produces guitar + piano stems alongside the usual\nfour, and they route through the same import + transcription path.\n\nImport (W2-15a, WO-028 contract): the ``audio.import_arrangement``\nhandler reads ONLY a ``stems`` array of\n``{\"name\", \"file_path\", \"start_beat\"}`` \u2014 every separated stem is\nimported, one track per stem, in one undo transaction. ``target_stems``\nis accepted for compatibility; the handler has no filter, so it does\nnot narrow the import. Transcription addresses the IMPORTED clips by\nthe ``track_indices`` the import returns (each new track holds its\nclip at ``clip_index`` 0) \u2014 the handler never reads ``file_path``, so\ntranscribing by path would transcribe track 0 repeatedly. A\nseparated stem with no imported clip (import off, or not imported)\nis reported as ``{\"stem\": ..., \"skipped\": ...}`` instead of being\ntranscribed from the wrong clip; a transcribe stem the model never\nproduced is simply absent, as before.",
       "parameters": [
         "input_wav",
         "target_stems",

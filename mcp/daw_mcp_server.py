@@ -2171,6 +2171,20 @@ async def deconstruct_song_to_midi(
     Piano joins the default target/transcribe stems (Phase A): a 6-stem
     model (htdemucs_6s) produces guitar + piano stems alongside the usual
     four, and they route through the same import + transcription path.
+
+    Import (W2-15a, WO-028 contract): the ``audio.import_arrangement``
+    handler reads ONLY a ``stems`` array of
+    ``{"name", "file_path", "start_beat"}`` — every separated stem is
+    imported, one track per stem, in one undo transaction. ``target_stems``
+    is accepted for compatibility; the handler has no filter, so it does
+    not narrow the import. Transcription addresses the IMPORTED clips by
+    the ``track_indices`` the import returns (each new track holds its
+    clip at ``clip_index`` 0) — the handler never reads ``file_path``, so
+    transcribing by path would transcribe track 0 repeatedly. A
+    separated stem with no imported clip (import off, or not imported)
+    is reported as ``{"stem": ..., "skipped": ...}`` instead of being
+    transcribed from the wrong clip; a transcribe stem the model never
+    produced is simply absent, as before.
     """
     from ai_audio_worker import separate_stems
     from audio_identify_worker import identify_clip
@@ -2190,7 +2204,6 @@ async def deconstruct_song_to_midi(
     # W2-15j (P-13): mid-chain failure returns a structured partial result
     # naming what landed (separation / identification / import /
     # transcriptions so far) instead of raising after side effects.
-    # The import payload shape is W2-15a's, not this spec's — untouched.
     completed: list[str] = []
     split: dict[str, Any] = {}
     identification: dict[str, Any] = {}
@@ -2222,24 +2235,64 @@ async def deconstruct_song_to_midi(
         # Phase A: separate_stems returns stems as a {name: path} dict (the
         # legacy list-of-paths shape is still accepted here).
         stem_items = _normalize_separation_stems(split.get("stems", []))
+        # W2-15a: only stems whose file exists can be imported — the handler
+        # skips a missing file without saying which, which would shift the
+        # stem -> track_index mapping below. (Separated stems were just
+        # written, so this filters nothing in the normal case.)
+        stem_items = [(name, path) for name, path in stem_items if Path(path).is_file()]
+        imported_stems: list[tuple[str, str, int]] = []
         if import_audio_stems:
             step = "import"
+            # W2-15a (Q-04/F-08): the handler reads ONLY a "stems" array of
+            # {name, file_path, start_beat} (WO-028 contract) — the old
+            # {"files", "target_stems", "atomic"} payload always failed with
+            # -32602 "Missing stems array".
             imported = await send_daw_rpc("audio.import_arrangement", {
-                "files": [path for _, path in stem_items],
-                "target_stems": list(target_stems),
-                "atomic": True,
+                "stems": [
+                    {"name": name, "file_path": path, "start_beat": 0.0}
+                    for name, path in stem_items
+                ],
             })
             completed.append("imported")
+            # The handler returns track_indices in stems order (one per
+            # imported stem); each new track holds its clip at clip_index 0.
+            track_indices = imported.get("track_indices", []) if isinstance(imported, dict) else []
+            imported_stems = [
+                (name, path, int(track_index))
+                for (name, path), track_index in zip(stem_items, track_indices)
+            ]
         step = "transcribe"
         for stem in transcribe_stems:
-            paths = [path for (name, path) in stem_items
-                     if stem.lower() == name.lower() or stem.lower() in name.lower()]
-            for path in paths:
-                result = await send_daw_rpc("audio.transcribe_to_midi", {
-                    "file_path": str(path), "polyphonic": bool(polyphonic),
+            hits = [
+                (name, path, track_index)
+                for name, path, track_index in imported_stems
+                if stem.lower() == name.lower() or stem.lower() in name.lower()
+            ]
+            if hits:
+                for name, path, track_index in hits:
+                    # W2-15a: transcribe the IMPORTED clip by track/clip index —
+                    # the handler never reads file_path, so the old payload
+                    # transcribed track 0 clip 0 for every stem.
+                    result = await send_daw_rpc("audio.transcribe_to_midi", {
+                        "track_index": track_index, "clip_index": 0,
+                        "polyphonic": bool(polyphonic),
+                    })
+                    transcriptions.append({
+                        "stem": stem, "name": name, "file_path": str(path),
+                        "track_index": track_index, "clip_index": 0, "result": result,
+                    })
+                    completed.append(f"transcribed:{stem}")
+                continue
+            # No imported clip. Report it only when the stem was actually
+            # separated — a transcribe stem the model never produced (e.g.
+            # "bass" from a 2-stem model) is simply absent, as before.
+            if any(stem.lower() == name.lower() or stem.lower() in name.lower()
+                   for name, _ in stem_items):
+                transcriptions.append({
+                    "stem": stem,
+                    "skipped": "no imported clip for this stem "
+                               "(import_audio_stems=False or stem not imported)",
                 })
-                transcriptions.append({"stem": stem, "file_path": str(path), "result": result})
-                completed.append(f"transcribed:{stem}")
     except Exception as exc:
         return _partial_result(completed, step, exc, separation=split,
                                identification=identification, imported=imported,
