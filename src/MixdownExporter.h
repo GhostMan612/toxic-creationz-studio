@@ -4,6 +4,8 @@
 #include <juce_core/juce_core.h>
 #include <tracktion_engine/tracktion_engine.h>
 
+#include "LoudnessMeter.h"
+
 #include <atomic>
 #include <functional>
 
@@ -235,12 +237,18 @@ public:
     /** Render a beat range with an overhang tail folded back for a click-free loop.
         `sampleRate` <= 0 renders at the session (device) rate; `format`
         "opus" writes `.opus` (lossy, opt-in — the caller supplies the
-        extension), anything else writes WAV. */
+        extension), anything else writes WAV. When `outApply` is non-null
+        it receives the loudness-apply record for this render: `limited`
+        is true only when the sample-peak ceiling bound and reduced the
+        gain, with `achievedLufs` the LUFS actually reached vs the
+        target (spec 02, rule 4). The bool return is unchanged — true
+        means the file was written, limited or not. */
     static bool exportSeamlessLoopWav (te::Edit& edit, double startBeat, double endBeat,
                                        const juce::File& outputWavFile,
                                        double targetLufs = -14.0,
                                        double tailSeconds = 2.0,
                                        const RenderOptions& options = {},
                                        double sampleRate = 0.0,
-                                       const juce::String& format = "wav");
+                                       const juce::String& format = "wav",
+                                       tcs::loudness::LoudnessApplyResult* outApply = nullptr);
 };

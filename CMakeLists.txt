@@ -584,6 +584,7 @@ if(TCS_BUILD_TESTS AND NOT ANDROID)
         tests/TcsTests.cpp
         tests/TcsDspTests.cpp
         tests/TcsExportPathGuardTests.cpp
+        tests/TcsLoudnessTests.cpp
         # GhostBrain/GhostKnowledge are desktop-only sources (AIDAW
         # target); compiling them into this target too is intentional —
         # same as CoreIsolationCheck.cpp in tcs_core_isolation and AIDAW.
@@ -628,7 +629,7 @@ if(TCS_BUILD_TESTS AND NOT ANDROID)
     # TCS_PLATFORM_COMPILE_OPTIONS; GCC/Clang get -Werror per file).
     if(NOT MSVC)
         set_source_files_properties(
-            tests/TcsTestMain.cpp tests/TcsTests.cpp tests/TcsDspTests.cpp tests/TcsExportPathGuardTests.cpp
+            tests/TcsTestMain.cpp tests/TcsTests.cpp tests/TcsDspTests.cpp tests/TcsExportPathGuardTests.cpp tests/TcsLoudnessTests.cpp
             PROPERTIES COMPILE_OPTIONS -Werror)
     endif()
 

@@ -132,10 +132,17 @@ public:
         return written;
     }
 
+    // One entry per written bark, parallel to `outFiles`: the
+    // loudness-apply record for that bark — `limited` is true only when
+    // the sample-peak ceiling bound and reduced the gain, with
+    // `achievedLufs` the LUFS actually reached vs the target
+    // (spec 02, rule 4). Entries are appended only for barks that were
+    // actually written, at the same place `outFiles` is appended.
     static int processVoxBarkBatch (const juce::Array<juce::File>& inputFiles,
                                     const juce::File& outputRoot, const juce::String& actor,
                                     const juce::String& action, double targetLufs,
-                                    juce::Array<juce::File>* outFiles = nullptr)
+                                    juce::Array<juce::File>* outFiles = nullptr,
+                                    juce::Array<tcs::loudness::LoudnessApplyResult>* outApply = nullptr)
     {
         // Recon6 Q-03: actor/action are filename fragments, never paths —
         // `..` / `/` / `\` in them must not escape `voxDir`. Refused here
@@ -211,19 +218,23 @@ public:
             }
 
             tcs::loudness::KWeightedLoudnessMeter meter (sr, channels);
+            meter.reserveForFrames (outFrames);
             for (int i = 0; i < outFrames; ++i)
                 meter.processFrame (bark.getSample (0, i), channels > 1 ? bark.getSample (1, i) : 0.0f);
 
             const double lufs = meter.getLoudnessLufs();
             const float peak = bark.getMagnitude (0, outFrames);
-            double gain = std::pow (10.0, (juce::jlimit (-60.0, 0.0, targetLufs) - lufs) / 20.0);
             // F-04: this is a SAMPLE-peak ceiling (-1 dBFS), NOT a true-peak
             // ceiling — see docs/LOUDNESS_TARGETS.md. True peak is
             // unmeasured here; the pinned target is -1.5 dBTP for game
             // SFX/VO.
-            const double ceiling = std::pow (10.0, -1.0 / 20.0);
-            if (peak > 1.0e-6f && static_cast<double> (peak) * gain > ceiling)
-                gain = ceiling / static_cast<double> (peak);
+            // Spec 02, rule 4: the gain comes from the factored
+            // computeLimitedGain, which records whether the sample-peak
+            // ceiling bound and the LUFS actually achieved.
+            const auto apply = tcs::loudness::computeLimitedGain (
+                lufs, static_cast<double> (peak),
+                juce::jlimit (-60.0, 0.0, targetLufs), -1.0);
+            const double gain = apply.gain;
             for (int ch = 0; ch < channels; ++ch)
                 for (int i = 0; i < outFrames; ++i)
                     bark.setSample (ch, i, juce::jlimit (-1.0f, 1.0f,
@@ -243,6 +254,8 @@ public:
             {
                 if (outFiles != nullptr)
                     outFiles->add (wav);
+                if (outApply != nullptr)
+                    outApply->add (apply);
                 ++written;
             }
         }
@@ -297,6 +310,7 @@ public:
             static_cast<double> (buffer.getMagnitude (0, frames))));
 
         tcs::loudness::KWeightedLoudnessMeter meter (reader->sampleRate, channels);
+        meter.reserveForFrames (frames);
         for (int i = 0; i < frames; ++i)
             meter.processFrame (buffer.getSample (0, i), channels > 1 ? buffer.getSample (1, i) : 0.0f);
         asset.lufs = meter.getLoudnessLufs();

@@ -657,7 +657,8 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
                                              const juce::File& outputWavFile,
                                              double targetLufs, double tailSeconds,
                                              const RenderOptions& options,
-                                             double sampleRate, const juce::String& format)
+                                             double sampleRate, const juce::String& format,
+                                             tcs::loudness::LoudnessApplyResult* outApply)
 {
     if (! std::isfinite (startBeat) || ! std::isfinite (endBeat) || endBeat <= startBeat
         || outputWavFile == juce::File() || outputWavFile.isDirectory())
@@ -737,20 +738,25 @@ bool MixdownExporter::exportSeamlessLoopWav (te::Edit& edit, double startBeat, d
     }
 
     tcs::loudness::KWeightedLoudnessMeter meter (sr, numCh);
+    meter.reserveForFrames (loopFrames);
     for (int i = 0; i < loopFrames; ++i)
         meter.processFrame (loop.getSample (0, i), numCh > 1 ? loop.getSample (1, i) : 0.0f);
 
     const double lufs = meter.getLoudnessLufs();
     const float peak = loop.getMagnitude (0, loopFrames);
     const double target = juce::jlimit (-40.0, -3.0, targetLufs);
-    const double gainDb = target - lufs;
-    double gain = std::pow (10.0, gainDb / 20.0);
     // F-04: this is a SAMPLE-peak ceiling (-1 dBFS), NOT a true-peak
     // ceiling — see docs/LOUDNESS_TARGETS.md. True peak is unmeasured
     // here; the pinned target is -1.0 dBTP for streaming masters.
-    const double ceiling = std::pow (10.0, -1.0 / 20.0);
-    if (peak > 1.0e-6f && peak * gain > ceiling)
-        gain = ceiling / static_cast<double> (peak);
+    // Spec 02, rule 4: the gain comes from the factored
+    // computeLimitedGain, which records whether the sample-peak ceiling
+    // bound and the LUFS actually achieved — a limited export reports
+    // limited, never silent success at the target.
+    const auto apply = tcs::loudness::computeLimitedGain (
+        lufs, static_cast<double> (peak), target, -1.0);
+    const double gain = apply.gain;
+    if (outApply != nullptr)
+        *outApply = apply;
 
     for (int ch = 0; ch < numCh; ++ch)
         for (int i = 0; i < loopFrames; ++i)
