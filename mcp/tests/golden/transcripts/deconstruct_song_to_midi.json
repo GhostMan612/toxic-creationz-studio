@@ -40,14 +40,14 @@
     },
     "transcriptions": [
       {
-        "file_path": "<TMP>/SeparatedStems/song/bass.wav",
+        "file_path": "<TMP>/SeparatedStems/song_<TS>/bass.wav",
         "result": {
           "ok": true
         },
         "stem": "bass"
       },
       {
-        "file_path": "<TMP>/SeparatedStems/song/vocals.wav",
+        "file_path": "<TMP>/SeparatedStems/song_<TS>/vocals.wav",
         "result": {
           "ok": true
         },
@@ -61,10 +61,10 @@
       "params": {
         "atomic": true,
         "files": [
-          "<TMP>/SeparatedStems/song/drums.wav",
-          "<TMP>/SeparatedStems/song/bass.wav",
-          "<TMP>/SeparatedStems/song/vocals.wav",
-          "<TMP>/SeparatedStems/song/other.wav"
+          "<TMP>/SeparatedStems/song_<TS>/drums.wav",
+          "<TMP>/SeparatedStems/song_<TS>/bass.wav",
+          "<TMP>/SeparatedStems/song_<TS>/vocals.wav",
+          "<TMP>/SeparatedStems/song_<TS>/other.wav"
         ],
         "target_stems": [
           "vocals",
@@ -77,14 +77,14 @@
     {
       "method": "audio.transcribe_to_midi",
       "params": {
-        "file_path": "<TMP>/SeparatedStems/song/bass.wav",
+        "file_path": "<TMP>/SeparatedStems/song_<TS>/bass.wav",
         "polyphonic": true
       }
     },
     {
       "method": "audio.transcribe_to_midi",
       "params": {
-        "file_path": "<TMP>/SeparatedStems/song/vocals.wav",
+        "file_path": "<TMP>/SeparatedStems/song_<TS>/vocals.wav",
         "polyphonic": true
       }
     }

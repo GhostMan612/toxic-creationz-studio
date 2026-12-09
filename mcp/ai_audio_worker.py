@@ -201,16 +201,90 @@ def _midi_to_hz(midi_note: int) -> float:
     return 440.0 * (2.0 ** ((midi_note - 69) / 12.0))
 
 
+# W2-15h (P-07): cloud-adapter pins. Each optional adapter is resolved
+# against an expected PyPI distribution + minimum version via
+# importlib.metadata BEFORE it is called. A module that imports but has no
+# recorded distribution/version (e.g. a stray file on sys.path shadowing
+# the real package) is refused, never called — the prompt, output path, and
+# ambient environment (which carries the API keys) are handed only to a
+# package whose provenance is on record. Refusal falls back to the
+# deterministic synth, exactly like a missing adapter.
+#
+# Pins are also recorded in mcp/requirements-optional.txt (commented out:
+# the adapters are opt-in, installed only when that backend is used).
+# - elevenlabs: verified live 2026-12-09 — PyPI latest 2.82.0; the adapter
+#   probes module-level callables, so re-verify against 2.x before
+#   relying on it (the 1.x line is the shape this adapter was written
+#   against; the floor below is a minimum, not a tested version).
+# - arioso / suno: no official PyPI distribution was verified for these
+#   bare names at build time — the floor is recorded so "which suno?"
+#   has an answer, and the distribution name MUST be verified at install
+#   time before uncommenting the pin.
+# Adapters read their keys from the environment only (SUNO_API_KEY,
+# ELEVENLABS_API_KEY); no key is ever passed as an argument to an adapter.
+_ADAPTER_MIN_VERSIONS: dict[str, str] = {
+    "arioso": "0.1.0",
+    "suno": "0.1.0",
+    "elevenlabs": "1.0.0",
+}
+
+
+def _parse_version(version: str) -> tuple[int, ...]:
+    """Parse a dotted version into comparable ints (no new dependency)."""
+    parts: list[int] = []
+    for piece in str(version).strip().split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts) or (0,)
+
+
+def _check_adapter(dist_name: str) -> tuple[bool, str]:
+    """Resolve an adapter distribution against its pin (W2-15h).
+
+    Returns (ok, detail): ok is True only when the distribution is
+    installed, reports a version, and meets the minimum in
+    _ADAPTER_MIN_VERSIONS. A missing distribution is (False, "not
+    installed"); an installed-but-unversioned one is refused with a clear
+    reason so the caller can fall back instead of calling unknown code.
+    """
+    minimum = _ADAPTER_MIN_VERSIONS.get(dist_name, "0")
+    try:
+        import importlib.metadata
+
+        version = importlib.metadata.version(dist_name)
+    except Exception:
+        return (False, f"{dist_name} adapter refused: no distribution metadata "
+                       f"recorded for {dist_name!r} (minimum {minimum}); "
+                       "refusing to call an unpinned package")
+    if not version:
+        return (False, f"{dist_name} adapter refused: installed package "
+                       f"reports no version (minimum {minimum}); refusing "
+                       "to call an unpinned package")
+    if _parse_version(version) < _parse_version(minimum):
+        return (False, f"{dist_name} adapter refused: installed version "
+                       f"{version} is below the pinned minimum {minimum}")
+    return (True, version)
+
+
 def _try_arioso_generate(
     prompt: str, duration_sec: float, output_path: Path
 ) -> tuple[dict[str, Any] | None, str]:
-    """Best-effort optional Arioso integration; returns (result_or_None, reason)."""
+    """Best-effort optional Arioso integration; returns (result_or_None, reason).
+
+    The API key (when one exists) is read by the adapter from the
+    environment; no key is passed as an argument. W2-15h: the adapter is
+    resolved against its pin before it is called; an unpinned adapter is
+    refused and the caller falls back to the synth.
+    """
     try:
         import importlib
 
         arioso = importlib.import_module("arioso")
     except Exception:
         return (None, "arioso package not installed")
+    ok, detail = _check_adapter("arioso")
+    if not ok:
+        return (None, detail)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     clamped_dur = max(0.5, min(60.0, float(duration_sec)))
@@ -243,7 +317,12 @@ def _try_arioso_generate(
 def _try_suno_generate(
     prompt: str, duration_sec: float, output_path: Path
 ) -> tuple[dict[str, Any] | None, str]:
-    """Optional lazy Suno adapter requiring SUNO_API_KEY + suno package."""
+    """Optional lazy Suno adapter requiring SUNO_API_KEY + suno package.
+
+    The key is read from the environment; no key is passed as an argument.
+    W2-15h: resolved against its pin before it is called; an unpinned
+    adapter is refused and the caller falls back to the synth.
+    """
     if not os.environ.get("SUNO_API_KEY", "").strip():
         return (None, "SUNO_API_KEY not set")
     try:
@@ -252,6 +331,9 @@ def _try_suno_generate(
         suno_mod = importlib.import_module("suno")
     except Exception:
         return (None, "suno package not installed")
+    ok, detail = _check_adapter("suno")
+    if not ok:
+        return (None, detail)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     clamped_dur = max(0.5, min(60.0, float(duration_sec)))
@@ -282,7 +364,12 @@ def _try_suno_generate(
 def _try_elevenlabs_generate(
     prompt: str, duration_sec: float, output_path: Path
 ) -> tuple[dict[str, Any] | None, str]:
-    """Optional lazy ElevenLabs adapter requiring ELEVENLABS_API_KEY + elevenlabs package."""
+    """Optional lazy ElevenLabs adapter requiring ELEVENLABS_API_KEY + elevenlabs package.
+
+    The key is read from the environment; no key is passed as an argument.
+    W2-15h: resolved against its pin before it is called; an unpinned
+    adapter is refused and the caller falls back to the synth.
+    """
     if not os.environ.get("ELEVENLABS_API_KEY", "").strip():
         return (None, "ELEVENLABS_API_KEY not set")
     try:
@@ -291,6 +378,9 @@ def _try_elevenlabs_generate(
         el_mod = importlib.import_module("elevenlabs")
     except Exception:
         return (None, "elevenlabs package not installed")
+    ok, detail = _check_adapter("elevenlabs")
+    if not ok:
+        return (None, detail)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     clamped_dur = max(0.5, min(60.0, float(duration_sec)))

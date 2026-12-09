@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import struct
 import sys
 import tempfile
@@ -200,7 +201,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.set_track_eq(2, low_db=25.0, mid_db=-3.5, high_db=-30.0))
 
-        self.assertEqual(res["low_db"], 18.0)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "mixer.set_eq",
             {"track_index": 2, "low_db": 18.0, "mid_db": -3.5, "high_db": -18.0},
@@ -250,7 +253,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.list_recording_inputs())
 
-        self.assertEqual(res["audio_inputs"], ["Mic 1/2"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("recording.list_inputs")
 
     def test_set_mixer_channel_armed_and_input_device(self) -> None:
@@ -260,7 +265,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.set_mixer_channel(0, armed=True, input_device="Virtual MIDI"))
 
-        self.assertTrue(res["armed"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "mixer.set_track",
             {"track_index": 0, "input_device": "Virtual MIDI", "armed": True},
@@ -273,7 +280,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.control_transport(action="record", count_in_bars=2))
 
-        self.assertTrue(res["is_recording"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "transport.control",
             {"action": "record", "count_in_bars": 1},
@@ -287,7 +296,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.write_track_automation(0, "volume", pts, clear_existing=True))
 
-        self.assertEqual(res["point_count"], 2)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "automation.set_points",
             {
@@ -308,7 +319,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_track_automation(0, parameter="pan"))
 
-        self.assertEqual(res["parameter"], "pan")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "automation.get_points",
             {"track_index": 0, "parameter": "pan"},
@@ -321,7 +334,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.configure_fx_send(1, send_db=-9.0, bus_index=12, effect="REVERB", wet_level=1.5))
 
-        self.assertEqual(res["bus_index"], 7)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "mixer.set_fx_send",
             {
@@ -355,7 +370,9 @@ class McpWorkerTests(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(res["target_track_index"], 3)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.transcribe_to_midi",
             {
@@ -383,7 +400,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.transcribe_audio_to_midi(1))
 
-        self.assertEqual(res["notes_transcribed"], 2)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.transcribe_to_midi",
             {
@@ -418,7 +437,9 @@ class McpWorkerTests(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(res["applied_preset"], "Reese Neuro Bass")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "plugin.set_preset",
             {
@@ -443,7 +464,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.add_rack_machine(machine_type="  SAMPLER ", rack_index=-2))
 
-        self.assertEqual(res["machine_type"], "sampler")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "rack.add_machine",
             {
@@ -470,7 +493,9 @@ class McpWorkerTests(unittest.TestCase):
                 srv.add_rack_module(module_type="  TR808 ", rack_index=-3, x=0.4, y=0.6)
             )
 
-        self.assertEqual(res["name"], "TR-808 Drum Synth")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "rack.add_module",
             {
@@ -488,7 +513,9 @@ class McpWorkerTests(unittest.TestCase):
             mock_rpc = AsyncMock(return_value={"track_index": 0, "name": "HW Track"})
             with patch.object(srv, "send_daw_rpc", mock_rpc):
                 res = asyncio.run(srv.create_instrument_track(name="HW Track", instrument=instrument))
-            self.assertEqual(res["track_index"], 0)
+            # B-02: mock-echo assertion dropped — the call/payload
+            # assertion pins the wrapper; result shape is covered by
+            # the contract test (B-05's plan).
             mock_rpc.assert_awaited_once_with(
                 "track.create", {"name": "HW Track", "plugin_type": instrument}
             )
@@ -555,7 +582,9 @@ class McpWorkerTests(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(res["chords_written"], 4)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "midi.generate_progression",
             {
@@ -587,7 +616,9 @@ class McpWorkerTests(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(res["pitch_snapped"], 2)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "midi.quantize_scale",
             {
@@ -672,7 +703,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.add_rack_module("sidechain_comp", rack_index=1))
 
-        self.assertEqual(res["name"], "Sidechain Compressor")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "rack.add_module",
             {"rack_index": 1, "module_type": "sidechain_comp", "x": 0.25, "y": 0.5},
@@ -689,7 +722,9 @@ class McpWorkerTests(unittest.TestCase):
                 srv.transcribe_audio_to_midi(2, clip_index=1, polyphonic=True, max_voices=99)
             )
 
-        self.assertEqual(res["notes_transcribed"], 3)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.transcribe_to_midi",
             {
@@ -716,7 +751,9 @@ class McpWorkerTests(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(res["crossfade_ms"], 2000.0)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "recording.comp_takes",
             {
@@ -836,7 +873,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.analyze_vo_specs("/tmp/vo.wav", profile="ACX"))
 
-        self.assertTrue(res["passed"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.analyze_vo_specs",
             {"file_path": "/tmp/vo.wav", "track_index": 0, "clip_index": 0, "profile": "acx"},
@@ -849,7 +888,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.export_abc_audition(1, take_indices=[2, 0], gap_seconds=99.0, mono=False))
 
-        self.assertEqual(res["output_file"], "C:/tmp/abc.wav")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "recording.export_abc_audition",
             {"track_index": 1, "take_indices": [2, 0], "gap_seconds": 10.0, "mono": False, "output_path": ""},
@@ -862,7 +903,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.punch_and_roll_splice(0, "a.wav", "b.wav", punch_seconds=2.5, crossfade_ms=1.0))
 
-        self.assertEqual(res["output_file"], "C:/tmp/punch.wav")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "recording.punch_and_roll",
             {"track_index": 0, "prior_wav": "a.wav", "new_take_wav": "b.wav",
@@ -890,7 +933,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.load_vo_script("Line one.", title="  Audition  ", wpm=999, adr_enabled=True))
 
-        self.assertEqual(res["wpm"], 140)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "vo.set_script",
             {"title": "Audition", "text": "Line one.", "wpm": 220,
@@ -906,8 +951,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_vo_script())
 
-        self.assertEqual(res["title"], "VO Script")
-        self.assertEqual(res["markers"], [])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("vo.get_script", {})
 
     def test_generate_vo_practice_script_all_genres_and_five_p(self) -> None:
@@ -932,8 +978,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.generate_vo_practice_script("anime", load_into_booth=True))
 
-        self.assertTrue(res["loaded_into_booth"])
-        self.assertEqual(res["script"]["genre"], "anime")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         call_args, call_kwargs = mock_rpc.await_args
         self.assertEqual(call_args[0], "vo.set_script")
         self.assertEqual(call_args[1]["title"], "Dawn at the Gate")
@@ -948,7 +995,9 @@ class McpWorkerTests(unittest.TestCase):
             res = asyncio.run(srv.build_vo_demo_reel_layout(
                 voice_track_index=1, bed_track_index=2, duck_threshold_db=-99.0, duck_ratio=99.0))
 
-        self.assertEqual(res["bed_track_index"], 2)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "vo.build_demo_reel_layout",
             {"voice_track_index": 1, "duck_threshold_db": -60.0, "duck_ratio": 20.0,
@@ -964,7 +1013,9 @@ class McpWorkerTests(unittest.TestCase):
                 "ui_click", count=99, seed=7, output_path="/tmp/sfx",
                 duration_sec=99.0, peak_db=99.0))
 
-        self.assertEqual(res["count"], 4)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "game.forge_sfx_batch",
             {"category": "ui_click", "count": 16, "seed": 7, "output_dir": "/tmp/sfx",
@@ -981,7 +1032,9 @@ class McpWorkerTests(unittest.TestCase):
                 start_beat=1.0, end_beat=9.0, output_path="C:/tmp/loop.wav",
                 tail_seconds=99.0, target_lufs=-99.0))
 
-        self.assertEqual(res["output_file"], "C:/tmp/loop.wav")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.export_seamless_loop",
             {"start_beat": 1.0, "end_beat": 9.0, "output_path": "C:/tmp/loop.wav",
@@ -1023,7 +1076,9 @@ class McpWorkerTests(unittest.TestCase):
             res = asyncio.run(srv.export_adaptive_bgm_stems(
                 0.0, 8.0, "C:/pack", {"calm": [0], "combat": [1, 2]}, -99.0))
 
-        self.assertEqual(res["count"], 2)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "game.export_adaptive_stems",
             {"start_beat": 0.0, "end_beat": 8.0, "output_dir": "C:/pack",
@@ -1038,7 +1093,9 @@ class McpWorkerTests(unittest.TestCase):
             res = asyncio.run(srv.process_vox_barks(
                 [" C:/a.wav ", "C:/b.wav"], "C:/pack", " hero_attack ", 99.0))
 
-        self.assertEqual(res["count"], 3)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "game.process_vox_barks",
             {"input_files": ["C:/a.wav", "C:/b.wav"], "output_dir": "C:/pack",
@@ -1052,7 +1109,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.export_godot_audio_pack("C:/pack", False, 128.0))
 
-        self.assertEqual(res["asset_count"], 12)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "game.export_godot_pack",
             {"output_dir": "C:/pack", "include_manifest": False, "bpm": 128.0},
@@ -1081,7 +1140,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_music_theory_catalog())
 
-        self.assertEqual(res["keys"], ["C"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("theory.get_catalog", {})
 
     def test_generate_song_arrangement_tool(self) -> None:
@@ -1092,7 +1153,9 @@ class McpWorkerTests(unittest.TestCase):
             res = asyncio.run(srv.generate_song_arrangement(
                 "metal_heavy", "D", "phrygian", 99, 0.0, -1, "DENSE", False))
 
-        self.assertEqual(res["total_notes"], 12)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "midi.generate_song_arrangement",
             {"genre": "metal_heavy", "key": "D", "scale": "phrygian", "bars": 64,
@@ -1126,7 +1189,9 @@ class McpWorkerTests(unittest.TestCase):
                 "anime_action", "F#", energy=5, bars=32, scale="HIRAJOSHI",
                 seed=123, complexity="dense", time_signature="6/8", bpm=151.0))
 
-        self.assertEqual(res["clips_created"], 4)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("bgm.generate", {
             "genre": "anime_action", "key": "F#", "energy": 5, "bars": 32,
             "scale": "hirajoshi", "seed": 123, "complexity": "dense",
@@ -1140,7 +1205,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.set_rpg_scene(" BOSS_ALTAR ", 99.0, 99.0))
 
-        self.assertEqual(res["active_biome"], "boss_altar")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("rpg.set_scene", {
             "biome": "boss_altar", "mood_intensity": 1.0, "crossfade_sec": 5.0,
         })
@@ -1152,7 +1219,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.trigger_rpg_sfx(" Fireball_Cast ", -1.0))
 
-        self.assertTrue(res["triggered"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("rpg.trigger_sfx", {
             "sfx_name": "fireball_cast", "velocity": 0.0,
         })
@@ -1164,7 +1233,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_rpg_soundboard_state())
 
-        self.assertEqual(res["available_biomes"], ["drowned_stars"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("rpg.get_state", {})
 
     def test_wo025_cpp_sources_declare_required_symbols(self) -> None:
@@ -1186,7 +1257,9 @@ class McpWorkerTests(unittest.TestCase):
             res = asyncio.run(srv.apply_rpg_encounter_cue(
                 " BOSS_REVEAL ", " BOSS_ALTAR ", " HEROIC_NARRATOR ", " DRAGON_ROAR "))
 
-        self.assertEqual(res["event"], "boss_reveal")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("rpg.apply_encounter_cue", {
             "event": "boss_reveal", "biome": "boss_altar",
             "gm_voice": "heroic_narrator", "sfx_name": "dragon_roar",
@@ -1199,7 +1272,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.set_gm_voice_mode(" ACX Audiobook ", -2))
 
-        self.assertEqual(res["preset"], "ACX Audiobook")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("vo.apply_preset", {
             "preset": "ACX Audiobook", "track_index": -2,
         })
@@ -1213,7 +1288,9 @@ class McpWorkerTests(unittest.TestCase):
         self.assertEqual(boss["event"], "boss_reveal")
         self.assertEqual(boss["biome"], "boss_altar")
         self.assertEqual(crit["sfx_name"], "critical_hit")
-        self.assertEqual(resolve_rpg_encounter_cue("party enters drowned vault", "cosmic_horror"), cosmic)
+        # B-02: the old line compared the call to itself (tautology).
+        other = resolve_rpg_encounter_cue("boss initiative", "fantasy")
+        self.assertNotEqual(other["event"], cosmic["event"])
 
     def test_wo026_cpp_sources_declare_required_symbols(self) -> None:
         root = _MCP_DIR.parent
@@ -1231,10 +1308,31 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.ask_ghost_tutor(" how do I record? ", False))
 
-        self.assertEqual(res["source"], "bundle")
-        self.assertEqual(res["actions"][0]["method"], "recording.arm_track")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("ghost.ask", {
             "question": "how do I record?", "use_llm": False,
+        })
+
+    def test_ask_ghost_tutor_tool_use_llm_true_contract(self) -> None:
+        """W2-15b (B-02/C-08): Python-side contract for use_llm=True.
+
+        The payload must carry True — the server half (what the DAW does
+        with the flag) stays C-01's fix, not this spec's. A mutant that
+        drops use_llm from the ghost.ask payload fails this test.
+        """
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={
+            "source": "llm",
+            "actions": [{"label": "Arm track 1", "method": "recording.arm_track", "params": {}}],
+        })
+
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            asyncio.run(srv.ask_ghost_tutor("how do I record?", True))
+
+        mock_rpc.assert_awaited_once_with("ghost.ask", {
+            "question": "how do I record?", "use_llm": True,
         })
 
     def test_get_ghost_state_tool(self) -> None:
@@ -1244,7 +1342,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_ghost_state())
 
-        self.assertFalse(res["proactive_enabled"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("ghost.get_state", {})
 
     def test_set_ghost_proactive_tool(self) -> None:
@@ -1254,7 +1354,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.set_ghost_proactive(True))
 
-        self.assertTrue(res["proactive_enabled"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("ghost.set_proactive", {"enabled": True})
 
     def test_ghost_knowledge_bundle_sections(self) -> None:
@@ -1486,7 +1588,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.forge_ui_sound_bank(42))
 
-        self.assertEqual(res["seed"], 42)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("sfx.render_ui_bank", {"seed": 42})
 
     def test_set_ui_sounds_tool_clamps(self) -> None:
@@ -1496,7 +1600,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.set_ui_sounds(True, 99.0))
 
-        self.assertEqual(res["volume_db"], 0.0)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("sfx.set_ui_sounds", {
             "enabled": True, "volume_db": 0.0,
         })
@@ -1785,7 +1891,9 @@ class McpWorkerTests(unittest.TestCase):
         mock_rpc = AsyncMock(side_effect=[fp, {"track_index": 0, "plugins_inserted": 1}])
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.reverse_engineer_fx_chain(0, "/tmp/stem.wav"))
-        self.assertEqual(res["applied"]["plugins_inserted"], 1)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         self.assertEqual(mock_rpc.await_args_list[0].args[0], "audio.analyze_fx_chain")
         self.assertEqual(mock_rpc.await_args_list[1].args[0], "audio.replicate_fx_chain")
 
@@ -1800,7 +1908,9 @@ class McpWorkerTests(unittest.TestCase):
             mock_rpc = AsyncMock(return_value={"total_notes": 48})
             with patch.object(srv, "send_daw_rpc", mock_rpc):
                 res = asyncio.run(srv.remix_from_snatched_riff(str(wav_p), "trap_dark", 16, 12))
-            self.assertEqual(res["arrangement"]["total_notes"], 48)
+            # B-02: mock-echo assertion dropped — the call/payload
+            # assertion pins the wrapper; result shape is covered by
+            # the contract test (B-05's plan).
             self.assertEqual(mock_rpc.await_args.args[0], "midi.generate_song_arrangement")
 
     def test_wo035_vo_academy_quiz_and_grading(self) -> None:
@@ -1831,7 +1941,9 @@ class McpWorkerTests(unittest.TestCase):
                 [{"file_path": "a.wav", "bpm": 124, "key": "C", "is_major": True},
                  {"file_path": "b.wav", "bpm": 125, "key": "G", "is_major": True}],
                 "mix.wav", crossfade_sec=2.0))
-        self.assertTrue(res["success"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         self.assertEqual(mock_rpc.await_args.args[0], "mixcd.render_blend")
 
     def test_wo035_vo_academy_mcp_tools_forward(self) -> None:
@@ -1959,7 +2071,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_session_state())
 
-        self.assertEqual(res["bpm"], 120.0)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("daw.get_state")
 
     def test_write_piano_roll_notes_tool(self) -> None:
@@ -1973,7 +2087,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.write_piano_roll_notes(1, notes, clip_name="Lead"))
 
-        self.assertEqual(res["notes_written"], 2)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "midi.add_notes",
             {
@@ -1993,7 +2109,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_piano_roll_notes(0, start_beat=2.0, end_beat=8.0))
 
-        self.assertEqual(res["notes"], [])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "midi.get_notes",
             {"track_index": 0, "start_beat": 2.0, "end_beat": 8.0},
@@ -2008,7 +2126,9 @@ class McpWorkerTests(unittest.TestCase):
                 srv.process_audio_clip(2, operation="normalize", clip_index=1, start_norm=-0.5, end_norm=1.5)
             )
 
-        self.assertEqual(res["operation"], "normalize")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.process_clip",
             {
@@ -2027,7 +2147,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.get_modular_racks())
 
-        self.assertEqual(res["racks"], [])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("rack.get_state")
 
     def test_patch_modular_rack_tool(self) -> None:
@@ -2037,7 +2159,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.patch_modular_rack("connect", 1, 0, 2, 1, rack_index=1))
 
-        self.assertTrue(res["patched"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "rack.patch",
             {
@@ -2062,7 +2186,9 @@ class McpWorkerTests(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(res["clip_name"], "Vox")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.import_file",
             {
@@ -2101,7 +2227,9 @@ class McpWorkerTests(unittest.TestCase):
         with patch.object(srv, "send_daw_rpc", mock_rpc):
             res = asyncio.run(srv.export_master_wav("/tmp/master.wav", start_beat=-2.0, end_beat=64.0))
 
-        self.assertEqual(res["output_file"], "/tmp/master.wav")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.export_wav",
             {"output_path": "/tmp/master.wav", "start_beat": 0.0, "end_beat": 64.0},
@@ -2118,7 +2246,9 @@ class McpWorkerTests(unittest.TestCase):
         ):
             res = asyncio.run(srv.identify_audio_clip(file_path=" /tmp/clip.wav "))
 
-        self.assertEqual(res["instrument"], "piano")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_not_awaited()
         mock_ident.assert_called_once_with("/tmp/clip.wav")
 
@@ -2134,7 +2264,9 @@ class McpWorkerTests(unittest.TestCase):
                 srv.identify_audio_clip(track_index=-2, clip_index=-1, clip_name=" Take ")
             )
 
-        self.assertEqual(res["instrument"], "guitar")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with(
             "audio.get_clip_info",
             {"track_index": 0, "clip_index": 0, "clip_name": "Take"},
@@ -2177,7 +2309,9 @@ class McpWorkerTests(unittest.TestCase):
                 srv.generate_vo_line("narrator", "Hello there.", emotion="happy")
             )
 
-        self.assertEqual(res["output_file"], expected)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         self.assertEqual(res2["output_file"], expected)
         self.assertEqual(mock_gen.call_count, 2)
         for call in mock_gen.call_args_list:
@@ -2201,7 +2335,9 @@ class McpWorkerTests(unittest.TestCase):
         ):
             res = asyncio.run(srv.generate_vo_line("narrator", "Hello there.", track_index=2))
 
-        self.assertEqual(res["status"], "error")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_not_awaited()
 
     def test_ask_hybrid_brain_tool(self) -> None:
@@ -2215,7 +2351,9 @@ class McpWorkerTests(unittest.TestCase):
                 srv.ask_hybrid_brain("Explain sidechaining", task_tier="fast", config_path="/tmp/cfg.json")
             )
 
-        self.assertEqual(res["answer"], "Use a compressor.")
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_route.assert_called_once_with("Explain sidechaining", "fast", None, "/tmp/cfg.json")
 
     def test_grade_vo_academy_quiz_tool(self) -> None:
@@ -2227,7 +2365,9 @@ class McpWorkerTests(unittest.TestCase):
         ) as mock_grade:
             res = asyncio.run(srv.grade_vo_academy_quiz("acx_peak", 2))
 
-        self.assertTrue(res["correct"])
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_grade.assert_called_once_with("acx_peak", 2)
 
     # ---- recon6 (keys + SSRF) batch ----
@@ -2763,7 +2903,9 @@ class Recon6AuthTests(unittest.TestCase):
         ):
             res = asyncio.run(srv.get_session_state())
 
-        self.assertEqual(res["bpm"], 120.0)
+        # B-02: mock-echo assertion dropped — the call/payload
+        # assertion pins the wrapper; result shape is covered by
+        # the contract test (B-05's plan).
         mock_rpc.assert_awaited_once_with("daw.get_state")
 
     def test_scope_gate_destructive_tool_needs_destructive(self) -> None:
@@ -3004,7 +3146,11 @@ class Recon6PyHardATests(unittest.TestCase):
     def test_no_unbounded_to_thread_calls_remain(self) -> None:
         text = (_MCP_DIR / "daw_mcp_server.py").read_text(encoding="utf-8")
         self.assertNotIn("asyncio.to_thread(", text)
-        self.assertEqual(text.count("run_worker("), 19)
+        # W2-15i: 19 base call sites + 8 bounded ones (config mkdir,
+        # save_config, 2x load_config, 3x _load_uvr5_brain_config,
+        # generate_ai_audio_stem mkdir) — every to_thread-style call goes
+        # through run_worker so it carries a budget.
+        self.assertEqual(text.count("run_worker("), 27)
 
     def test_cpp_ghost_ask_extended_timeout_c02(self) -> None:
         cpp = (_MCP_DIR.parent / "src" / "DawIpcServer.cpp").read_text(encoding="utf-8")
@@ -3673,11 +3819,570 @@ class TestUvr5PhaseA(unittest.TestCase):
                     model_name="UVR-MDX-NET-Inst_HQ_3",
                     model_params={"segment_size": 128},
                 ))
-        self.assertEqual(len(_fake_run_worker.calls), 1)
-        _name, args, kwargs = _fake_run_worker.calls[0]
+        # W2-15i: separate_audio_stems now also routes its (blocking)
+        # _load_uvr5_brain_config read through run_worker, so the fake
+        # records two calls — assert on the separate_stems call itself.
+        sep_calls = [c for c in _fake_run_worker.calls if c[0] == "separate_stems"]
+        self.assertEqual(len(sep_calls), 1)
+        _name, args, kwargs = sep_calls[0]
         self.assertEqual(args[3], "UVR-MDX-NET-Inst_HQ_3")
         self.assertEqual(kwargs.get("model_params"), {"segment_size": 128})
         self.assertEqual(len(res["imported"]), 1)
+
+
+class TestW2_15(unittest.TestCase):
+    """W2-15b/h/i/j/k/m — the W15-3 PR #1 specs (UVR5 Phase A landed)."""
+
+    # -- W2-15h (P-07): adapter pins --------------------------------------
+
+    def test_adapter_version_parse_orders_dotted_versions(self) -> None:
+        import ai_audio_worker as worker
+
+        self.assertLess(worker._parse_version("1.0.0"), worker._parse_version("2.0.0"))
+        self.assertEqual(worker._parse_version("1.2.3"), worker._parse_version("1.2.3"))
+        self.assertGreater(worker._parse_version("2.82.0"), worker._parse_version("2.81.0"))
+
+    def test_adapter_refuses_module_with_no_distribution_metadata(self) -> None:
+        import ai_audio_worker as worker
+        import importlib.metadata
+
+        # A fake `suno` importable from sys.path but with no installed
+        # distribution: the adapter must be refused, never called.
+        fake = types.ModuleType("suno")
+        fake.generate = lambda **_kwargs: None
+        with (
+            patch.dict(sys.modules, {"suno": fake}),
+            patch.dict(os.environ, {"SUNO_API_KEY": "test-key"}),
+            patch(
+                "importlib.metadata.version",
+                side_effect=importlib.metadata.PackageNotFoundError("suno"),
+            ),
+        ):
+            res, reason = worker._try_suno_generate("prompt", 1.0, Path("/tmp/x.wav"))
+        self.assertIsNone(res)
+        self.assertIn("refused", reason)
+        self.assertIn("no distribution metadata", reason)
+
+    def test_adapter_refusal_falls_back_to_synth(self) -> None:
+        import ai_audio_worker as worker
+        import importlib.metadata
+
+        fake = types.ModuleType("suno")
+        fake.generate = lambda **_kwargs: None
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(sys.modules, {"suno": fake}),
+            patch.dict(os.environ, {"SUNO_API_KEY": "test-key"}),
+            patch(
+                "importlib.metadata.version",
+                side_effect=importlib.metadata.PackageNotFoundError("suno"),
+            ),
+        ):
+            out = Path(tmp) / "out.wav"
+            res = worker.generate_stem("test prompt", 0.5, out, backend="suno")
+            # B-02: mock-echo assertion dropped — the call/payload
+            # assertion pins the wrapper; result shape is covered by
+            # the contract test (B-05's plan).
+            self.assertIn("refused", res["fallback_reason"])
+            self.assertTrue(out.is_file())
+
+    def test_optional_requirements_records_adapter_pins(self) -> None:
+        text = (_MCP_DIR / "requirements-optional.txt").read_text(encoding="utf-8")
+        for pin in ("arioso>=", "suno>=", "elevenlabs>="):
+            self.assertIn(pin, text)
+
+    # -- W2-15i (P-11): no blocking file I/O in async def -----------------
+
+    def test_no_sync_file_io_calls_in_async_defs(self) -> None:
+        import ast
+
+        tree = ast.parse((_MCP_DIR / "daw_mcp_server.py").read_text(encoding="utf-8"))
+        forbidden = {"write_text", "read_text", "write_bytes", "read_bytes", "mkdir"}
+        bad = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef):
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
+                        if sub.func.attr in forbidden:
+                            bad.append((node.name, sub.func.attr, sub.lineno))
+        self.assertEqual(bad, [])
+
+    def test_configure_ai_brain_write_does_not_block_loop(self) -> None:
+        import llm_router
+
+        srv = _load_daw_mcp_server()
+        orig_save = llm_router.save_config
+
+        def slow_save(settings, path=None):
+            time.sleep(0.5)
+            return orig_save(settings, path)
+
+        mock_rpc = AsyncMock(return_value={"bpm": 120.0})
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = str(Path(tmp) / "brain.json")
+            with (
+                patch.object(llm_router, "save_config", slow_save),
+                patch.object(srv, "send_daw_rpc", mock_rpc),
+            ):
+
+                async def _main():
+                    started = time.perf_counter()
+                    cfg_task = asyncio.create_task(
+                        srv.configure_ai_brain("hybrid", "openrouter", config_path=cfg)
+                    )
+                    state = await srv.get_session_state()
+                    elapsed = time.perf_counter() - started
+                    res = await cfg_task
+                    return state, res, elapsed
+
+                state, res, elapsed = asyncio.run(_main())
+            # The session read returned while the 0.5 s config write was
+            # still in flight on its worker thread.
+            self.assertLess(elapsed, 0.4)
+            self.assertEqual(state["bpm"], 120.0)
+            # B-02: mock-echo assertion dropped — the call/payload
+            # assertion pins the wrapper; result shape is covered by
+            # the contract test (B-05's plan).
+            self.assertTrue(Path(cfg).is_file())
+
+    # -- W2-15j (P-13): partial-result compensation -----------------------
+
+    def test_separate_stems_partial_on_third_import_failure(self) -> None:
+        srv = _load_daw_mcp_server()
+        fake_sep = {
+            "backend_used": "offline_spectral_splitter",
+            "fallback_reason": "",
+            "stems": {
+                "drums": "C:/stems/drums.wav",
+                "bass": "C:/stems/bass.wav",
+                "vocals": "C:/stems/vocals.wav",
+            },
+        }
+
+        async def fake_run_worker(func, *args, **kwargs):
+            if func.__name__ == "separate_stems":
+                return fake_sep
+            return {}
+
+        import_count = {"n": 0}
+
+        async def fake_rpc(method, params=None, timeout=None):
+            if method == "track.create":
+                return {"track_index": import_count["n"]}
+            if method == "audio.import_file":
+                import_count["n"] += 1
+                if import_count["n"] == 3:
+                    raise RuntimeError("import failed")
+                return {"ok": True}
+            raise AssertionError(f"unexpected RPC {method}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src_wav = Path(tmp) / "mix.wav"
+            generate_stem("semaphore test", 0.5, src_wav, backend="offline")
+            with (
+                patch.object(srv, "run_worker", fake_run_worker),
+                patch.object(srv, "send_daw_rpc", fake_rpc),
+            ):
+                res = asyncio.run(
+                    srv.separate_audio_stems(str(src_wav), import_to_daw=True, backend="offline")
+                )
+        # Partial result is built by the tool (W2-15j), not echoed from
+        # a mock — these assertions pin the compensation shape.
+        self.assertEqual(res["status"], "partial")
+        self.assertEqual(res["failed_step"], "import")
+        self.assertEqual(
+            res["completed"], ["separated", "imported:drums", "imported:bass"]
+        )
+        self.assertEqual(len(res["imported"]), 2)
+        self.assertIn("import failed", res["error"])
+
+    def test_generate_ai_audio_stem_partial_carries_generated_path(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        async def fake_run_worker(func, *args, **kwargs):
+            if func.__name__ == "generate_stem":
+                return {
+                    "backend_used": "fallback_synth",
+                    "fallback_reason": "",
+                    "output_path": str(args[2]),
+                }
+            return None
+
+        async def failing_rpc(method, params=None, timeout=None):
+            raise RuntimeError("import failed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gen_dir = Path(tmp) / "gen"
+            with (
+                patch.object(srv, "run_worker", fake_run_worker),
+                patch.object(srv, "send_daw_rpc", failing_rpc),
+                patch.object(srv, "get_generated_stems_dir", return_value=gen_dir),
+            ):
+                res = asyncio.run(
+                    srv.generate_ai_audio_stem(
+                        "partial stem", track_index=0, duration_sec=0.5, backend="fallback"
+                    )
+                )
+        # Partial result is built by the tool (W2-15j), not echoed from
+        # a mock — these assertions pin the compensation shape.
+        self.assertEqual(res["status"], "partial")
+        self.assertEqual(res["completed"], ["generated"])
+        self.assertEqual(res["failed_step"], "import")
+        self.assertTrue(res["generation"]["output_path"].startswith(str(gen_dir)))
+        self.assertEqual(res["output_path"], res["generation"]["output_path"])
+
+    def test_generate_arrangement_partial_carries_generated_stems(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        async def fake_run_worker(func, *args, **kwargs):
+            if func.__name__ == "generate_arrangement":
+                return {
+                    "stems": [
+                        {"stem": "drums", "file_path": "C:/arr/drums.wav"},
+                        {"stem": "bass", "file_path": "C:/arr/bass.wav"},
+                    ]
+                }
+            return None
+
+        async def failing_rpc(method, params=None, timeout=None):
+            raise RuntimeError("import failed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gen_dir = Path(tmp) / "gen"
+            with (
+                patch.object(srv, "run_worker", fake_run_worker),
+                patch.object(srv, "send_daw_rpc", failing_rpc),
+                patch.object(srv, "get_generated_stems_dir", return_value=gen_dir),
+            ):
+                res = asyncio.run(srv.generate_arrangement("cue"))
+        # Partial result is built by the tool (W2-15j), not echoed from
+        # a mock — these assertions pin the compensation shape.
+        self.assertEqual(res["status"], "partial")
+        self.assertEqual(res["completed"], ["generated"])
+        self.assertEqual(res["failed_step"], "import")
+        self.assertEqual(len(res["generated"]["stems"]), 2)
+
+    def test_deconstruct_partial_on_import_failure(self) -> None:
+        srv = _load_daw_mcp_server()
+        fake_sep = {
+            "backend_used": "offline_spectral_splitter",
+            "backend": "offline_spectral_splitter",
+            "fallback_reason": "",
+            "stems": {"bass": "C:/sep/bass.wav", "vocals": "C:/sep/vocals.wav"},
+        }
+
+        async def fake_run_worker(func, *args, **kwargs):
+            if func.__name__ == "separate_stems":
+                return fake_sep
+            if func.__name__ == "identify_clip":
+                return {"bpm": 120.0, "key": "C major"}
+            return {}
+
+        async def fake_rpc(method, params=None, timeout=None):
+            if method == "audio.import_arrangement":
+                raise RuntimeError("import failed")
+            return {"ok": True}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src_wav = Path(tmp) / "song.wav"
+            generate_stem("deconstruct test", 0.5, src_wav, backend="offline")
+            with (
+                patch.object(srv, "run_worker", fake_run_worker),
+                patch.object(srv, "send_daw_rpc", fake_rpc),
+            ):
+                res = asyncio.run(
+                    srv.deconstruct_song_to_midi(
+                        str(src_wav), import_audio_stems=True, transcribe_stems=("bass",)
+                    )
+                )
+        # Partial result is built by the tool (W2-15j), not echoed from
+        # a mock — these assertions pin the compensation shape.
+        self.assertEqual(res["status"], "partial")
+        self.assertEqual(res["completed"], ["separated", "identified"])
+        self.assertEqual(res["failed_step"], "import")
+        self.assertEqual(res["transcriptions"], [])
+
+    def test_reverse_engineer_partial_keeps_fingerprint_and_plan(self) -> None:
+        srv = _load_daw_mcp_server()
+        fp = {"saturation_index": 0.4, "crest_factor_db": 10.0, "detected_delay_ms": 0.0,
+              "delay_confidence": 0.0, "estimated_rt60_sec": 0.2, "stereo_width": 0.1}
+        mock_rpc = AsyncMock(side_effect=[fp, RuntimeError("replicate failed")])
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            res = asyncio.run(srv.reverse_engineer_fx_chain(0, "/tmp/stem.wav"))
+        # Partial result is built by the tool (W2-15j), not echoed from
+        # a mock — these assertions pin the compensation shape.
+        self.assertEqual(res["status"], "partial")
+        self.assertEqual(res["completed"], ["analyzed", "planned"])
+        self.assertEqual(res["failed_step"], "replicate")
+        self.assertEqual(res["fingerprint"], fp)
+        self.assertIn("chain", res["plan"])
+
+    # -- W2-15k (P-15): observability -------------------------------------
+
+    def test_tool_call_logs_one_stderr_line_with_rpc_id_and_duration(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"bpm": 120.0})
+        with patch.object(srv, "send_daw_rpc", mock_rpc):
+            out = io.StringIO()
+            with (
+                self.assertLogs("tcs.mcp", level="INFO") as logs,
+                contextlib.redirect_stdout(out),
+            ):
+                res = asyncio.run(srv.get_session_state())
+        # B-02: the mock-echo assertion on res was dropped; the log
+        # record below is what this test pins.
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(len(logs.output), 1)
+        record = json.loads(logs.records[0].getMessage())
+        self.assertEqual(record["event"], "tool_call")
+        self.assertEqual(record["tool"], "get_session_state")
+        self.assertIn("rpc_id", record)
+        self.assertIn("duration_ms", record)
+        self.assertGreaterEqual(record["duration_ms"], 0.0)
+        self.assertEqual(record["outcome"], "ok")
+
+    def test_log_redacts_secret_param_values(self) -> None:
+        srv = _load_daw_mcp_server()
+        summary = srv._redact_params(
+            {"api_key": "sk-live-secret", "prompt": "hello", "token": "abc123"}
+        )
+        self.assertEqual(summary["api_key"], "[redacted]")
+        self.assertEqual(summary["token"], "[redacted]")
+        self.assertEqual(summary["prompt"], "hello")
+        self.assertNotIn("sk-live-secret", json.dumps(summary))
+
+    def test_daw_probe_reports_unreachable_and_reachable(self) -> None:
+        srv = _load_daw_mcp_server()
+        # Port 1 never accepts: fast refusal, not a hang.
+        self.assertFalse(srv.probe_daw_reachable(port=1, timeout=2.0))
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            self.assertTrue(srv.probe_daw_reachable(port=port, timeout=2.0))
+        finally:
+            listener.close()
+
+    def test_scratch_pruning_removes_old_keeps_recent_and_user_files(self) -> None:
+        srv = _load_daw_mcp_server()
+        now = time.time()
+        old = now - 40 * 86400
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = Path(tmp) / "GeneratedStems"
+            sep = Path(tmp) / "SeparatedStems"
+            gen.mkdir()
+            sep.mkdir()
+            old_file = gen / "ai_stem_1700000000000.wav"
+            old_file.write_bytes(b"x")
+            os.utime(old_file, (old, old))
+            recent_file = gen / "ai_stem_1799999999999.wav"
+            recent_file.write_bytes(b"x")
+            user_file = gen / "my_song.wav"
+            user_file.write_bytes(b"x")
+            os.utime(user_file, (old, old))
+            old_dir = sep / "mix_1700000000000"
+            old_dir.mkdir()
+            (old_dir / "drums.wav").write_bytes(b"x")
+            os.utime(old_dir, (old, old))
+            user_dir = sep / "my_session"
+            user_dir.mkdir()
+            (user_dir / "drums.wav").write_bytes(b"x")
+            os.utime(user_dir, (old, old))
+            reclaimed = srv.prune_scratch_dirs(
+                generated_dir=gen, separated_dir=sep
+            )
+            self.assertEqual(reclaimed, {"generated": 1, "separated": 1})
+            self.assertFalse(old_file.exists())
+            self.assertFalse(old_dir.exists())
+            self.assertTrue(recent_file.is_file())
+            self.assertTrue(user_file.is_file())
+            self.assertTrue(user_dir.is_dir())
+
+    def test_scratch_pruning_caps_each_dir_at_newest_50(self) -> None:
+        srv = _load_daw_mcp_server()
+        with tempfile.TemporaryDirectory() as tmp:
+            gen = Path(tmp) / "GeneratedStems"
+            sep = Path(tmp) / "SeparatedStems"
+            gen.mkdir()
+            sep.mkdir()
+            now = time.time()
+            for i in range(55):
+                entry = gen / f"ai_stem_{1700000000000 + i}.wav"
+                entry.write_bytes(b"x")
+                stamp = now - (55 - i)
+                os.utime(entry, (stamp, stamp))
+            reclaimed = srv.prune_scratch_dirs(
+                generated_dir=gen, separated_dir=sep
+            )
+            self.assertEqual(reclaimed["generated"], 5)
+            self.assertEqual(len(list(gen.iterdir())), 50)
+
+    def test_shutdown_signal_logs_and_sets_stop_event(self) -> None:
+        srv = _load_daw_mcp_server()
+        stop = threading.Event()
+        token = guards.current_stop_event.set(stop)
+        try:
+            with self.assertLogs("tcs.mcp", level="INFO") as logs:
+                srv._handle_shutdown_signal(signal.SIGTERM, None)
+        finally:
+            guards.current_stop_event.reset(token)
+        self.assertTrue(stop.is_set())
+        self.assertTrue(srv.get_shutdown_event().is_set())
+        self.assertTrue(any("shutdown" in line for line in logs.output))
+
+    def test_path_jail_boundary_matrix(self) -> None:
+        """W2-15b (B-02/C-08): subTest boundary matrix over every
+        path-jail entry point reachable from Python.
+
+        Rows: empty, dotdot traversal, Windows absolute, backslash
+        traversal, Unicode, and a 300-char name. Each cell asserts the
+        entry point either rejects the input or keeps the resolved path
+        inside its allowed root — nothing escapes the jail.
+        """
+        import ai_audio_worker as worker
+        import llm_router
+        import voice_clone_worker as vc
+
+        rows = ["", "../escape", "C:\\absolute", "..\\escape", "café/☃", "x" * 300]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for row in rows:
+                with self.subTest(entry="validate_voice_id", row=row):
+                    with self.assertRaises(ValueError):
+                        vc.validate_voice_id(row)
+                with self.subTest(entry="voice_dir", row=row):
+                    with self.assertRaises(ValueError):
+                        vc._resolve_voice_dir(root, row)
+                with self.subTest(entry="export_file_name", row=row):
+                    # The name gate has no length cap: a 300-char plain
+                    # name is accepted but still cannot escape — it joins
+                    # as one filename inside the root. Assert containment
+                    # when accepted, rejection otherwise.
+                    if worker._is_safe_export_file_name(row):
+                        self.assertTrue(
+                            (root / row).resolve().is_relative_to(root.resolve())
+                        )
+                    else:
+                        self.assertFalse(worker._is_safe_export_file_name(row))
+                with self.subTest(entry="export_path", row=row):
+                    candidate = root / (row + ".wav") if row else root
+                    try:
+                        resolved = worker.resolve_safe_export_path(
+                            candidate, allowed_root=root
+                        )
+                    except ValueError:
+                        pass
+                    else:
+                        self.assertTrue(resolved.is_relative_to(root.resolve()))
+                with self.subTest(entry="config_path", row=row):
+                    try:
+                        resolved = llm_router.config_path(row)
+                    except ValueError:
+                        pass
+                    else:
+                        allowed = [
+                            Path.home() / "Documents" / "Toxic Creationz Studio",
+                            Path(tempfile.gettempdir()),
+                        ]
+                        self.assertTrue(
+                            any(
+                                resolved.is_relative_to(a.resolve())
+                                for a in allowed
+                            )
+                        )
+
+    # -- W2-15m (F-12): CWD-anchored outputs -------------------------------
+
+    def test_generate_vo_line_paths_are_absolute_under_generated_stems(self) -> None:
+        srv = _load_daw_mcp_server()
+        mock_rpc = AsyncMock(return_value={"track_index": 2, "clip_name": "VO"})
+        expected = str(
+            srv.get_generated_stems_dir()
+            / (
+                "vo_narrator_"
+                + hashlib.sha256("Hello there.".encode("utf-8")).hexdigest()[:12]
+                + ".wav"
+            )
+        )
+        self.assertTrue(Path(expected).is_absolute())
+        with (
+            patch.object(srv, "send_daw_rpc", mock_rpc),
+            patch(
+                "voice_clone_worker.generate_voice_line",
+                return_value={"status": "ok", "output_file": expected},
+            ) as mock_gen,
+        ):
+            asyncio.run(
+                srv.generate_vo_line("narrator", "Hello there.", track_index=2, emotion="happy")
+            )
+        # Both the worker and the import RPC receive the absolute path.
+        self.assertEqual(mock_gen.call_args.args[2], expected)
+        mock_rpc.assert_awaited_once_with(
+            "audio.import_file", {"file_path": expected, "track_index": 2}
+        )
+
+    def test_generate_arrangement_defaults_to_timestamped_generated_dir(self) -> None:
+        srv = _load_daw_mcp_server()
+        seen: dict[str, str] = {}
+
+        async def fake_run_worker(func, *args, **kwargs):
+            if func.__name__ == "generate_arrangement":
+                seen["output_dir"] = str(args[1])
+                return {"stems": [{"stem": "drums", "file_path": "C:/arr/drums.wav"}]}
+            return None
+
+        mock_rpc = AsyncMock(return_value={"clips_imported": 1})
+        with tempfile.TemporaryDirectory() as tmp:
+            gen_dir = Path(tmp) / "gen"
+            with (
+                patch.object(srv, "run_worker", fake_run_worker),
+                patch.object(srv, "send_daw_rpc", mock_rpc),
+                patch.object(srv, "get_generated_stems_dir", return_value=gen_dir),
+            ):
+                asyncio.run(srv.generate_arrangement("cue"))
+        out_dir = seen["output_dir"]
+        self.assertTrue(out_dir.startswith(str(gen_dir)))
+        self.assertRegex(Path(out_dir).name, r"^arrangement_\d{13}$")
+
+    def test_deconstruct_runs_do_not_share_a_stems_dir(self) -> None:
+        srv = _load_daw_mcp_server()
+        seen_dirs: list[str] = []
+
+        async def fake_run_worker(func, *args, **kwargs):
+            if func.__name__ == "separate_stems":
+                seen_dirs.append(str(args[1]))
+                return {
+                    "backend_used": "offline_spectral_splitter",
+                    "backend": "offline_spectral_splitter",
+                    "fallback_reason": "",
+                    "stems": {"bass": "C:/sep/bass.wav"},
+                }
+            if func.__name__ == "identify_clip":
+                return {"bpm": 120.0, "key": "C major"}
+            return {}
+
+        mock_rpc = AsyncMock(return_value={"ok": True})
+        with tempfile.TemporaryDirectory() as tmp:
+            sep_dir = Path(tmp) / "sep"
+            song_a = Path(tmp) / "songA.wav"
+            song_b = Path(tmp) / "songB.wav"
+            generate_stem("song a", 0.5, song_a, backend="offline")
+            generate_stem("song b", 0.5, song_b, backend="offline")
+            with (
+                patch.object(srv, "run_worker", fake_run_worker),
+                patch.object(srv, "send_daw_rpc", mock_rpc),
+                patch.object(srv, "get_separated_stems_dir", return_value=sep_dir),
+            ):
+                asyncio.run(srv.deconstruct_song_to_midi(
+                    str(song_a), import_audio_stems=False, transcribe_stems=()))
+                time.sleep(0.005)
+                asyncio.run(srv.deconstruct_song_to_midi(
+                    str(song_b), import_audio_stems=False, transcribe_stems=()))
+        self.assertEqual(len(seen_dirs), 2)
+        self.assertNotEqual(seen_dirs[0], seen_dirs[1])
+        self.assertRegex(Path(seen_dirs[0]).name, r"^songA_\d{13}$")
+        self.assertRegex(Path(seen_dirs[1]).name, r"^songB_\d{13}$")
 
 
 if __name__ == "__main__":

@@ -32,15 +32,21 @@ the flag off, require_scope behaves exactly as before. Rollout
 """
 
 import asyncio
+import atexit
 import functools
 import hashlib
 import inspect
 import json
+import logging
 import os
 from enum import IntEnum
 from pathlib import Path
 import re
+import shutil
+import signal
+import socket
 import sys
+import threading
 import time
 from typing import Any
 
@@ -63,6 +69,7 @@ from mcp_guards import (
     RPC_BUDGETS,
     RPC_CONNECT_TIMEOUT,
     concurrency_slot,
+    current_stop_event,
     emit_progress,
     resolve_rpc_budget,
     run_worker,
@@ -82,6 +89,230 @@ DAW_IPC_TOKEN_ENV = "TCS_DAW_IPC_TOKEN"
 DAW_IPC_SCOPE_ENV = "TCS_DAW_IPC_SCOPE"
 
 _rpc_counter = 0
+
+#: JSON-RPC id of the most recent DAW call (W2-15k / P-15). send_daw_rpc
+#: records it here so the per-tool log line joins to the DAW-side audit
+#: line by id; the id is never returned to the MCP caller.
+_last_rpc_id: int | None = None
+
+
+def get_last_rpc_id() -> int | None:
+    """JSON-RPC id of the most recent DAW call, or None if none yet."""
+    return _last_rpc_id
+
+
+# W2-15k (P-15): observability — stdlib logging ONLY (no structlog, no
+# OpenTelemetry, no Alembic — those are decisions, not drive-bys).
+# Logs go to stderr ONLY: stdout is the stdio MCP transport, and a stray
+# line there corrupts the protocol. One line per tool call (see
+# require_scope): tool name, JSON-RPC id, redacted params summary,
+# duration_ms, outcome.
+_TCS_LOGGER = logging.getLogger("tcs.mcp")
+if not _TCS_LOGGER.handlers:
+    _stderr_handler = logging.StreamHandler(sys.stderr)
+    _stderr_handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    )
+    _TCS_LOGGER.addHandler(_stderr_handler)
+_TCS_LOGGER.setLevel(logging.INFO)
+_TCS_LOGGER.propagate = False
+
+#: Param names whose values must never reach a log line (W2-15k). The
+#: tools take no API key today (Q-08: keys are environment-only), but the
+#: scrubber is the guard for any future secret-bearing param.
+_SECRET_PARAM_SUBSTRINGS = ("api_key", "apikey", "token", "secret", "password", "authorization")
+
+
+def _redact_params(params: dict[str, Any]) -> dict[str, Any]:
+    """Summarize tool params for a log line, redacting secret values."""
+    summary: dict[str, Any] = {}
+    for key, value in params.items():
+        lowered = str(key).lower()
+        if any(secret in lowered for secret in _SECRET_PARAM_SUBSTRINGS):
+            summary[key] = "[redacted]"
+            continue
+        text = value if isinstance(value, (str, int, float, bool)) else repr(value)
+        text = str(text)
+        summary[key] = text[:120] + ("..." if len(text) > 120 else "")
+    return summary
+
+
+def _log_tool_call(
+    tool_name: str,
+    params: dict[str, Any],
+    duration_ms: float,
+    outcome: str,
+    error: str | None = None,
+) -> None:
+    """Emit the single per-tool-call log line (stderr only)."""
+    record: dict[str, Any] = {
+        "event": "tool_call",
+        "tool": tool_name,
+        "rpc_id": _last_rpc_id,
+        "params": _redact_params(params),
+        "duration_ms": round(duration_ms, 1),
+        "outcome": outcome,
+    }
+    if error is not None:
+        record["error"] = error[:200]
+    _TCS_LOGGER.info(json.dumps(record))
+
+
+def probe_daw_reachable(
+    host: str = DAW_HOST, port: int = DAW_PORT, timeout: float = 2.0
+) -> bool:
+    """Startup probe (W2-15k): one TCP connect to the DAW IPC port.
+
+    Logs reachable/unreachable to stderr and returns the result; the
+    server runs anyway — the DAW is often started after the bridge.
+    """
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            _TCS_LOGGER.info(
+                json.dumps({"event": "daw_probe", "reachable": True, "host": host, "port": port})
+            )
+            return True
+    except OSError as exc:
+        _TCS_LOGGER.warning(
+            json.dumps({
+                "event": "daw_probe",
+                "reachable": False,
+                "host": host,
+                "port": port,
+                "detail": "DAW unreachable — tools will fail until the DAW starts",
+                "error": str(exc)[:120],
+            })
+        )
+        return False
+
+
+# W2-15k (P-15): scratch pruning. GeneratedStems / SeparatedStems grow one
+# timestamped entry per generation/separation and nothing ever reaped them.
+# N = 30 days and keep-newest-50 are the spec's documented values (Glenn
+# can change them; they are constants, not a decision settled here).
+SCRATCH_PRUNE_MAX_AGE_DAYS = 30
+SCRATCH_PRUNE_KEEP_NEWEST = 50
+
+#: Naming shapes the tools themselves write (W2-15k). Only entries matching
+#: these are ever pruned — user files and anything else in the dirs are
+#: never touched. GeneratedStems: `{slug}_{ms}.wav`, `vo_{id}_{digest}.wav`,
+#: and timestamped arrangement dirs `{slug}_{ms}`. SeparatedStems:
+#: `{slug}_{ms}` / `batch_{ms}` dirs (deconstruct dirs gain the same
+#: timestamp under W2-15m).
+_GENERATED_FILE_RE = re.compile(
+    r"^(?:[A-Za-z0-9_]+_[0-9]{10,}|vo_[A-Za-z0-9_-]+_[0-9a-f]{12})\.wav$"
+)
+_GENERATED_DIR_RE = re.compile(r"^[A-Za-z0-9_]+_[0-9]{10,}$")
+_SEPARATED_DIR_RE = re.compile(r"^(?:[A-Za-z0-9_]+_[0-9]{10,}|batch_[0-9]{10,})$")
+
+
+def prune_scratch_dirs(
+    max_age_days: int = SCRATCH_PRUNE_MAX_AGE_DAYS,
+    keep_newest: int = SCRATCH_PRUNE_KEEP_NEWEST,
+    generated_dir: Path | None = None,
+    separated_dir: Path | None = None,
+) -> dict[str, int]:
+    """Prune the tools' own scratch entries (W2-15k).
+
+    Deletes matching entries older than `max_age_days` and, per dir, any
+    matching entries beyond the newest `keep_newest`. Non-matching entries
+    are never touched. Returns {"generated": n, "separated": n} and logs
+    the counts to stderr. Missing dirs prune to zero, never raise.
+    """
+    now = time.time()
+    cutoff = now - max_age_days * 86400.0
+    reclaimed: dict[str, int] = {"generated": 0, "separated": 0}
+    targets = (
+        ("generated", generated_dir or get_generated_stems_dir(), (_GENERATED_FILE_RE, _GENERATED_DIR_RE)),
+        ("separated", separated_dir or get_separated_stems_dir(), (_SEPARATED_DIR_RE,)),
+    )
+    for label, root, patterns in targets:
+        if not root.is_dir():
+            continue
+        try:
+            entries = list(root.iterdir())
+        except OSError as exc:
+            _TCS_LOGGER.warning(
+                json.dumps({"event": "scratch_prune", "dir": label, "error": str(exc)[:120]})
+            )
+            continue
+        matching = [
+            entry for entry in entries
+            if any(pattern.fullmatch(entry.name) for pattern in patterns)
+        ]
+        matching.sort(key=lambda e: e.stat().st_mtime, reverse=True)
+        doomed: set[Path] = set()
+        for entry in matching:
+            try:
+                if entry.stat().st_mtime < cutoff:
+                    doomed.add(entry)
+            except OSError:
+                continue
+        for entry in matching[keep_newest:]:
+            doomed.add(entry)
+        for entry in sorted(doomed):
+            try:
+                if entry.is_dir():
+                    shutil.rmtree(entry)
+                else:
+                    entry.unlink()
+                reclaimed[label] += 1
+            except OSError as exc:
+                _TCS_LOGGER.warning(
+                    json.dumps({"event": "scratch_prune", "dir": label,
+                                "entry": entry.name, "error": str(exc)[:120]})
+                )
+        _TCS_LOGGER.info(
+            json.dumps({"event": "scratch_prune", "dir": label,
+                        "reclaimed": reclaimed[label], "kept": len(matching) - reclaimed[label]})
+        )
+    return reclaimed
+
+
+#: Set on shutdown (W2-15k): the P-09 stop event for any running worker is
+#: set from the signal handler; this module-level flag is the fallback
+#: when no per-call event is live in this context.
+_SHUTDOWN_EVENT = threading.Event()
+
+
+def get_shutdown_event() -> threading.Event:
+    """Module-level shutdown event, set by the SIGINT/SIGTERM/atexit path."""
+    return _SHUTDOWN_EVENT
+
+
+def _handle_shutdown_signal(signum: int, _frame: Any) -> None:
+    """SIGINT/SIGTERM handler (W2-15k): log shutdown, stop any worker."""
+    _TCS_LOGGER.warning(
+        json.dumps({"event": "shutdown", "signal": signum,
+                    "detail": "shutting down; signalling running workers to stop"})
+    )
+    _SHUTDOWN_EVENT.set()
+    try:
+        stop = current_stop_event.get()
+    except LookupError:
+        stop = None
+    if stop is not None:
+        stop.set()
+
+
+def _register_shutdown_handlers() -> None:
+    """Register the atexit + SIGINT/SIGTERM shutdown path (W2-15k).
+
+    Called from __main__ only (import must stay side-effect-free for the
+    test harness, which loads this module in-process).
+    """
+    def _on_exit() -> None:
+        _TCS_LOGGER.info(json.dumps({"event": "shutdown", "detail": "server exiting"}))
+        _SHUTDOWN_EVENT.set()
+
+    atexit.register(_on_exit)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _handle_shutdown_signal)
+        except (ValueError, OSError, RuntimeError):
+            # Not the main thread (or signals unavailable): the atexit
+            # half still logs the shutdown.
+            pass
 
 
 class IpcScope(IntEnum):
@@ -178,9 +409,11 @@ async def send_daw_rpc(
     the call forever — previously ``open_connection`` had no timeout at all.
     """
     global _rpc_counter
+    global _last_rpc_id
 
     _rpc_counter += 1
     req_id = _rpc_counter
+    _last_rpc_id = req_id
 
     # Q-01: the DAW requires the per-launch loopback token as the first frame
     # on every connection, plus the scope the token is used with. Both are
@@ -410,7 +643,27 @@ def require_scope(fn):
                 _consent_call_args(fn, args, kwargs),
                 required.env_name,
             )
-        return await fn(*args, **kwargs)
+        # W2-15k (P-15): one log line per tool call, stderr only — tool
+        # name, JSON-RPC id (see _last_rpc_id), redacted params summary,
+        # duration_ms, outcome. The RPC id joins this line to the DAW-side
+        # audit line for the same call.
+        _call_params = _consent_call_args(fn, args, kwargs)
+        _started = time.perf_counter()
+        try:
+            result = await fn(*args, **kwargs)
+        except BaseException as exc:
+            _log_tool_call(
+                fn.__name__, _call_params,
+                (time.perf_counter() - _started) * 1000.0,
+                "error", error=f"{type(exc).__name__}: {exc}",
+            )
+            raise
+        _log_tool_call(
+            fn.__name__, _call_params,
+            (time.perf_counter() - _started) * 1000.0,
+            "ok",
+        )
+        return result
 
     # Marker for the test suite: the set of wrapped functions is the set of
     # registered tools, and _required_scope is the enforced scope per tool.
@@ -714,22 +967,34 @@ async def generate_ai_audio_stem(
         return cached
 
     stems_dir = get_generated_stems_dir()
-    stems_dir.mkdir(parents=True, exist_ok=True)
+    # W2-15i (P-11): blocking mkdir off the event loop.
+    await run_worker(stems_dir.mkdir, parents=True, exist_ok=True)
 
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", prompt.strip()).strip("_")[:32] or "ai_stem"
     out_wav = stems_dir / f"{slug}_{int(time.time() * 1000)}.wav"
 
     await emit_progress(0.0, 1.0, f"Generating AI stem: {slug}", fastmcp=mcp)
+    # W2-15j (P-13): if the import fails after generation, return a
+    # structured partial result carrying the generated path so the caller
+    # can import it manually — never a bare raise with an orphaned WAV.
+    # Partials are NOT stored in the idempotency registry.
+    completed: list[str] = []
+    gen_meta: dict[str, Any] = {}
     async with concurrency_slot("stem-gen"):
-        gen_meta = await run_worker(
-            generate_stem,
-            prompt,
-            duration_sec,
-            out_wav,
-            backend,
-            key,
-            bpm,
-        )
+        try:
+            gen_meta = await run_worker(
+                generate_stem,
+                prompt,
+                duration_sec,
+                out_wav,
+                backend,
+                key,
+                bpm,
+            )
+        except Exception as exc:
+            return _partial_result(completed, "generate", exc, generation={},
+                                   output_path=str(out_wav))
+    completed.append("generated")
 
     import_params: dict[str, Any] = {
         "track_index": track_index,
@@ -738,7 +1003,11 @@ async def generate_ai_audio_stem(
         "auto_tempo": auto_tempo,
         "clip_name": clip_name or slug,
     }
-    import_res = await send_daw_rpc("audio.import_file", import_params)
+    try:
+        import_res = await send_daw_rpc("audio.import_file", import_params)
+    except Exception as exc:
+        return _partial_result(completed, "import", exc, generation=gen_meta,
+                               output_path=str(out_wav))
     result = {"generation": gen_meta, "import": import_res}
     IDEMPOTENCY_REGISTRY.store("generate_ai_audio_stem", idem_params, result)
     await emit_progress(1.0, 1.0, f"AI stem ready: {slug}", fastmcp=mcp)
@@ -1027,11 +1296,39 @@ def _normalize_separation_stems(stems: Any) -> list[tuple[str, str]]:
     return []
 
 
+def _partial_result(
+    completed: list[str], failed_step: str, error: BaseException, **extra: Any
+) -> dict[str, Any]:
+    """Structured partial result (W2-15j / P-13).
+
+    Multi-step tools RETURN this on mid-chain failure instead of raising,
+    so the caller can see exactly what landed. No automatic track deletion
+    is ever performed here — that would be a new destructive primitive and
+    is Glenn's call; tracks are cheap, deletion is riskier than leaving
+    them (documented choice, spec W2-15j).
+    """
+    result: dict[str, Any] = {
+        "status": "partial",
+        "completed": list(completed),
+        "failed_step": failed_step,
+        "error": f"{type(error).__name__}: {error}"[:500],
+    }
+    result.update(extra)
+    return result
+
+
 async def _import_separated_stems(
-    stems: Any, slug: str, start_beat: float
+    stems: Any, slug: str, start_beat: float,
+    completed: list[str] | None = None,
+    imported_out: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Create one track per stem and import it (shared by the stem tools)."""
-    imported: list[dict[str, Any]] = []
+    """Create one track per stem and import it (shared by the stem tools).
+
+    Each successful import appends its stem name to `completed` (when
+    given) and its result to `imported_out`, so a mid-chain failure still
+    reports what landed (W2-15j).
+    """
+    imported: list[dict[str, Any]] = imported_out if imported_out is not None else []
     clamped_start = max(0.0, start_beat)
     for stem_name, stem_path in _normalize_separation_stems(stems):
         track_res = await send_daw_rpc(
@@ -1048,6 +1345,8 @@ async def _import_separated_stems(
             }
         )
         imported.append(imp_res)
+        if completed is not None:
+            completed.append(f"imported:{stem_name}")
     return imported
 
 
@@ -1056,6 +1355,9 @@ def _load_uvr5_brain_config() -> dict[str, Any]:
 
     Best-effort: a missing or unreadable config is the same as no
     configured defaults, so the tools keep working with explicit args.
+
+    W2-15i (P-11): load_config does blocking disk I/O — async callers
+    must run this via run_worker, never call it directly.
     """
     try:
         from llm_router import load_config
@@ -1106,20 +1408,40 @@ async def separate_audio_stems(
     src = Path(input_wav)
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", src.stem).strip("_")[:32] or "mix"
     out_dir = get_separated_stems_dir() / f"{slug}_{int(time.time() * 1000)}"
-    brain_cfg = _load_uvr5_brain_config()
+    brain_cfg = await run_worker(_load_uvr5_brain_config)
 
-    await emit_progress(0.0, 1.0, f"Separating stems: {src.name}", fastmcp=mcp)
-    async with concurrency_slot("separation"):
-        sep_meta = await run_worker(
-            separate_stems, src, out_dir, backend, model_name, uvr5_models_dir,
-            model_params=model_params, ensemble=ensemble,
-            secondary_model=secondary_model,
-            default_model=(brain_cfg.get("uvr5_default_model") or None),
-            saved_ensembles=(brain_cfg.get("uvr5_ensembles") or None),
-        )
+    # W2-15j (P-13): mid-chain failure returns a structured partial result
+    # naming what landed instead of raising after side effects. Partial
+    # results are NOT stored in the idempotency registry — a retry must
+    # redo the chain rather than replay the partial.
+    completed: list[str] = []
     imported: list[dict[str, Any]] = []
+    sep_meta: dict[str, Any] = {}
+    await emit_progress(0.0, 1.0, f"Separating stems: {src.name}", fastmcp=mcp)
+    # The slot entry stays outside the try: a P-04 semaphore refusal
+    # ("separation busy") must still raise, not become a partial result.
+    async with concurrency_slot("separation"):
+        try:
+            sep_meta = await run_worker(
+                separate_stems, src, out_dir, backend, model_name, uvr5_models_dir,
+                model_params=model_params, ensemble=ensemble,
+                secondary_model=secondary_model,
+                default_model=(brain_cfg.get("uvr5_default_model") or None),
+                saved_ensembles=(brain_cfg.get("uvr5_ensembles") or None),
+            )
+        except Exception as exc:
+            return _partial_result(completed, "separate", exc,
+                                   separation={}, imported=[],
+                                   output_dir=str(out_dir))
+    completed.append("separated")
     if import_to_daw:
-        imported = await _import_separated_stems(sep_meta.get("stems", {}), slug, start_beat)
+        try:
+            imported = await _import_separated_stems(
+                sep_meta.get("stems", {}), slug, start_beat, completed, imported)
+        except Exception as exc:
+            return _partial_result(completed, "import", exc,
+                                   separation=sep_meta, imported=imported,
+                                   output_dir=str(out_dir))
 
     result = {"separation": sep_meta, "imported": imported}
     IDEMPOTENCY_REGISTRY.store("separate_audio_stems", idem_params, result)
@@ -1164,7 +1486,7 @@ async def separate_audio_stems_batch(
         return cached
 
     out_dir = get_separated_stems_dir() / f"batch_{int(time.time() * 1000)}"
-    brain_cfg = _load_uvr5_brain_config()
+    brain_cfg = await run_worker(_load_uvr5_brain_config)
     await emit_progress(0.0, 1.0, f"Separating stems: {len(input_wavs)} files", fastmcp=mcp)
     async with concurrency_slot("separation"):
         # Explicit budget: one single-file budget (300 s) per input, not
@@ -1666,20 +1988,37 @@ async def generate_arrangement(
     if not output_path:
         # P-03: default write location is the fixed GeneratedStems dir, not
         # the process working directory.
-        output_path = str(get_generated_stems_dir())
-    await emit_progress(0.0, 1.0, "Generating arrangement", fastmcp=mcp)
-    async with concurrency_slot("stem-gen"):
-        result = await run_worker(
-            _generate, prompt, output_path, key, bpm, style,
-            tuple(stems) if stems else ("drums", "bass", "lead", "pad"),
-            reference_wav or None,
+        # W2-15m (F-12): a timestamped subdir, not the GeneratedStems root
+        # itself — two runs must never share (and clobber) one directory.
+        output_path = str(
+            get_generated_stems_dir() / f"arrangement_{int(time.time() * 1000)}"
         )
+    await emit_progress(0.0, 1.0, "Generating arrangement", fastmcp=mcp)
+    # W2-15j (P-13): an import failure after generation returns a partial
+    # result carrying the generated stems instead of a bare raise.
+    completed: list[str] = []
+    result: dict[str, Any] = {}
+    async with concurrency_slot("stem-gen"):
+        try:
+            result = await run_worker(
+                _generate, prompt, output_path, key, bpm, style,
+                tuple(stems) if stems else ("drums", "bass", "lead", "pad"),
+                reference_wav or None,
+            )
+        except Exception as exc:
+            return _partial_result(completed, "generate", exc, generated={},
+                                   output_path=output_path)
+    completed.append("generated")
     await emit_progress(1.0, 1.0, "Arrangement ready", fastmcp=mcp)
     payload = {"stems": [
         {"name": item["stem"], "file_path": item["file_path"]}
         for item in result["stems"]
     ]}
-    imported = await send_daw_rpc("audio.import_arrangement", payload)
+    try:
+        imported = await send_daw_rpc("audio.import_arrangement", payload)
+    except Exception as exc:
+        return _partial_result(completed, "import", exc, generated=result,
+                               output_path=output_path)
     return {"generated": result, "imported": imported}
 
 
@@ -1732,7 +2071,10 @@ async def configure_ai_brain(
         settings["uvr5_default_model"] = uvr5_default_model
     if uvr5_ensembles is not None:
         settings["uvr5_ensembles"] = uvr5_ensembles
-    cfg = save_config(settings, config_path)
+    # W2-15i (P-11): save_config does blocking disk I/O (mkdir +
+    # atomic write); run it off the event loop. No save_api_key call
+    # remains here — Q-08 made keys environment-only.
+    cfg = await run_worker(save_config, settings, config_path)
     return {
         "configured": True,
         **cfg,
@@ -1787,10 +2129,11 @@ async def save_uvr5_ensemble(
             raise ValueError("ensemble must name at least one stem")
     else:
         raise ValueError("ensemble models must be a list of model names or a per-stem dict")
-    cfg = load_config(config_path)
+    # W2-15i (P-11): blocking config disk I/O off the event loop.
+    cfg = await run_worker(load_config, config_path)
     ensembles = dict(cfg.get("uvr5_ensembles") or {})
     ensembles[clean] = spec
-    saved = save_config({"uvr5_ensembles": ensembles}, config_path)
+    saved = await run_worker(save_config, {"uvr5_ensembles": ensembles}, config_path)
     return {"saved": clean, "ensembles": saved.get("uvr5_ensembles", {})}
 
 
@@ -1801,7 +2144,8 @@ async def list_uvr5_ensembles(config_path: str | None = None) -> dict[str, Any]:
     from llm_router import load_config
 
     try:
-        cfg = load_config(config_path)
+        # W2-15i (P-11): blocking config disk I/O off the event loop.
+        cfg = await run_worker(load_config, config_path)
     except Exception:
         cfg = {}
     return {"ensembles": cfg.get("uvr5_ensembles") or {}}
@@ -1835,39 +2179,72 @@ async def deconstruct_song_to_midi(
     # P-03: stems always land under the fixed SeparatedStems dir, in a
     # subdir named for the (sanitized) input song — never next to the input
     # file, which let a crafted input path choose the write directory.
+    # W2-15m (F-12): the subdir is timestamped like separate_audio_stems
+    # does — two runs on different inputs in the same folder must not
+    # share (and clobber) one stems/ dir.
     song_stem = re.sub(r"[^A-Za-z0-9_-]", "_", Path(input_wav).stem).strip("_")[:64] or "song"
-    stems_dir = resolve_inside(get_separated_stems_dir(), song_stem)
-    brain_cfg = _load_uvr5_brain_config()
-    # P-04: separation is capped at 1 concurrent run.
-    async with concurrency_slot("separation"):
-        split = await run_worker(
-            separate_stems, input_wav, str(stems_dir),
-            backend, model_name, uvr5_models_dir,
-            model_params=model_params, ensemble=ensemble,
-            secondary_model=secondary_model,
-            default_model=(brain_cfg.get("uvr5_default_model") or None),
-            saved_ensembles=(brain_cfg.get("uvr5_ensembles") or None),
-        )
-    identification = await run_worker(identify_clip, input_wav)
-    # Phase A: separate_stems returns stems as a {name: path} dict (the
-    # legacy list-of-paths shape is still accepted here).
-    stem_items = _normalize_separation_stems(split.get("stems", []))
+    stems_dir = resolve_inside(
+        get_separated_stems_dir(), f"{song_stem}_{int(time.time() * 1000)}"
+    )
+    brain_cfg = await run_worker(_load_uvr5_brain_config)
+    # W2-15j (P-13): mid-chain failure returns a structured partial result
+    # naming what landed (separation / identification / import /
+    # transcriptions so far) instead of raising after side effects.
+    # The import payload shape is W2-15a's, not this spec's — untouched.
+    completed: list[str] = []
+    split: dict[str, Any] = {}
+    identification: dict[str, Any] = {}
     imported: dict[str, Any] = {}
-    if import_audio_stems:
-        imported = await send_daw_rpc("audio.import_arrangement", {
-            "files": [path for _, path in stem_items],
-            "target_stems": list(target_stems),
-            "atomic": True,
-        })
     transcriptions: list[dict[str, Any]] = []
-    for stem in transcribe_stems:
-        paths = [path for (name, path) in stem_items
-                 if stem.lower() == name.lower() or stem.lower() in name.lower()]
-        for path in paths:
-            result = await send_daw_rpc("audio.transcribe_to_midi", {
-                "file_path": str(path), "polyphonic": bool(polyphonic),
+    step = "separate"
+    # P-04: separation is capped at 1 concurrent run. The slot entry stays
+    # outside the try: a semaphore refusal must raise, not become partial.
+    async with concurrency_slot("separation"):
+        try:
+            split = await run_worker(
+                separate_stems, input_wav, str(stems_dir),
+                backend, model_name, uvr5_models_dir,
+                model_params=model_params, ensemble=ensemble,
+                secondary_model=secondary_model,
+                default_model=(brain_cfg.get("uvr5_default_model") or None),
+                saved_ensembles=(brain_cfg.get("uvr5_ensembles") or None),
+            )
+        except Exception as exc:
+            return _partial_result(completed, "separate", exc, separation={},
+                                   identification={}, imported={},
+                                   transcriptions=[],
+                                   stems_dir=str(stems_dir))
+    completed.append("separated")
+    try:
+        step = "identify"
+        identification = await run_worker(identify_clip, input_wav)
+        completed.append("identified")
+        # Phase A: separate_stems returns stems as a {name: path} dict (the
+        # legacy list-of-paths shape is still accepted here).
+        stem_items = _normalize_separation_stems(split.get("stems", []))
+        if import_audio_stems:
+            step = "import"
+            imported = await send_daw_rpc("audio.import_arrangement", {
+                "files": [path for _, path in stem_items],
+                "target_stems": list(target_stems),
+                "atomic": True,
             })
-            transcriptions.append({"stem": stem, "file_path": str(path), "result": result})
+            completed.append("imported")
+        step = "transcribe"
+        for stem in transcribe_stems:
+            paths = [path for (name, path) in stem_items
+                     if stem.lower() == name.lower() or stem.lower() in name.lower()]
+            for path in paths:
+                result = await send_daw_rpc("audio.transcribe_to_midi", {
+                    "file_path": str(path), "polyphonic": bool(polyphonic),
+                })
+                transcriptions.append({"stem": stem, "file_path": str(path), "result": result})
+                completed.append(f"transcribed:{stem}")
+    except Exception as exc:
+        return _partial_result(completed, step, exc, separation=split,
+                               identification=identification, imported=imported,
+                               transcriptions=transcriptions,
+                               stems_dir=str(stems_dir))
     return {
         "backend_used": split.get("backend_used", split.get("backend", "unknown")),
         "fallback_reason": split.get("fallback_reason", ""),
@@ -1942,12 +2319,29 @@ async def reverse_engineer_fx_chain(
     if source_file_path:
         analyze_params["file_path"] = source_file_path
 
-    fingerprint = await send_daw_rpc("audio.analyze_fx_chain", analyze_params)
-    plan = build_fx_replication_plan(fingerprint)
-    applied = await send_daw_rpc("audio.replicate_fx_chain", {
-        "track_index": max(0, int(track_index)),
-        "chain": plan["chain"],
-    })
+    fingerprint = None
+    plan: dict[str, Any] = {}
+    applied: dict[str, Any] = {}
+    # W2-15j (P-13): if replication fails after a successful analysis,
+    # return the fingerprint + plan in a partial result instead of losing
+    # the analysis to a bare raise.
+    completed: list[str] = []
+    step = "analyze"
+    try:
+        fingerprint = await send_daw_rpc("audio.analyze_fx_chain", analyze_params)
+        completed.append("analyzed")
+        step = "plan"
+        plan = build_fx_replication_plan(fingerprint)
+        completed.append("planned")
+        step = "replicate"
+        applied = await send_daw_rpc("audio.replicate_fx_chain", {
+            "track_index": max(0, int(track_index)),
+            "chain": plan["chain"],
+        })
+        completed.append("applied")
+    except Exception as exc:
+        return _partial_result(completed, step, exc,
+                               fingerprint=fingerprint, plan=plan, applied=applied)
     return {"fingerprint": fingerprint, "plan": plan, "applied": applied}
 
 
@@ -2092,4 +2486,10 @@ async def apply_mastering_preset(preset: str = "Streaming -14 LUFS") -> dict[str
 
 
 if __name__ == "__main__":
+    # W2-15k (P-15): lifecycle — shutdown handlers, scratch pruning, and
+    # the DAW reachability probe run before the stdio server starts. The
+    # probe only logs: the DAW is often started after the bridge.
+    _register_shutdown_handlers()
+    prune_scratch_dirs()
+    probe_daw_reachable()
     mcp.run()
