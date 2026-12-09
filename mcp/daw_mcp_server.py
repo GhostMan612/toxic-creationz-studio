@@ -22,11 +22,19 @@ DESTRUCTIVE, and require_scope enforces the mapping before dispatch — a
 tool called without its required scope fails with a clear error instead of
 silently succeeding. The DAW enforces the same read-only line on its side,
 so a read-only token cannot mutate even over a raw socket.
+
+Consent gate (REA spec 05, mcp/consent_gate.py): when TCS_CONSENT_GATE=1,
+MUTATE / DESTRUCTIVE tools additionally need a per-request approval for
+that exact (tool, arguments) call, from the chores-only classes only,
+with an extra confirmation for destructive actions. Default OFF — with
+the flag off, require_scope behaves exactly as before. Rollout
+(default-on vs opt-in) and the final chores-only list are Glenn's call.
 """
 
 import asyncio
 import functools
 import hashlib
+import inspect
 import json
 import os
 from enum import IntEnum
@@ -49,6 +57,7 @@ from ai_audio_worker import (
     parse_uvr5_stem_name,
     separate_stems,
 )
+from consent_gate import CONSENT_GATE
 from mcp_guards import (
     IDEMPOTENCY_REGISTRY,
     RPC_BUDGETS,
@@ -345,6 +354,20 @@ TOOL_SCOPES: dict[str, IpcScope] = {
 }
 
 
+def _consent_call_args(fn, args, kwargs) -> dict[str, Any]:
+    """Bind a tool call to its named parameters for the consent gate.
+
+    The gate approves one exact (tool, arguments) call, so the
+    approver sees the call the way the tool declares it. Falls back
+    to the raw positional/keyword form if binding fails.
+    """
+    try:
+        bound = inspect.signature(fn).bind_partial(*args, **kwargs)
+        return dict(bound.arguments)
+    except (TypeError, ValueError):
+        return {"args": list(args), "kwargs": dict(kwargs)}
+
+
 def require_scope(fn):
     """Enforce TOOL_SCOPES before a tool dispatches.
 
@@ -352,6 +375,11 @@ def require_scope(fn):
     A tool with no table entry raises at import time (fail closed); a tool
     called with a lower session scope raises PermissionError with a clear
     message and never reaches its body — it does not silently succeed.
+
+    After the scope check, MUTATE / DESTRUCTIVE calls are passed to the
+    consent gate (mcp/consent_gate.py). The gate is inert unless
+    TCS_CONSENT_GATE=1, so with the flag off this wrapper behaves
+    exactly as before; READ_ONLY tools never consult the gate.
     """
     required = TOOL_SCOPES.get(fn.__name__)
     if required is None:
@@ -370,6 +398,17 @@ def require_scope(fn):
                 f"{required.env_name!r} but the loopback token scope is "
                 f"{current.env_name!r}. Relaunch the DAW and this bridge "
                 f"with TCS_DAW_IPC_SCOPE={required.env_name} to allow it."
+            )
+        if required is not IpcScope.READ_ONLY:
+            # Consent gate (spec 05): authorize() returns True
+            # immediately when TCS_CONSENT_GATE is off, and raises
+            # PermissionError on denial before the tool body runs.
+            # Correction to spec 05: the gate is enforced here, not in
+            # llm_router.py — the router never dispatches tool calls.
+            CONSENT_GATE.authorize(
+                fn.__name__,
+                _consent_call_args(fn, args, kwargs),
+                required.env_name,
             )
         return await fn(*args, **kwargs)
 
