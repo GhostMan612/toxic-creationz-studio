@@ -1,0 +1,22 @@
+# Optional cloud adapters (W2-15h / P-07) — all commented out on purpose.
+# The MCP server runs fully offline without any of these; each backend is
+# opt-in and falls back to the deterministic synth when its package is
+# absent. Install one only if you use that backend, and verify the
+# distribution name before uncommenting: the adapter code resolves each
+# bare import against the pin below via importlib.metadata and REFUSES to
+# call a package whose version is unknown or below the minimum, so a stray
+# module on sys.path can never receive the prompt, the output path, or the
+# ambient environment (which carries the API keys — adapters read their
+# keys from the environment; no key is ever passed as an argument).
+#
+# Pins recorded 2026-12-09 (W2-15h):
+# - elevenlabs: PyPI latest verified live 2.82.0 (MIT). The adapter probes
+#   module-level callables (generate_sound_effect / generate), the 1.x
+#   shape — re-verify against 2.x before relying on it; the floor below
+#   is a minimum, not a tested version.
+# - arioso / suno: no official PyPI distribution was verified for these
+#   bare names at build time. The floors below record the expected minimum;
+#   verify the distribution name and version at install time.
+#arioso>=0.1.0
+#suno>=0.1.0
+#elevenlabs>=1.0.0,<3
