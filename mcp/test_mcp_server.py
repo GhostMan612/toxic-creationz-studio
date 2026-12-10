@@ -4675,6 +4675,193 @@ class TestW2_15(unittest.TestCase):
         self.assertRegex(Path(seen_dirs[0]).name, r"^songA_\d{13}$")
         self.assertRegex(Path(seen_dirs[1]).name, r"^songB_\d{13}$")
 
+    # -- W2-15c (M-B1): tool docstrings --------------------------------------
+
+    # (tool, param) -> (source file, scope function, collector mode, values).
+    # Values are copied verbatim from the allowlist in the named file; the
+    # companion test re-derives the allowlist from that file's AST, so the
+    # table and the code cannot drift apart in either direction.
+    # Modes: "tuple" = the ``x not in (...)`` tuple(s) in the scope
+    # function; "chain" = every string compared against the backend
+    # variable in the scope function (generate_stem's if/elif chain has no
+    # single tuple); "presets" = the keys of the llm_router PRESETS dict.
+    ENUM_PARAMS: dict[tuple[str, str], tuple[str, str | None, str, tuple[str, ...]]] = {
+        ("generate_ai_audio_stem", "backend"): (
+            "ai_audio_worker.py", "generate_stem", "chain",
+            ("auto", "arioso", "suno", "elevenlabs", "fallback", "offline"),
+        ),
+        ("separate_audio_stems", "backend"): (
+            "ai_audio_worker.py", "separate_stems", "tuple",
+            ("auto", "demucs", "offline", "fallback", "uvr5"),
+        ),
+        ("separate_audio_stems_batch", "backend"): (
+            "ai_audio_worker.py", "separate_stems", "tuple",
+            ("auto", "demucs", "offline", "fallback", "uvr5"),
+        ),
+        ("deconstruct_song_to_midi", "backend"): (
+            "ai_audio_worker.py", "separate_stems", "tuple",
+            ("auto", "demucs", "offline", "fallback", "uvr5"),
+        ),
+        ("control_transport", "action"): (
+            "daw_mcp_server.py", "control_transport", "tuple",
+            ("", "play", "stop", "record"),
+        ),
+        ("process_audio_clip", "operation"): (
+            "daw_mcp_server.py", "process_audio_clip", "tuple",
+            ("normalize", "reverse", "fade_in", "fade_out", "silence", "denoise"),
+        ),
+        ("export_master_wav", "format"): (
+            "daw_mcp_server.py", "export_master_wav", "tuple",
+            ("wav16", "wav24", "flac", "ogg"),
+        ),
+        ("analyze_vo_specs", "profile"): (
+            "daw_mcp_server.py", "analyze_vo_specs", "tuple",
+            ("acx", "audition"),
+        ),
+        ("ask_hybrid_brain", "task_tier"): (
+            "daw_mcp_server.py", "ask_hybrid_brain", "tuple",
+            ("auto", "fast", "heavy"),
+        ),
+        ("build_guitar_pedalboard", "preset"): (
+            "daw_mcp_server.py", "build_guitar_pedalboard", "tuple",
+            ("vintage_crunch", "clean_ambient", "metal_high_gain", "full_board"),
+        ),
+        ("generate_vo_practice_script", "genre"): (
+            "ai_audio_worker.py", "generate_vo_practice_script", "tuple",
+            ("anime", "cartoon", "commercial", "villain", "game_barks", "audiobook"),
+        ),
+        ("configure_ai_brain", "routing_mode"): (
+            "llm_router.py", "save_config", "tuple",
+            ("local_only", "cloud_primary", "hybrid"),
+        ),
+        ("configure_ai_brain", "provider"): (
+            "llm_router.py", None, "presets",
+            ("ollama", "openrouter", "opencode", "custom"),
+        ),
+    }
+
+    @staticmethod
+    def _tool_table() -> dict[str, tuple[str, list[str]]]:
+        """AST-extract the @mcp.tool() table: name -> (docstring, params)."""
+        import ast
+
+        tree = ast.parse((_MCP_DIR / "daw_mcp_server.py").read_text(encoding="utf-8"))
+        table: dict[str, tuple[str, list[str]]] = {}
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for dec in node.decorator_list:
+                func = dec.func if isinstance(dec, ast.Call) else dec
+                if isinstance(func, ast.Attribute) and func.attr == "tool":
+                    table[node.name] = (
+                        ast.get_docstring(node) or "",
+                        [a.arg for a in node.args.args],
+                    )
+        return table
+
+    @staticmethod
+    def _allowlist_in_function(filename: str, func_name: str, mode: str) -> set[str]:
+        """Re-derive an allowlist from a file's AST (see ENUM_PARAMS modes)."""
+        import ast
+
+        tree = ast.parse((_MCP_DIR / filename).read_text(encoding="utf-8"))
+        if mode == "presets":
+            for node in ast.walk(tree):
+                if isinstance(node, ast.AnnAssign):
+                    targets = [node.target]
+                    value = node.value
+                elif isinstance(node, ast.Assign):
+                    targets = list(node.targets)
+                    value = node.value
+                else:
+                    continue
+                for target in targets:
+                    if isinstance(target, ast.Name) and target.id == "PRESETS":
+                        if isinstance(value, ast.Dict):
+                            return {
+                                k.value for k in value.keys
+                                if isinstance(k, ast.Constant) and isinstance(k.value, str)
+                            }
+            return set()
+        found: set[str] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if node.name != func_name:
+                continue
+            for sub in ast.walk(node):
+                if not isinstance(sub, ast.Compare):
+                    continue
+                for op, comp in zip(sub.ops, sub.comparators):
+                    if mode == "tuple":
+                        if isinstance(op, (ast.In, ast.NotIn)) and isinstance(comp, (ast.Tuple, ast.Set)):
+                            vals = {
+                                e.value for e in comp.elts
+                                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                            }
+                            if vals:
+                                found |= vals
+                    elif mode == "chain":
+                        if isinstance(comp, (ast.Tuple, ast.Set)):
+                            found |= {
+                                e.value for e in comp.elts
+                                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                            }
+                        elif isinstance(comp, ast.Constant) and isinstance(comp.value, str):
+                            found.add(comp.value)
+        return found
+
+    def test_enum_params_named_in_docstrings(self) -> None:
+        table = self._tool_table()
+        # Tool count moved since the spec's "75" — the live count is pinned
+        # here and in the M-B5 snapshot, never hard-coded from the spec.
+        self.assertEqual(len(table), 83)
+        for (tool, param), (_filename, _func, _mode, values) in self.ENUM_PARAMS.items():
+            doc, _params = table[tool]
+            self.assertIn(param, doc, f"{tool} docstring must name its {param} parameter")
+            for value in values:
+                needle = '""' if value == "" else value
+                self.assertIn(
+                    needle, doc,
+                    f"{tool} docstring must name {param}={value!r} "
+                    "(the value is validated against an allowlist in mcp/)",
+                )
+
+    def test_enum_table_matches_code_allowlists(self) -> None:
+        for (tool, param), (filename, func, mode, values) in self.ENUM_PARAMS.items():
+            found = self._allowlist_in_function(filename, func or "", mode)
+            self.assertEqual(
+                found, set(values),
+                f"{tool}.{param}: ENUM_PARAMS table {sorted(values)} does not match "
+                f"the allowlist re-derived from {filename} {sorted(found)} — "
+                "update the table and the docstring together",
+            )
+
+    def test_destructive_tools_state_side_effect(self) -> None:
+        table = self._tool_table()
+        for name, (doc, _params) in table.items():
+            if name.startswith(("export_", "forget_", "delete_")):
+                lowered = doc.lower()
+                self.assertTrue(
+                    "overwrit" in lowered or "delet" in lowered,
+                    f"{name} docstring must state its overwrite/delete side effect",
+                )
+
+    def test_every_tool_with_params_has_a_params_block(self) -> None:
+        import re
+
+        table = self._tool_table()
+        for name, (doc, params) in table.items():
+            self.assertTrue(doc, f"{name} has no docstring")
+            if params:
+                self.assertIn("Params:", doc, f"{name} docstring has no Params: block")
+                for param in params:
+                    self.assertRegex(
+                        doc, r"(?m)^  " + re.escape(param) + r"\b",
+                        f"{name} docstring Params: block must give {param} its own line",
+                    )
+            else:
+                self.assertNotIn("Params:", doc, f"{name} takes no params")
 
 class W215PaginationSchemaTests(unittest.TestCase):
     """W2-15d/e/f/g: bounded pages, typed shapes, RPG levels, schema drift.
