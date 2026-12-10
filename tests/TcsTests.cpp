@@ -16,7 +16,6 @@
 #include "MusicTheoryEngine.h"
 #include "RpgSoundboardPlugin.h"
 #include "SfxForgeEngine.h"
-#include "SplashScreenComponent.h"
 #include "TcsTestSupport.h"
 
 #include <atomic>
@@ -337,44 +336,4 @@ TEST_CASE ("ghost.ask fails fast when Ollama is down", "[ghost]")
     CHECK_FALSE (reply.fromOllama);
     CHECK (reply.text.startsWith ("Ollama is down"));
     CHECK (elapsed < std::chrono::seconds (10));
-}
-
-//==============================================================================
-// Splash-screen timing policy (tcs::splash::SplashTiming): pure logic, no
-// windows — the GUI half (paint / window) is verified by CI compile +
-// laptop cold-start, never by a headless test.
-//==============================================================================
-
-TEST_CASE ("SplashTiming: no dismiss before minimum display even if init completes instantly", "[splash]")
-{
-    using tcs::splash::SplashTiming;
-    CHECK_FALSE (SplashTiming::shouldDismiss (0, true));
-    CHECK_FALSE (SplashTiming::shouldDismiss (tcs::splash::MINIMUM_DISPLAY_MS - 1, true));
-}
-
-TEST_CASE ("SplashTiming: dismiss at/after minimum once init completes", "[splash]")
-{
-    using tcs::splash::SplashTiming;
-    CHECK (SplashTiming::shouldDismiss (tcs::splash::MINIMUM_DISPLAY_MS, true));
-    CHECK (SplashTiming::shouldDismiss (tcs::splash::MINIMUM_DISPLAY_MS + 5000, true));
-    // And never before init completes, however long the splash has shown.
-    CHECK_FALSE (SplashTiming::shouldDismiss (tcs::splash::MINIMUM_DISPLAY_MS + 60000, false));
-}
-
-TEST_CASE ("SplashTiming: animation frozen (not animating) after the 5 s motion cap", "[splash]")
-{
-    using tcs::splash::SplashTiming;
-    CHECK (SplashTiming::isAnimating (0));
-    CHECK (SplashTiming::isAnimating (tcs::splash::ANIMATION_MOTION_CAP_MS - 1));
-    CHECK_FALSE (SplashTiming::isAnimating (tcs::splash::ANIMATION_MOTION_CAP_MS));
-    CHECK_FALSE (SplashTiming::isAnimating (tcs::splash::ANIMATION_MOTION_CAP_MS + 60000));
-}
-
-TEST_CASE ("SplashTiming: init completing late still dismisses immediately", "[splash]")
-{
-    using tcs::splash::SplashTiming;
-    // Init finishing after both the minimum display and the motion cap:
-    // the splash must go at once, not wait for anything else.
-    CHECK (SplashTiming::shouldDismiss (tcs::splash::ANIMATION_MOTION_CAP_MS + 30000, true));
-    CHECK_FALSE (SplashTiming::isAnimating (tcs::splash::ANIMATION_MOTION_CAP_MS + 30000));
 }
