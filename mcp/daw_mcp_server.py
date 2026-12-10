@@ -835,6 +835,9 @@ def require_scope(fn):
 async def get_session_state(summary_only: bool = False) -> dict[str, Any]:
     """Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks.
 
+    Params:
+      summary_only: False (default) returns the full dump; True returns track count + track names only, with no per-track detail.
+
     The full dump is unbounded: it enumerates every audio track with full
     per-track detail, so a large session's state is one unbounded JSON
     object. Pass summary_only=True for track count + track names only, with
@@ -855,7 +858,12 @@ async def get_session_state(summary_only: bool = False) -> dict[str, Any]:
 @mcp.tool()
 @require_scope
 async def create_instrument_track(name: str, instrument: str = "4osc") -> dict[str, Any]:
-    """Create a new track with an instrument: '4osc', 'tr808', 'sampler', 'tape', or 'none'."""
+    """Create a new track with an instrument: '4osc', 'tr808', 'sampler', 'tape', or 'none'.
+
+    Params:
+      name: Track name.
+      instrument: '4osc' (default) | 'tr808' | 'sampler' | 'tape' | 'none'.
+    """
     return await send_daw_rpc("track.create", {"name": name, "plugin_type": instrument})
 
 
@@ -864,7 +872,13 @@ async def create_instrument_track(name: str, instrument: str = "4osc") -> dict[s
 async def write_piano_roll_notes(
     track_index: int, notes: list[MidiNote], clip_name: str = "AI Pattern"
 ) -> dict[str, Any]:
-    """Write MIDI notes into the piano roll of the specified track index."""
+    """Write MIDI notes into the piano roll of the specified track index.
+
+    Params:
+      track_index: DAW track index.
+      notes: List of MidiNote (pitch 0-127, start_beat in beats >= 0, length_beats in beats > 0, velocity 1-127, default 100).
+      clip_name: Clip name (default "AI Pattern").
+    """
     serialized = [n.model_dump() for n in notes]
 
     return await send_daw_rpc(
@@ -880,6 +894,13 @@ async def get_piano_roll_notes(
     limit: int = 50, offset: int = 0,
 ) -> dict[str, Any]:
     """Read existing MIDI notes from a track within [start_beat, end_beat].
+
+    Params:
+      track_index: DAW track index.
+      start_beat: Start of the beat range to read (default 0.0).
+      end_beat: End of the beat range to read (default 64.0).
+      limit: Page size; defaults to 50 and is capped at 50 (hard ceiling).
+      offset: Page offset into the full set (default 0).
 
     Returns a page: {"total_matches", "returned", "next_offset", "truncated",
     "items"} plus the RPC's other keys. ``limit`` defaults to 50 and is
@@ -906,7 +927,17 @@ async def set_mixer_channel(
     armed: bool | None = None,
     input_device: str | None = None,
 ) -> dict[str, Any]:
-    """Adjust mixer volume (-60 to +6 dB), pan (-1 to 1), mute, solo, record arm, or input device on a track."""
+    """Adjust mixer volume (-60 to +6 dB), pan (-1 to 1), mute, solo, record arm, or input device on a track.
+
+    Params:
+      track_index: DAW track index.
+      volume_db: dB, silently clamped to -60..+6; None (default) leaves the volume unchanged.
+      pan: -1..1, silently clamped; None (default) leaves the pan unchanged.
+      mute: Mute the track; None (default) leaves the setting unchanged.
+      solo: Solo the track; None (default) leaves the setting unchanged.
+      armed: Arm the track for recording; None (default) leaves the setting unchanged.
+      input_device: Input device name; None (default) leaves the input unchanged.
+    """
     params: dict[str, Any] = {"track_index": track_index}
 
     if volume_db is not None:
@@ -944,10 +975,15 @@ async def control_transport(
 ) -> dict[str, Any]:
     """Control DAW transport: play/stop/record, BPM, playhead seek, metronome click, count-in, and loop range.
 
-    ``action`` must be "", "play", "stop", or "record" — "" means no
-    transport action (other params only). Anything else (notably "pause",
-    which the handler used to silently accept) raises ValueError here,
-    before any RPC is sent.
+    Params:
+      action: "" (default; no transport action, other params only) | "play" | "stop" | "record"; anything else (notably "pause") raises ValueError here, before any RPC is sent.
+      bpm: BPM, silently clamped to 40..240.
+      beat: Playhead position in beats, floored at 0.
+      click: Metronome click on/off; None (default) leaves the setting unchanged.
+      loop: Loop on/off; None (default) leaves the setting unchanged.
+      loop_start_beat: Loop start in beats, floored at 0.
+      loop_end_beat: Loop end in beats, floored at 1.0.
+      count_in_bars: Any positive value enables one count-in bar; zero or negative disables it.
     """
     action = action.strip().lower()
     if action not in ("", "play", "stop", "record"):
@@ -1001,7 +1037,19 @@ async def generate_bgm_arrangement(
     time_signature: str | None = None,
     bpm: float | None = None,
 ) -> dict[str, Any]:
-    """Generate a multi-stem BGM arrangement with optional theory-engine controls."""
+    """Generate a multi-stem BGM arrangement with optional theory-engine controls.
+
+    Params:
+      genre: Genre profile name (see get_music_theory_catalog for the 14 profiles).
+      key: Key name, e.g. "Am" (default).
+      energy: Arrangement energy level (default 4).
+      bars: Bar count (default 8).
+      scale: Scale/mode name, lowercased when given.
+      seed: Random seed, floored at 0 when given.
+      complexity: Complexity name, lowercased when given.
+      time_signature: Time signature, e.g. "4/4".
+      bpm: BPM, silently clamped to 30..300 when given.
+    """
     params: dict[str, Any] = {"genre": genre, "key": key, "energy": energy, "bars": bars}
     if scale is not None:
         params["scale"] = scale.strip().lower()
@@ -1027,9 +1075,12 @@ async def process_audio_clip(
 ) -> dict[str, Any]:
     """Apply non-destructive bounce-to-take DSP (normalize/reverse/fade_in/fade_out/silence/denoise) to a clip.
 
-    ``operation`` must be one of "normalize", "reverse", "fade_in",
-    "fade_out", "silence", or "denoise"; anything else raises ValueError
-    here, before any RPC is sent.
+    Params:
+      track_index: DAW track index.
+      operation: "normalize" | "reverse" | "fade_in" | "fade_out" | "silence" (default) | "denoise"; anything else raises ValueError here, before any RPC is sent.
+      clip_index: Clip index (default 0).
+      start_norm: Start of the normalised clip range 0..1, silently clamped (default 0.0).
+      end_norm: End of the normalised clip range 0..1, silently clamped (default 1.0).
     """
     operation = operation.strip().lower()
     if operation not in ("normalize", "reverse", "fade_in", "fade_out", "silence", "denoise"):
@@ -1066,7 +1117,16 @@ async def patch_modular_rack(
     dest_pin: int,
     rack_index: int = 0,
 ) -> dict[str, Any]:
-    """Connect ('connect') or unplug ('disconnect') a virtual Audio/MIDI/CV cable in a modular rack (use ID 0 for Rack I/O)."""
+    """Connect ('connect') or unplug ('disconnect') a virtual Audio/MIDI/CV cable in a modular rack (use ID 0 for Rack I/O).
+
+    Params:
+      action: "connect" | "disconnect".
+      source_id: Source node ID (0 = Rack I/O).
+      source_pin: Source pin index.
+      dest_id: Destination node ID (0 = Rack I/O).
+      dest_pin: Destination pin index.
+      rack_index: Rack index (default 0).
+    """
     return await send_daw_rpc(
         "rack.patch",
         {
@@ -1091,7 +1151,17 @@ async def import_audio_stem(
     auto_tempo: bool = False,
     pitch_shift: float = 0.0,
 ) -> dict[str, Any]:
-    """Import an external WAV stem (e.g. from Arioso/Suno/Lyria) onto a timeline track without blocking playback."""
+    """Import an external WAV stem (e.g. from Arioso/Suno/Lyria) onto a timeline track without blocking playback.
+
+    Params:
+      track_index: DAW track index.
+      file_path: WAV file to import.
+      start_beat: Start position in beats, floored at 0 (default 0.0).
+      length_beats: Length in beats; 0.0 (default) omits the length (whole clip).
+      clip_name: Clip name; "" (default) omits it.
+      auto_tempo: Match the session tempo (default False).
+      pitch_shift: Pitch shift applied on import; 0.0 (default) = none.
+    """
     params: dict[str, Any] = {
         "track_index": track_index,
         "file_path": file_path,
@@ -1116,9 +1186,13 @@ async def export_master_wav(
 ) -> dict[str, Any]:
     """Render a stereo master mixdown of the current DAW session.
 
-    ``format`` must be "wav16", "wav24", "flac", or "ogg" (default "wav16");
-    anything else raises ValueError here, before any RPC is sent. The
-    target file is overwritten by the render.
+    Params:
+      output_path: Target file path.
+      start_beat: Start of the beat range to render, floored at 0 when given (None = session default range).
+      end_beat: End of the beat range to render, floored at 0 when given (None = session default range).
+      format: "wav16" (default) | "wav24" | "flac" | "ogg"; anything else raises ValueError here, before any RPC is sent.
+
+    The target file is overwritten by the render.
     """
     fmt = format.strip().lower()
     if fmt not in ("wav16", "wav24", "flac", "ogg"):
@@ -1142,7 +1216,14 @@ async def set_track_eq(
     mid_db: float | None = None,
     high_db: float | None = None,
 ) -> dict[str, Any]:
-    """Insert or update the 3-band EQ (Low/Mid/High in dB, -18.0 to +18.0) on a DAW track."""
+    """Insert or update the 3-band EQ (Low/Mid/High in dB, -18.0 to +18.0) on a DAW track.
+
+    Params:
+      track_index: DAW track index.
+      low_db: Low band in dB, silently clamped to -18..+18; None (default) leaves that band unchanged.
+      mid_db: Mid band in dB, silently clamped to -18..+18; None (default) leaves that band unchanged.
+      high_db: High band in dB, silently clamped to -18..+18; None (default) leaves that band unchanged.
+    """
     params: dict[str, Any] = {"track_index": track_index}
     if low_db is not None:
         params["low_db"] = max(-18.0, min(18.0, low_db))
@@ -1166,7 +1247,24 @@ async def generate_ai_audio_stem(
     clip_name: str = "",
     auto_tempo: bool = True,
 ) -> dict[str, Any]:
-    """Generate an AI WAV stem out-of-process and import it onto a DAW timeline track."""
+    """Generate an AI WAV stem out-of-process and import it onto a DAW timeline track.
+
+    Params:
+      prompt: Text prompt for the generation.
+      track_index: DAW track index to import onto (default 0).
+      start_beat: Import position in beats, floored at 0 (default 0.0).
+      duration_sec: Seconds, silently clamped to 0.5..60 by the worker (default 4.0).
+      key: Key name, e.g. "Am" (default).
+      bpm: BPM, silently clamped to 40..240 by the worker (default 124.0).
+      backend: "auto" (default; tries Arioso, then Suno, then ElevenLabs, then the deterministic synth) | "arioso" | "suno" | "elevenlabs" | "fallback" | "offline" (deterministic synth directly); anything else raises ValueError. Cloud backends are paid calls when their keys are configured.
+      clip_name: Clip name; "" (default) uses a slug of the prompt.
+      auto_tempo: Match the session tempo on import (default True).
+
+    Side effects: writes a timestamped WAV under GeneratedStems and imports
+    it onto the track. Identical params replay the stored result instead of
+    re-generating. If the import fails after generation, the tool returns a
+    structured partial result carrying the generated path instead of raising.
+    """
     # P-12 Step 1: identical params replay the stored result instead of
     # re-generating (and re-writing a new timestamped output file).
     idem_params: dict[str, Any] = {
@@ -1240,7 +1338,14 @@ async def write_track_automation(
     points: list[AutomationPoint],
     clear_existing: bool = True,
 ) -> dict[str, Any]:
-    """Write automation curve points ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high') on a track."""
+    """Write automation curve points ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high') on a track.
+
+    Params:
+      track_index: DAW track index.
+      parameter: "volume" | "pan" | "eq_low" | "eq_mid" | "eq_high".
+      points: List of AutomationPoint (beat in beats >= 0, value in dB for volume/EQ or -1..1 for pan, curve -1..1, 0 = linear).
+      clear_existing: True (default) clears the track's existing points for this parameter first.
+    """
     return await send_daw_rpc(
         "automation.set_points",
         {
@@ -1262,6 +1367,12 @@ async def get_track_automation(
 ) -> dict[str, Any]:
     """Read automation curve points for a track parameter ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high').
 
+    Params:
+      track_index: DAW track index.
+      parameter: "volume" (default) | "pan" | "eq_low" | "eq_mid" | "eq_high".
+      limit: Page size; defaults to 50 and is capped at 50 (hard ceiling).
+      offset: Page offset into the full set (default 0).
+
     Returns a page: {"total_matches", "returned", "next_offset", "truncated",
     "items"} plus the RPC's other keys. ``limit`` defaults to 50 and is
     capped at 50 (hard ceiling); ``offset`` pages through the full set.
@@ -1282,7 +1393,15 @@ async def configure_fx_send(
     effect: str = "reverb",
     wet_level: float = 0.35,
 ) -> dict[str, Any]:
-    """Route a track via Aux Send to an FX Return bus hosting built-in Reverb or Delay."""
+    """Route a track via Aux Send to an FX Return bus hosting built-in Reverb or Delay.
+
+    Params:
+      track_index: DAW track index.
+      send_db: Send level in dB, silently clamped to -60..+6 (default -6.0).
+      bus_index: FX Return bus 0..7, silently clamped (default 0).
+      effect: "reverb" (default) | "delay", lowercased before sending.
+      wet_level: Wet level 0..1, silently clamped (default 0.35).
+    """
     return await send_daw_rpc(
         "mixer.set_fx_send",
         {
@@ -1309,6 +1428,17 @@ async def transcribe_audio_to_midi(
     offset: int = 0,
 ) -> dict[str, Any]:
     """Transcribe an audio clip into an editable MIDI clip (YIN mono or polyphonic peak tracker).
+
+    Params:
+      track_index: DAW track index holding the audio clip.
+      clip_index: Clip index (default 0, floored at 0).
+      target_track_index: Destination track for the MIDI clip (-1 is the default).
+      quantize_beats: Quantize grid in beats, silently clamped to 0..2 (default 0.25).
+      min_note_beats: Minimum note length in beats, silently clamped to 0.03125..2 (default 0.125).
+      polyphonic: True = polyphonic peak tracker, False (default) = YIN mono tracker.
+      max_voices: Polyphonic voice count 1..8, silently clamped (default 4).
+      limit: Page size; defaults to 50 and is capped at 50 (hard ceiling).
+      offset: Page offset into the full set (default 0).
 
     Returns a page of transcribed notes: {"total_matches", "returned",
     "next_offset", "truncated", "items"} plus the RPC's other keys
@@ -1340,7 +1470,17 @@ async def comp_track_takes(
     end_beat: float = 4.0,
     lane_index: int = 0,
 ) -> dict[str, Any]:
-    """List, select or flatten multi-take loop comps on a track."""
+    """List, select or flatten multi-take loop comps on a track.
+
+    Params:
+      track_index: DAW track index.
+      action: "list" (default) | "select" | "flatten".
+      take_index: Take to select/flatten (-1 is the default).
+      crossfade_ms: Crossfade in ms, silently clamped to 0..2000 (default 10.0).
+      start_beat: Start of the beat range (default 0.0, floored at 0).
+      end_beat: End of the beat range (default 4.0, floored at 0).
+      lane_index: Comp lane index (default 0).
+    """
     params: dict[str, Any] = {
         "track_index": track_index,
         "action": action.lower().strip(),
@@ -1360,7 +1500,13 @@ async def set_plugin_preset(
     preset_name: str = "",
     plugin_index: int = 0,
 ) -> dict[str, Any]:
-    """List or apply a factory sound preset (e.g. 'Reese Neuro Bass', 'Supersaw Anthem Lead') on a track plugin."""
+    """List or apply a factory sound preset (e.g. 'Reese Neuro Bass', 'Supersaw Anthem Lead') on a track plugin.
+
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      preset_name: Factory preset name; "" (default) lists the presets instead of applying one.
+      plugin_index: Plugin index (default 0, floored at 0).
+    """
     return await send_daw_rpc(
         "plugin.set_preset",
         {
@@ -1377,7 +1523,12 @@ async def add_rack_machine(
     machine_type: str = "4osc",
     rack_index: int = 0,
 ) -> dict[str, Any]:
-    """Insert a synth, sampler, effect, or CV utility ('4osc', 'sampler', 'compressor', 'chorus', 'phaser', 'lowpass', 'pitchshift', 'reverb', 'delay', 'eq', 'cv_lfo', 'cv_wobble', 'cv_splitter', 'cv_envelope', 'cv_step', 'vocal_strip') into a modular rack."""
+    """Insert a synth, sampler, effect, or CV utility into a modular rack.
+
+    Params:
+      machine_type: '4osc' (default) | 'sampler' | 'compressor' | 'chorus' | 'phaser' | 'lowpass' | 'pitchshift' | 'reverb' | 'delay' | 'eq' | 'cv_lfo' | 'cv_wobble' | 'cv_splitter' | 'cv_envelope' | 'cv_step' | 'vocal_strip', lowercased before sending.
+      rack_index: Rack index (default 0, floored at 0).
+    """
     return await send_daw_rpc(
         "rack.add_machine",
         {
@@ -1397,8 +1548,11 @@ async def add_rack_module(
 ) -> dict[str, Any]:
     """Insert a CV or hardware module into a modular rack.
 
-    module_type: 'cv_lfo', 'cv_filter', 'cv_splitter', 'cv_envelope', 'cv_step',
-    'vocal_strip', 'tr808', 'sampler', 'tape', or '4osc'. x/y are normalised 0..1 rack positions.
+    Params:
+      module_type: 'cv_lfo' (default) | 'cv_filter' | 'cv_splitter' | 'cv_envelope' | 'cv_step' | 'vocal_strip' | 'tr808' | 'sampler' | 'tape' | '4osc', lowercased before sending.
+      rack_index: Rack index (default 0, floored at 0).
+      x: Normalised horizontal rack position 0..1 (default 0.25).
+      y: Normalised vertical rack position 0..1 (default 0.5).
     """
     return await send_daw_rpc(
         "rack.add_module",
@@ -1428,7 +1582,23 @@ async def generate_chord_progression(
     complexity: str | None = None,
     time_signature: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a Roman-numeral voice-led chord progression on a MIDI/instrument track."""
+    """Generate a Roman-numeral voice-led chord progression on a MIDI/instrument track.
+
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      key: Key name (default "C").
+      scale: Scale/mode name, lowercased (default "minor").
+      progression: List of Roman-numeral chords, default ["i", "VI", "III", "VII"].
+      start_beat: Start position in beats, floored at 0 (default 0.0).
+      beats_per_chord: Beats per chord, silently clamped to 0.25..32 (default 4.0).
+      octave: Octave 1..7, silently clamped (default 4).
+      velocity: Note velocity 1..127, silently clamped (default 96).
+      voice_lead: Voice-lead the chords (default True).
+      seed: Random seed, floored at 0 when given.
+      bars: Bar count 8..64, silently clamped when given.
+      complexity: Complexity name, lowercased when given.
+      time_signature: Time signature, e.g. "4/4".
+    """
     params: dict[str, Any] = {
         "track_index": max(0, track_index),
         "key": key.strip() or "C",
@@ -1461,7 +1631,16 @@ async def quantize_track_to_scale(
     snap_pitch: bool = True,
     snap_timing: bool = True,
 ) -> dict[str, Any]:
-    """Snap MIDI notes on a track into a musical scale and/or beat grid."""
+    """Snap MIDI notes on a track into a musical scale and/or beat grid.
+
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      key: Key name (default "C").
+      scale: Scale/mode name, lowercased (default "minor").
+      grid_beats: Beat grid, silently clamped to 0.03125..4.0 (default 0.25).
+      snap_pitch: Snap pitches to the scale (default True).
+      snap_timing: Snap timings to the grid (default True).
+    """
     return await send_daw_rpc(
         "midi.quantize_scale",
         {
@@ -1483,7 +1662,14 @@ async def auto_balance_mix_lufs(
     min_gain_db: float = -18.0,
     headroom_db: float = -1.0,
 ) -> dict[str, Any]:
-    """Gain-balance non-muted mixer tracks toward a target LUFS loudness with headroom clamping."""
+    """Gain-balance non-muted mixer tracks toward a target LUFS loudness with headroom clamping.
+
+    Params:
+      target_lufs: Target loudness in LUFS, silently clamped to -40..-3 (default -14.0).
+      max_gain_db: Maximum per-track gain in dB, silently clamped to -60..+6 (default 6.0).
+      min_gain_db: Minimum per-track gain in dB, silently clamped to -60..+6 and to <= max_gain_db (default -18.0).
+      headroom_db: Headroom in dB, silently clamped to -12..0 (default -1.0).
+    """
     clamped_min = max(-60.0, min(6.0, min_gain_db))
     clamped_max = max(clamped_min, min(6.0, max_gain_db))
     return await send_daw_rpc(
@@ -1506,7 +1692,15 @@ async def duplicate_arrangement_section(
     track_indices: list[int] | None = None,
     mute_drums: bool = False,
 ) -> dict[str, Any]:
-    """Duplicate MIDI and audio clip sections in [start_beat, end_beat) to dest_beat."""
+    """Duplicate MIDI and audio clip sections in [start_beat, end_beat) to dest_beat.
+
+    Params:
+      start_beat: Start of the section to duplicate, in beats, floored at 0.
+      end_beat: End of the section to duplicate, in beats, floored at 0.
+      dest_beat: Destination beat to duplicate to, floored at 0.
+      track_indices: Track indices to duplicate; None (default) sends no track filter.
+      mute_drums: Mute the drums in the duplicate (default False).
+    """
     params: dict[str, Any] = {
         "start_beat": max(0.0, start_beat),
         "end_beat": max(0.25, end_beat),
@@ -1617,12 +1811,22 @@ async def separate_audio_stems(
     secondary_model: str | None = None,
     uvr5_models_dir: str | None = None,
 ) -> dict[str, Any]:
-    """Separate an audio WAV into stems via UVR5 / Demucs / offline splitter and optionally import into tracks.
+    """Separate an audio WAV into stems and optionally import them into tracks.
 
-    Single-model default: pass model_name, or set a configured default
-    with configure_ai_brain(uvr5_default_model=...). Ensemble runs
-    several local models and averages each stem (CPU-only, so ensemble is
-    opt-in and slow — see the UVR5 Phase A notes in SHARED_BRIEF.md).
+    Params:
+      input_wav: WAV file to separate. Inputs over the shared 10 min / 500 MB cap are refused (provisional cap, Glenn's call).
+      import_to_daw: True (default) creates one track per stem and imports it.
+      start_beat: Import position in beats, floored at 0 (default 0.0).
+      backend: "auto" (default; UVR5 when a model is installed, else Demucs, else the offline splitter) | "demucs" | "offline" | "fallback" (both "offline" and "fallback" run the offline splitter directly) | "uvr5"; anything else raises ValueError.
+      model_name: UVR5 model to use; None (default) uses the configured default, else the first discovered model.
+      model_params: Per-architecture tuning dict (segment_size, overlap, aggression, pitch_shift, sample_rate, output_single_stem, ...); unknown keys raise ValueError.
+      ensemble: Saved ensemble name, or a list of model names / per-stem dict of model names; resolved against locally installed models only, never downloaded.
+      secondary_model: Model name for the secondary separation pass; unknown names raise ValueError.
+      uvr5_models_dir: Directory to search for UVR5 models (None = configured/standard location).
+
+    Side effects: writes a timestamped directory under SeparatedStems. A
+    mid-chain failure returns a structured partial result naming what landed
+    instead of raising after side effects.
     """
     # P-12 Step 1: identical params replay the stored result instead of
     # re-separating (and re-writing a new timestamped output directory).
@@ -1700,9 +1904,19 @@ async def separate_audio_stems_batch(
 ) -> dict[str, Any]:
     """Separate several WAVs in one call, one subdir + track set per file.
 
+    Params:
+      input_wavs: List of WAV files to separate.
+      import_to_daw: True (default) creates one track set per file and imports it.
+      start_beat: Import position in beats, floored at 0 (default 0.0).
+      backend: Same five stem backends as separate_audio_stems: "auto" (default) | "demucs" | "offline" | "fallback" | "uvr5".
+      model_name: Same as separate_audio_stems, applied to every file.
+      model_params: Same as separate_audio_stems, applied to every file.
+      ensemble: Same as separate_audio_stems, applied to every file.
+      secondary_model: Same as separate_audio_stems, applied to every file.
+      uvr5_models_dir: Same as separate_audio_stems, applied to every file.
+
     Per-file failures are recorded and the batch continues; a set stop
-    cancels the batch between files. Same model/ensemble options as
-    separate_audio_stems, applied to every file.
+    cancels the batch between files.
     """
     from ai_audio_worker import separate_stems_batch
 
@@ -1760,7 +1974,14 @@ async def analyze_vo_specs(
     clip_index: int = 0,
     profile: str = "acx",
 ) -> dict[str, Any]:
-    """Analyze a WAV (or the selected audio clip) against ACX or audition loudness specs."""
+    """Analyze a WAV (or the selected audio clip) against ACX or audition loudness specs.
+
+    Params:
+      file_path: WAV file to analyze; "" (default) analyses the selected clip instead.
+      track_index: Track holding the selected clip (default 0, floored at 0).
+      clip_index: Selected clip index (default 0, floored at 0).
+      profile: "acx" (default) | "audition"; anything else silently falls back to "acx".
+    """
     selected = (profile or "acx").strip().lower()
     if selected not in ("acx", "audition"):
         selected = "acx"
@@ -1782,7 +2003,17 @@ async def export_abc_audition(
     mono: bool = True,
     output_path: str = "",
 ) -> dict[str, Any]:
-    """Concatenate A/B/C slate takes with clean gaps into a submission-ready WAV."""
+    """Concatenate A/B/C slate takes with clean gaps into a submission-ready WAV.
+
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      take_indices: Take indices to concatenate, default [0, 1, 2].
+      gap_seconds: Gap between takes in seconds, silently clamped to 0..10 (default 1.5).
+      mono: True (default) renders mono, False renders stereo.
+      output_path: Target file path.
+
+    The target file is overwritten by the render.
+    """
     params: dict[str, Any] = {
         "track_index": max(0, track_index),
         "take_indices": take_indices or [0, 1, 2],
@@ -1803,7 +2034,16 @@ async def punch_and_roll_splice(
     crossfade_ms: float = 15.0,
     output_path: str = "",
 ) -> dict[str, Any]:
-    """Stitch the pre-punch portion of a prior WAV into the new take with an equal-power crossfade."""
+    """Stitch the pre-punch portion of a prior WAV into the new take with an equal-power crossfade.
+
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      prior_wav: WAV holding the pre-punch portion.
+      new_take_wav: WAV holding the new take.
+      punch_seconds: Punch point in seconds, floored at 0 (default 0.0).
+      crossfade_ms: Crossfade in ms, silently clamped to 5..100 (default 15.0).
+      output_path: Target file path; the file is overwritten by the render.
+    """
     params: dict[str, Any] = {
         "track_index": max(0, track_index),
         "prior_wav": prior_wav.strip(),
@@ -1824,7 +2064,15 @@ async def load_vo_script(
     adr_enabled: bool = False,
     adr_line_sec: float = 4.0,
 ) -> dict[str, Any]:
-    """Load original script copy into the VO booth teleprompter and Edit state."""
+    """Load original script copy into the VO booth teleprompter and Edit state.
+
+    Params:
+      text: Script copy to load.
+      title: Script title (default "VO Script").
+      wpm: Words per minute, silently clamped to 80..220 (default 140).
+      adr_enabled: Enable ADR line timing (default False).
+      adr_line_sec: ADR line length in seconds, silently clamped to 1..15 (default 4.0).
+    """
     params: dict[str, Any] = {
         "title": title.strip() or "VO Script",
         "text": text,
@@ -1850,7 +2098,14 @@ async def generate_vo_practice_script(
     duration_sec: float = 15.0,
     load_into_booth: bool = True,
 ) -> dict[str, Any]:
-    """Generate copyright-free audition copy with 5-P direction and ADR windows."""
+    """Generate copyright-free audition copy with 5-P direction and ADR windows.
+
+    Params:
+      genre: "anime" (default) | "cartoon" | "commercial" | "villain" | "game_barks" | "audiobook"; anything else silently falls back to "anime".
+      emotion: Feeling word, lowercased (default "determined").
+      duration_sec: Script length in seconds, silently clamped to 5..120 (default 15.0).
+      load_into_booth: True (default) loads the script into the teleprompter; False returns it only.
+    """
     script = await run_worker(
         generate_vo_practice_script_worker, genre, emotion, duration_sec
     )
@@ -1878,7 +2133,14 @@ async def build_vo_demo_reel_layout(
     duck_threshold_db: float = -20.0,
     duck_ratio: float = 6.0,
 ) -> dict[str, Any]:
-    """Wire a vocal booth strip on the voice track and a sidechain ducked music bed."""
+    """Wire a vocal booth strip on the voice track and a sidechain ducked music bed.
+
+    Params:
+      voice_track_index: Voice track index (default 0, floored at 0).
+      bed_track_index: Music-bed track index; None (default) = no bed.
+      duck_threshold_db: Ducking threshold in dB, silently clamped to -60..0 (default -20.0).
+      duck_ratio: Ducking ratio, silently clamped to 1..20 (default 6.0).
+    """
     params: dict[str, Any] = {
         "voice_track_index": max(0, int(voice_track_index)),
         "duck_threshold_db": min(0.0, max(-60.0, float(duck_threshold_db))),
@@ -1901,7 +2163,18 @@ async def forge_game_sfx_batch(
     peak_db: float = -1.0,
     import_first_to_track: int = -1,
 ) -> dict[str, Any]:
-    """Forge seeded, non-repetitive procedural game SFX takes into a WAV batch."""
+    """Forge seeded, non-repetitive procedural game SFX takes into a WAV batch.
+
+    Params:
+      category: SFX category name, lowercased (default "gunshot_tactical").
+      count: Take count 1..16, silently clamped (default 6).
+      seed: Random seed, floored at 0 (default 42).
+      output_path: Output directory ("" = default location).
+      prefix: Filename prefix ("" = default).
+      duration_sec: Take length in seconds, silently clamped to 0.05..10 (default 0.5).
+      peak_db: Peak level in dB, silently clamped to -60..0 (default -1.0).
+      import_first_to_track: Track index to import the first take onto; -1 (default) = no import.
+    """
     params: dict[str, Any] = {
         "category": category.strip().lower(),
         "count": min(16, max(1, int(count))),
@@ -1924,7 +2197,17 @@ async def export_seamless_game_loop(
     tail_seconds: float = 2.0,
     target_lufs: float = -14.0,
 ) -> dict[str, Any]:
-    """Render a beat range with tail-wrapped, click-free looping and BS.1770 normalization."""
+    """Render a beat range with tail-wrapped, click-free looping and BS.1770 normalization.
+
+    Params:
+      start_beat: Start of the beat range to render (default 0.0).
+      end_beat: End of the beat range to render (default 8.0).
+      output_path: Target file path.
+      tail_seconds: Loop tail in seconds, silently clamped to 0.1..5 (default 2.0).
+      target_lufs: Target loudness in LUFS, silently clamped to -40..-3 (default -14.0).
+
+    The target file is overwritten by the render.
+    """
     params: dict[str, Any] = {
         "start_beat": float(start_beat),
         "end_beat": float(end_beat),
@@ -1946,9 +2229,14 @@ async def export_adaptive_bgm_stems(
 ) -> dict[str, Any]:
     """Export phase-locked adaptive intensity BGM stems for Godot 4 crossfades.
 
-    ``layers`` is a list of BgmLayer (name + track_indices); omit it for the
-    default calm/combat layers. Each layer name becomes a stem file-name
-    fragment, so it must be a plain file name.
+    Params:
+      start_beat: Start of the beat range to export (default 0.0).
+      end_beat: End of the beat range to export (default 8.0).
+      output_path: Output directory for the stem files.
+      layers: List of BgmLayer (name + track_indices); omit it for the default calm/combat layers. Each layer name becomes a stem file-name fragment, so it must be a plain file name.
+      target_lufs: Target loudness in LUFS, silently clamped to -40..-3 (default -14.0).
+
+    Stem files in the output directory are overwritten by the export.
     """
     params: dict[str, Any] = {
         "start_beat": float(start_beat),
@@ -1968,7 +2256,16 @@ async def process_vox_barks(
     prefix: str = "actor_bark",
     target_lufs: float = -16.0,
 ) -> dict[str, Any]:
-    """Trim, fade and normalize VOX bark WAVs to a -16 LUFS game-ready batch."""
+    """Trim, fade and normalize VOX bark WAVs to a -16 LUFS game-ready batch.
+
+    Params:
+      input_files: List of WAV files to process.
+      output_path: Output directory ("" = default location).
+      prefix: Filename prefix (default "actor_bark").
+      target_lufs: Target loudness in LUFS, silently clamped to -60..0 (default -16.0).
+
+    Batch files written to the output directory overwrite same-named files.
+    """
     params: dict[str, Any] = {
         "input_files": [p.strip() for p in input_files],
         "output_dir": output_path.strip(),
@@ -1985,7 +2282,15 @@ async def export_godot_audio_pack(
     include_manifest: bool = True,
     bpm: float = 120.0,
 ) -> dict[str, Any]:
-    """Build a Godot 4 / asset-vault pack with audio_manifest.json."""
+    """Build a Godot 4 / asset-vault pack with audio_manifest.json.
+
+    Params:
+      output_path: Output directory for the pack.
+      include_manifest: True (default) writes audio_manifest.json into the pack.
+      bpm: Pack tempo in BPM (default 120.0).
+
+    Pack files in the output directory are overwritten by the export.
+    """
     params: dict[str, Any] = {
         "output_dir": output_path.strip(),
         "include_manifest": bool(include_manifest),
@@ -2013,7 +2318,18 @@ async def generate_song_arrangement(
     complexity: str = "standard",
     include_counter_melody: bool = True,
 ) -> dict[str, Any]:
-    """Generate a seeded multi-section Drums/Bass/Chords/Lead(+Counter) song arrangement."""
+    """Generate a seeded multi-section Drums/Bass/Chords/Lead(+Counter) song arrangement.
+
+    Params:
+      genre: Genre profile name (default "ambient_cinematic"; see get_music_theory_catalog for the profiles).
+      key: Key name (default "C").
+      scale: Scale/mode name, lowercased ("" is the default).
+      bars: Bar count 8..64, silently clamped (default 16).
+      bpm: BPM, silently clamped to 0..300 (default 0.0).
+      seed: Random seed, floored at 0 (default 42).
+      complexity: Complexity name, lowercased (default "standard").
+      include_counter_melody: Include a counter-melody (default True).
+    """
     params: dict[str, Any] = {
         "genre": genre.strip().lower(),
         "key": key.strip() or "C",
@@ -2038,10 +2354,12 @@ async def set_rpg_scene(
 ) -> dict[str, Any]:
     """Crossfade the live RPG soundboard ambience and set encounter mood.
 
-    ``ambient_level`` / ``sfx_level`` (0..1) are optional: when given they
-    are applied, when omitted they are NOT sent, so a scene change leaves
-    the user's ambient and SFX levels untouched instead of silently
-    resetting them.
+    Params:
+      biome: Biome name, lowercased (default "drowned_stars"; see get_rpg_soundboard_state for the available biomes).
+      mood_intensity: Encounter mood 0..1, silently clamped (default 0.35).
+      crossfade_sec: Crossfade in seconds, silently clamped to 0.5..5 (default 2.0).
+      ambient_level: Ambience level 0..1, optional: when given it is applied, when omitted it is NOT sent, so a scene change leaves the user's ambient level untouched instead of silently resetting it.
+      sfx_level: SFX level 0..1, optional: when given it is applied, when omitted it is NOT sent, so a scene change leaves the user's SFX level untouched instead of silently resetting it.
     """
     params: dict[str, Any] = {
         "biome": biome.strip().lower(),
@@ -2058,7 +2376,12 @@ async def set_rpg_scene(
 @mcp.tool()
 @require_scope
 async def trigger_rpg_sfx(sfx_name: str = "sword_clash", velocity: float = 0.9) -> dict[str, Any]:
-    """Fire a one-shot procedural tabletop SFX on the live soundboard."""
+    """Fire a one-shot procedural tabletop SFX on the live soundboard.
+
+    Params:
+      sfx_name: SFX name, lowercased (default "sword_clash"; see get_rpg_soundboard_state for the available names).
+      velocity: Hit velocity 0..1, silently clamped (default 0.9).
+    """
     params: dict[str, Any] = {
         "sfx_name": sfx_name.strip().lower(),
         "velocity": min(1.0, max(0.0, float(velocity))),
@@ -2081,7 +2404,14 @@ async def apply_rpg_encounter_cue(
     gm_voice: str = "",
     sfx_name: str = "",
 ) -> dict[str, Any]:
-    """Apply a tabletop encounter cue: biome, mood, SFX and GM voice atomically."""
+    """Apply a tabletop encounter cue: biome, mood, SFX and GM voice atomically.
+
+    Params:
+      event: "exploration" (default) | "boss_reveal" | "cosmic_dread" | "roll_initiative" | "tavern_rest" | "critical_hit" | "spell_cast"; each event picks a biome, mood, SFX and GM voice.
+      biome: Explicit biome override (lowercased); empty (default) lets the event choose it. An unknown biome returns -32602 from the DAW.
+      gm_voice: Explicit GM voice override (lowercased); empty (default) lets the event choose it.
+      sfx_name: Explicit SFX override (lowercased); empty (default) lets the event choose it. An unknown SFX name returns -32602 from the DAW.
+    """
     params: dict[str, Any] = {
         "event": event.strip().lower(),
         "biome": biome.strip().lower(),
@@ -2097,7 +2427,12 @@ async def set_gm_voice_mode(
     preset: str = "ACX Audiobook",
     track_index: int = -1,
 ) -> dict[str, Any]:
-    """Instantly swap the GM VocalChannelPlugin preset without touching ambience."""
+    """Instantly swap the GM VocalChannelPlugin preset without touching ambience.
+
+    Params:
+      preset: GM VocalChannelPlugin preset name (default "ACX Audiobook").
+      track_index: DAW track index (-1 is the default).
+    """
     return await send_daw_rpc("vo.apply_preset", {
         "preset": preset.strip(), "track_index": track_index,
     })
@@ -2106,7 +2441,12 @@ async def set_gm_voice_mode(
 @mcp.tool()
 @require_scope
 async def ask_ghost_tutor(question: str, use_llm: bool = True) -> dict[str, Any]:
-    """Ask the in-app Ghost Tutor; answers are grounded in the local knowledge bundle."""
+    """Ask the in-app Ghost Tutor; answers are grounded in the local knowledge bundle.
+
+    Params:
+      question: Question to ask.
+      use_llm: True (default) allows the LLM leg; False requests a bundle-only answer. NOTE: the DAW handler currently ignores this flag (C-01), so False still routes through the LLM until the handler is fixed.
+    """
     return await send_daw_rpc("ghost.ask", {
         "question": question.strip(), "use_llm": bool(use_llm),
     })
@@ -2122,7 +2462,11 @@ async def get_ghost_state() -> dict[str, Any]:
 @mcp.tool()
 @require_scope
 async def set_ghost_proactive(enabled: bool = False) -> dict[str, Any]:
-    """Persist Ghost proactive mode (default off; never auto-acts)."""
+    """Persist Ghost proactive mode (default off; never auto-acts).
+
+    Params:
+      enabled: Enable proactive Ghost mode (default False). Ghost never auto-acts.
+    """
     return await send_daw_rpc("ghost.set_proactive", {"enabled": bool(enabled)})
 
 
@@ -2134,7 +2478,16 @@ async def identify_audio_clip(
     clip_index: int = 0,
     clip_name: str = "",
 ) -> dict[str, Any]:
-    """Identify instrument family, key/BPM hints and a fingerprint for a WAV clip."""
+    """Identify instrument family, key/BPM hints and a fingerprint for a WAV clip.
+
+    Params:
+      file_path: WAV file to identify; "" (default) resolves the clip from track_index instead.
+      track_index: Track holding the clip; None (default) = use file_path. Raises ValueError unless file_path or track_index is given.
+      clip_index: Clip index (default 0, floored at 0).
+      clip_name: Clip name hint ("" is the default).
+
+    Inputs over the shared 10 min / 500 MB cap are refused (provisional cap, Glenn's call).
+    """
     from audio_identify_worker import identify_clip
 
     resolved = file_path.strip()
@@ -2159,7 +2512,15 @@ async def enroll_voice(
     consent: bool = False,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Enroll a local-only voice print with explicit consent."""
+    """Enroll a local-only voice print. Requires explicit consent.
+
+    Params:
+      voice_id: Print ID, 1-64 chars of [A-Za-z0-9_-].
+      name: Display name (required, non-empty).
+      reference_wav: Reference WAV, 10-60 seconds, sample rate >= 7000 Hz, non-silent.
+      consent: MUST be True — the worker raises unless consent is True (default False, so omitting it fails the call instead of enrolling).
+      overwrite: True replaces an existing print for the same voice_id; False (default) raises if already enrolled.
+    """
     from voice_clone_worker import enroll_voice as _enroll
 
     return await run_worker(
@@ -2170,6 +2531,10 @@ async def enroll_voice(
 @require_scope
 async def list_voices(limit: int = 50, offset: int = 0) -> dict[str, Any]:
     """List locally enrolled voice print metadata (never raw audio).
+
+    Params:
+      limit: Page size; defaults to 50 and is capped at 50 (hard ceiling).
+      offset: Page offset into the full set (default 0).
 
     Returns a page: {"total_matches", "returned", "next_offset", "truncated",
     "items"}. ``limit`` defaults to 50 and is capped at 50 (hard ceiling);
@@ -2184,7 +2549,15 @@ async def list_voices(limit: int = 50, offset: int = 0) -> dict[str, Any]:
 @mcp.tool()
 @require_scope
 async def forget_voice(voice_id: str = "", delete_all: bool = False) -> dict[str, Any]:
-    """Delete one local voice print, or all prints with delete_all=True."""
+    """Delete one local voice print, or all prints with delete_all=True.
+
+    Params:
+      voice_id: Print ID to delete; "" (default) with delete_all=False raises (voice_id or delete_all is required).
+      delete_all: True deletes EVERY voice-print directory (default False).
+
+    Side effect: deletion is permanent and irreversible — the voice-print
+    directory is removed with shutil.rmtree and there is no undo or backup.
+    """
     from voice_clone_worker import forget_voice as _forget
 
     removed = await run_worker(_forget, voice_id or None, delete_all)
@@ -2199,7 +2572,17 @@ async def generate_vo_line(
     track_index: int = -1,
     emotion: str = "neutral",
 ) -> dict[str, Any]:
-    """Generate a line with a local clone model and import the WAV into the DAW."""
+    """Generate a line with a local clone model and import the WAV into the DAW.
+
+    Params:
+      voice_id: Enrolled print ID (validated: 1-64 chars of [A-Za-z0-9_-]).
+      text: Line to speak.
+      track_index: -1 (default) = no import; >= 0 imports the WAV onto that track.
+      emotion: Speaking emotion (default "neutral").
+
+    Side effect: writes vo_{voice_id}_{sha256(text)[:12]}.wav under
+    GeneratedStems — re-generating the same line overwrites the same file.
+    """
     from voice_clone_worker import generate_voice_line, resolve_inside, validate_voice_id
 
     # Audit C-08: deterministic filename. Python's built-in string hash is
@@ -2241,7 +2624,21 @@ async def generate_arrangement(
     stems: list[str] | None = None,
     reference_wav: str = "",
 ) -> dict[str, Any]:
-    """Generate stems offline, then import them into one undoable arrangement."""
+    """Generate stems offline, then import them into one undoable arrangement.
+
+    Params:
+      prompt: Text prompt for the arrangement.
+      output_path: Output directory; "" (default) = a new timestamped directory under GeneratedStems, so two runs never share (and clobber) one directory.
+      key: Key name (default "Am").
+      bpm: BPM (default 124.0).
+      style: Arrangement style (default "trap").
+      stems: Stem names to generate, default ["drums", "bass", "lead", "pad"].
+      reference_wav: Reference WAV; "" (default) = none. When given, key/BPM are taken from it.
+
+    Side effects: writes the stems into output_path, then imports them in
+    one undo transaction. If the import fails after generation, the tool
+    returns a structured partial result carrying the generated stems.
+    """
     from ai_audio_worker import generate_arrangement as _generate
 
     if not output_path:
@@ -2284,14 +2681,25 @@ async def generate_arrangement(
 @mcp.tool()
 @require_scope
 async def forge_ui_sound_bank(seed: int = 42) -> dict[str, Any]:
-    """Re-render the seven deterministic UI touch sounds at a given seed."""
+    """Re-render the seven deterministic UI touch sounds at a given seed.
+
+    Params:
+      seed: Random seed, floored at 0 (default 42).
+
+    Side effect: re-renders (overwrites) the seven UI touch sounds.
+    """
     return await send_daw_rpc("sfx.render_ui_bank", {"seed": max(0, int(seed))})
 
 
 @mcp.tool()
 @require_scope
 async def set_ui_sounds(enabled: bool = True, volume_db: float = -18.0) -> dict[str, Any]:
-    """Enable/mute UI touch sounds and set their volume (app-level setting)."""
+    """Enable/mute UI touch sounds and set their volume (app-level setting).
+
+    Params:
+      enabled: Enable UI touch sounds (default True).
+      volume_db: Volume in dB, silently clamped to -60..0 (default -18.0).
+    """
     return await send_daw_rpc("sfx.set_ui_sounds", {
         "enabled": bool(enabled),
         "volume_db": min(0.0, max(-60.0, float(volume_db))),
@@ -2312,7 +2720,18 @@ async def configure_ai_brain(
 ) -> dict[str, Any]:
     """Persist non-secret AI brain settings (config is jailed, base_url is SSRF-checked).
 
-    API keys are NEVER accepted or stored here (Q-08): set OPENROUTER_API_KEY,
+    Params:
+      routing_mode: "hybrid" (default) | "local_only" | "cloud_primary"; anything else raises ValueError when the config is saved.
+      provider: "openrouter" (default) | "ollama" | "opencode" | "custom"; anything else raises ValueError when the config is saved.
+      base_url: Custom base URL; SSRF-checked, private-IP URLs are refused.
+      model: Model name override (None = provider default).
+      uvr5_models_dir: Directory to search for UVR5 models.
+      config_path: Config file path; jailed — a path outside the allowed config location raises ValueError.
+      uvr5_default_model: Default UVR5 model name for separations.
+      uvr5_ensembles: Dict of saved ensembles ({name: model list or per-stem dict}).
+
+    Side effect: persists the settings to the config file. API keys are
+    NEVER accepted or stored here (Q-08): set OPENROUTER_API_KEY,
     OPENCODE_API_KEY, or TCS_CUSTOM_LLM_API_KEY in the MCP server environment.
     DECISION NEEDED (Q-08, Glenn's call): env-var-only is the safest default;
     the alternative is the OS keyring — see llm_router.py module docstring.
@@ -2348,7 +2767,11 @@ async def configure_ai_brain(
 @mcp.tool()
 @require_scope
 async def list_uvr5_models(uvr5_models_dir: str | None = None) -> dict[str, Any]:
-    """Discover locally installed UVR5 / audio-separator models (no downloads)."""
+    """Discover locally installed UVR5 / audio-separator models (no downloads).
+
+    Params:
+      uvr5_models_dir: Directory to search (None = configured/standard location).
+    """
     from ai_audio_worker import discover_uvr5_models
 
     return await run_worker(discover_uvr5_models, uvr5_models_dir)
@@ -2362,6 +2785,11 @@ async def save_uvr5_ensemble(
     config_path: str | None = None,
 ) -> dict[str, Any]:
     """Save a named UVR5 ensemble (model list or per-stem dict) in AI brain config.
+
+    Params:
+      name: Ensemble name (required, non-empty).
+      models: List of model names, or a per-stem dict {stem: [model names]} with canonical stem keys (vocals, drums, bass, other, guitar, piano, instrumental).
+      config_path: Config file path; jailed — a path outside the allowed config location raises ValueError.
 
     The ensemble only ever runs models already installed locally — it is
     resolved against discovery at separation time, so saving a name for a
@@ -2399,7 +2827,11 @@ async def save_uvr5_ensemble(
 @mcp.tool()
 @require_scope
 async def list_uvr5_ensembles(config_path: str | None = None) -> dict[str, Any]:
-    """List saved UVR5 ensembles from AI brain config (no downloads)."""
+    """List saved UVR5 ensembles from AI brain config (no downloads).
+
+    Params:
+      config_path: Config file path; jailed — a path outside the allowed config location raises ValueError.
+    """
     from llm_router import load_config
 
     try:
@@ -2445,7 +2877,25 @@ async def generate_magenta_melody(
     steps_per_iteration: int = 1,
     qpm: float | None = None,
 ) -> dict[str, Any]:
-    """Generate monophonic melodies with Melody RNN from a local checkpoint or .mag bundle (offline, MIDI out)."""
+    """Generate monophonic melodies with Melody RNN from a local checkpoint or .mag bundle (offline, MIDI out).
+
+    Params:
+      checkpoint_file: Local checkpoint file; one of checkpoint_file / bundle_file is required (the worker refuses a missing checkpoint).
+      bundle_file: Local .mag bundle file; one of checkpoint_file / bundle_file is required.
+      config: Melody RNN config ID (None = worker default; see list_magenta_models for the available IDs).
+      primer_melody: Primer melody as a list of MIDI pitches (None = worker default).
+      primer_midi: Primer MIDI file (None = no primer MIDI).
+      num_steps: Steps to generate (default 128).
+      num_outputs: Melodies to generate (default 1).
+      temperature: Sampling temperature (default 1.0).
+      beam_size: Beam size (default 1).
+      branch_factor: Branch factor (default 1).
+      steps_per_iteration: Steps per iteration (default 1).
+      qpm: Quarters per minute (None = worker default).
+
+    Side effect: writes MIDI into a new timestamped directory under
+    GeneratedStems (magenta-melody_<ms>). Worker budget is 600 s.
+    """
     out_dir = get_generated_stems_dir() / f"magenta-melody_{int(time.time() * 1000)}"
     async with concurrency_slot("stem-gen"):
         return await run_worker(
@@ -2483,7 +2933,25 @@ async def generate_magenta_drums(
     steps_per_iteration: int = 1,
     qpm: float | None = None,
 ) -> dict[str, Any]:
-    """Generate drum tracks with Drums RNN from a local checkpoint or .mag bundle (offline, MIDI out)."""
+    """Generate drum tracks with Drums RNN from a local checkpoint or .mag bundle (offline, MIDI out).
+
+    Params:
+      checkpoint_file: Local checkpoint file; one of checkpoint_file / bundle_file is required (the worker refuses a missing checkpoint).
+      bundle_file: Local .mag bundle file; one of checkpoint_file / bundle_file is required.
+      config: Drums RNN config ID (None = worker default; see list_magenta_models for the available IDs).
+      primer_drums: Primer drum pattern (None = worker default).
+      primer_midi: Primer MIDI file (None = no primer MIDI).
+      num_steps: Steps to generate (default 128).
+      num_outputs: Drum tracks to generate (default 1).
+      temperature: Sampling temperature (default 1.0).
+      beam_size: Beam size (default 1).
+      branch_factor: Branch factor (default 1).
+      steps_per_iteration: Steps per iteration (default 1).
+      qpm: Quarters per minute (None = worker default).
+
+    Side effect: writes MIDI into a new timestamped directory under
+    GeneratedStems (magenta-drums_<ms>). Worker budget is 600 s.
+    """
     out_dir = get_generated_stems_dir() / f"magenta-drums_{int(time.time() * 1000)}"
     async with concurrency_slot("stem-gen"):
         return await run_worker(
@@ -2523,7 +2991,27 @@ async def generate_magenta_performance(
     controls: dict[str, str] | None = None,
     disable_conditioning: str | None = None,
 ) -> dict[str, Any]:
-    """Generate expressive performances with Performance RNN from a local checkpoint or .mag bundle (offline, MIDI out)."""
+    """Generate expressive performances with Performance RNN from a local checkpoint or .mag bundle (offline, MIDI out).
+
+    Params:
+      checkpoint_file: Local checkpoint file; one of checkpoint_file / bundle_file is required (the worker refuses a missing checkpoint).
+      bundle_file: Local .mag bundle file; one of checkpoint_file / bundle_file is required.
+      config: Performance RNN config ID (None = worker default; see list_magenta_models for the available IDs).
+      primer_pitches: Primer pitches as a list of MIDI pitches (None = worker default).
+      primer_melody: Primer melody as a list of MIDI pitches (None = worker default).
+      primer_midi: Primer MIDI file (None = no primer MIDI).
+      num_steps: Steps to generate (default 3000).
+      num_outputs: Performances to generate (default 1).
+      temperature: Sampling temperature (default 1.0).
+      beam_size: Beam size (default 1).
+      branch_factor: Branch factor (default 1).
+      steps_per_iteration: Steps per iteration (default 1).
+      controls: Conditioning controls dict (None = worker default).
+      disable_conditioning: Which conditioning to disable (None = worker default).
+
+    Side effect: writes MIDI into a new timestamped directory under
+    GeneratedStems (magenta-performance_<ms>). Worker budget is 600 s.
+    """
     out_dir = get_generated_stems_dir() / f"magenta-performance_{int(time.time() * 1000)}"
     async with concurrency_slot("stem-gen"):
         return await run_worker(
@@ -2559,7 +3047,21 @@ async def generate_magenta_music_vae(
     temperature: float = 0.5,
     length: int | None = None,
 ) -> dict[str, Any]:
-    """Sample or interpolate with MusicVAE from a local checkpoint (offline, MIDI out)."""
+    """Sample or interpolate with MusicVAE from a local checkpoint (offline, MIDI out).
+
+    Params:
+      checkpoint_file: Local checkpoint file (the worker refuses a missing checkpoint).
+      config: MusicVAE config ID (None = worker default; see list_magenta_models for the available IDs).
+      mode: "sample" (default) | "interpolate".
+      input_midi_1: First input MIDI file for interpolation (None = not used).
+      input_midi_2: Second input MIDI file for interpolation (None = not used).
+      num_outputs: Samples to generate (default 1).
+      temperature: Sampling temperature (default 0.5).
+      length: Output length (None = worker default).
+
+    Side effect: writes MIDI into a new timestamped directory under
+    GeneratedStems (magenta-music-vae_<ms>). Worker budget is 600 s.
+    """
     out_dir = get_generated_stems_dir() / f"magenta-music-vae_{int(time.time() * 1000)}"
     async with concurrency_slot("stem-gen"):
         return await run_worker(
@@ -2593,6 +3095,19 @@ async def deconstruct_song_to_midi(
     secondary_model: str | None = None,
 ) -> dict[str, Any]:
     """Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips.
+
+    Params:
+      input_wav: WAV file to deconstruct. Inputs over the shared 10 min / 500 MB cap are refused (provisional cap, Glenn's call).
+      target_stems: Stem names to target, default ("vocals", "guitar", "bass", "drums", "piano"); accepted for compatibility — the handler has no filter, so it does not narrow the import.
+      import_audio_stems: True (default) imports the separated stems into the DAW.
+      transcribe_stems: Stem names to transcribe, default ("guitar", "bass", "vocals", "piano").
+      polyphonic: True (default) = polyphonic transcription per stem.
+      backend: Same five stem backends as separate_audio_stems: "auto" (default) | "demucs" | "offline" | "fallback" | "uvr5".
+      uvr5_models_dir: Directory to search for UVR5 models (None = configured/standard location).
+      model_name: UVR5 model to use; None (default) uses the configured default, else the first discovered model.
+      model_params: Per-architecture tuning dict (same keys as separate_audio_stems); unknown keys raise ValueError.
+      ensemble: Saved ensemble name, or a list of model names / per-stem dict of model names; resolved against locally installed models only.
+      secondary_model: Model name for the secondary separation pass; unknown names raise ValueError.
 
     Piano joins the default target/transcribe stems (Phase A): a 6-stem
     model (htdemucs_6s) produces guitar + piano stems alongside the usual
@@ -2742,12 +3257,13 @@ async def ask_hybrid_brain(
 ) -> dict[str, Any]:
     """Route a heavy/fast reasoning task through the hybrid local/cloud router.
 
-    ``task_tier`` defaults to "auto" (the router picks fast vs heavy from
-    the prompt's hints); "fast" routes local-first, "heavy" routes
-    cloud-first under hybrid routing (a paid call). Anything else raises
-    ValueError instead of silently degrading to auto. Returned ``text`` is
-    capped at 8000 chars: over-long text is truncated, and the result then
-    carries "truncated": true and "text_char_limit": 8000.
+    Params:
+      prompt: Task prompt.
+      task_tier: "auto" (default; the router picks fast vs heavy from the prompt's hints) | "fast" (local-first) | "heavy" (cloud-first under hybrid routing — a paid call); anything else raises ValueError instead of silently degrading to auto.
+      config_path: Config file path; jailed — a path outside the allowed config location raises ValueError.
+
+    Returned ``text`` is capped at 8000 chars: over-long text is truncated,
+    and the result then carries "truncated": true and "text_char_limit": 8000.
     """
     from llm_router import route_chat
 
@@ -2784,7 +3300,13 @@ async def solve_guitar_tab(
     clip_index: int = 0,
     tuning: str = "Standard E",
 ) -> dict[str, Any]:
-    """Solve a MIDI clip into six-string tablature with ASCII rendering."""
+    """Solve a MIDI clip into six-string tablature with ASCII rendering.
+
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      clip_index: Clip index (default 0, floored at 0).
+      tuning: Tuning name (default "Standard E").
+    """
     return await send_daw_rpc("guitar.solve_tab", {
         "track_index": max(0, int(track_index)),
         "clip_index": max(0, int(clip_index)),
@@ -2800,9 +3322,9 @@ async def build_guitar_pedalboard(
 ) -> dict[str, Any]:
     """Insert an ordered native guitar pedal chain in one undo transaction.
 
-    ``preset`` must be "vintage_crunch", "clean_ambient", "metal_high_gain",
-    or "full_board" (all five pedals); anything else raises ValueError here,
-    before any RPC is sent.
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      preset: "vintage_crunch" (default) | "clean_ambient" | "metal_high_gain" | "full_board" (all five pedals); anything else raises ValueError here, before any RPC is sent.
     """
     if preset not in ("metal_high_gain", "clean_ambient", "vintage_crunch", "full_board"):
         raise ValueError(f"Unknown pedalboard preset: {preset!r}")
@@ -2818,7 +3340,17 @@ async def reverse_engineer_fx_chain(
     source_file_path: str | None = None,
     clip_index: int = 0,
 ) -> dict[str, Any]:
-    """Analyze a clip or stem WAV's acoustic FX signature and replicate it with native plugins."""
+    """Analyze a clip or stem WAV's acoustic FX signature and replicate it with native plugins.
+
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      source_file_path: WAV to analyze; None (default) = the selected clip.
+      clip_index: Clip index (default 0, floored at 0).
+
+    If replication fails after a successful analysis, the tool returns the
+    fingerprint + plan in a structured partial result instead of losing the
+    analysis to a bare raise.
+    """
     from riff_remixer import build_fx_replication_plan
 
     analyze_params: dict[str, Any] = {
@@ -2862,7 +3394,14 @@ async def remix_from_snatched_riff(
     bars: int = 16,
     seed: int = 77,
 ) -> dict[str, Any]:
-    """Identify key & BPM from a snatched riff WAV and generate a full remix arrangement."""
+    """Identify key & BPM from a snatched riff WAV and generate a full remix arrangement.
+
+    Params:
+      source_wav: Riff WAV to identify.
+      target_genre: Genre name for the remix (default "synthwave_80s").
+      bars: Bar count (default 16).
+      seed: Random seed (default 77).
+    """
     from audio_identify_worker import identify_clip
     from riff_remixer import plan_riff_remix
 
@@ -2895,8 +3434,13 @@ async def render_mix_cd_blend(
 ) -> dict[str, Any]:
     """Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV.
 
-    ``tracks`` is a list of MixCdTrack (file_path plus the bpm / key /
-    is_major the handler reads for beat matching and harmonic ordering).
+    Params:
+      tracks: List of MixCdTrack (file_path plus the bpm / key / is_major the handler reads for beat matching and harmonic ordering).
+      output_path: Target file path.
+      crossfade_sec: Crossfade in seconds, silently clamped to 0.2..16 (default 4.0).
+      harmonic_reorder: Reorder the tracks harmonically (default True).
+
+    The target file is overwritten by the render.
     """
     return await send_daw_rpc("mixcd.render_blend", {
         "tracks": _normalize_mix_cd_tracks(tracks),
@@ -2909,7 +3453,11 @@ async def render_mix_cd_blend(
 @mcp.tool()
 @require_scope
 async def get_vo_academy_quiz(question_index: int = 0) -> dict[str, Any]:
-    """Fetch a curated Voice Acting Academy quiz question (ACX specs, ADR, vocal health, 5-P)."""
+    """Fetch a curated Voice Acting Academy quiz question (ACX specs, ADR, vocal health, 5-P).
+
+    Params:
+      question_index: Question index (default 0); wraps around the question bank.
+    """
     from vo_academy_worker import get_vo_quiz
 
     return await run_worker(get_vo_quiz, question_index)
@@ -2918,7 +3466,12 @@ async def get_vo_academy_quiz(question_index: int = 0) -> dict[str, Any]:
 @mcp.tool()
 @require_scope
 async def grade_vo_academy_quiz(question_id: str, choice_index: int) -> dict[str, Any]:
-    """Grade a Voice Acting Academy quiz response and return the industry explanation."""
+    """Grade a Voice Acting Academy quiz response and return the industry explanation.
+
+    Params:
+      question_id: Quiz question ID.
+      choice_index: Index of the chosen answer.
+    """
     from vo_academy_worker import grade_vo_quiz
 
     return await run_worker(grade_vo_quiz, question_id, choice_index)
@@ -2927,7 +3480,11 @@ async def grade_vo_academy_quiz(question_id: str, choice_index: int) -> dict[str
 @mcp.tool()
 @require_scope
 async def get_vo_tryout_drill(drill_index: int = 0) -> dict[str, Any]:
-    """Fetch a daily vocal warm-up + emotional-switch cold-read drill."""
+    """Fetch a daily vocal warm-up + emotional-switch cold-read drill.
+
+    Params:
+      drill_index: Drill index (default 0); wraps around the drill bank.
+    """
     from vo_academy_worker import get_vo_tryout_drill as _drill
 
     return await run_worker(_drill, drill_index)
@@ -2949,7 +3506,13 @@ async def bounce_track_to_stem(
     output_path: str = "",
     import_track: bool = True,
 ) -> dict[str, Any]:
-    """Bounce a single track (with its FX chain) to a 24-bit WAV stem and optionally import onto a new track."""
+    """Bounce a single track (with its FX chain) to a 24-bit WAV stem and optionally import onto a new track.
+
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      output_path: Target file path; "" (default) = a server-generated file in the system temp dir. A given path is overwritten by the bounce.
+      import_track: True (default) imports the bounced stem onto a new track.
+    """
     return await send_daw_rpc("track.bounce_to_stem", {
         "track_index": max(0, int(track_index)),
         "output_path": output_path,
@@ -2968,10 +3531,12 @@ async def write_drum_step_pattern(
 ) -> dict[str, Any]:
     """Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip.
 
-    ``rows`` is a list of DrumStepRow (pitch 0-127 + exactly 16 step
-    velocities, 0 = rest, 1-127 = hit); a row without "steps", a pitch
-    outside 0-127, or a steps list that is not 16 velocities raises
-    ValueError here, before any RPC is sent.
+    Params:
+      track_index: DAW track index (default 0, floored at 0).
+      rows: List of DrumStepRow (pitch 0-127 + exactly 16 step velocities, 0 = rest, 1-127 = hit); None (default) = the built-in kick + snare pattern. A row without "steps", a pitch outside 0-127, or a steps list that is not 16 velocities raises ValueError here, before any RPC is sent.
+      bars: Bar count 1..8, silently clamped (default 1).
+      swing: Swing amount 0..0.75, silently clamped (default 0.15).
+      start_beat: Start position in beats, floored at 0 (default 0.0).
     """
     default_rows = [
         DrumStepRow(pitch=36, steps=[112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0, 112, 0, 0, 0]),
@@ -2989,7 +3554,11 @@ async def write_drum_step_pattern(
 @mcp.tool()
 @require_scope
 async def capture_retrospective_midi(track_index: int = -1) -> dict[str, Any]:
-    """Flush recently played un-recorded live MIDI notes into a new MIDI clip."""
+    """Flush recently played un-recorded live MIDI notes into a new MIDI clip.
+
+    Params:
+      track_index: DAW track index (-1 is the default).
+    """
     return await send_daw_rpc("recording.capture_retrospective", {
         "track_index": int(track_index),
     })
@@ -2998,7 +3567,11 @@ async def capture_retrospective_midi(track_index: int = -1) -> dict[str, Any]:
 @mcp.tool()
 @require_scope
 async def apply_mastering_preset(preset: str = "Streaming -14 LUFS") -> dict[str, Any]:
-    """Apply a native master bus chain preset ('Streaming -14 LUFS', 'Club Punch', or 'Warm Broadcast')."""
+    """Apply a native master bus chain preset.
+
+    Params:
+      preset: "Streaming -14 LUFS" (default) | "Club Punch" | "Warm Broadcast".
+    """
     return await send_daw_rpc("mixer.apply_mastering", {
         "preset": str(preset),
     })

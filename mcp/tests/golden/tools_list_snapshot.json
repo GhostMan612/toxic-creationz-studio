@@ -4,14 +4,14 @@
   "tools": [
     {
       "name": "get_session_state",
-      "description": "Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks.\n\nThe full dump is unbounded: it enumerates every audio track with full\nper-track detail, so a large session's state is one unbounded JSON\nobject. Pass summary_only=True for track count + track names only, with\nno per-track detail.",
+      "description": "Inspect current DAW tempo (BPM), playback state, rack count, and all audio/MIDI tracks.\n\nParams:\n  summary_only: False (default) returns the full dump; True returns track count + track names only, with no per-track detail.\n\nThe full dump is unbounded: it enumerates every audio track with full\nper-track detail, so a large session's state is one unbounded JSON\nobject. Pass summary_only=True for track count + track names only, with\nno per-track detail.",
       "parameters": [
         "summary_only"
       ]
     },
     {
       "name": "create_instrument_track",
-      "description": "Create a new track with an instrument: '4osc', 'tr808', 'sampler', 'tape', or 'none'.",
+      "description": "Create a new track with an instrument: '4osc', 'tr808', 'sampler', 'tape', or 'none'.\n\nParams:\n  name: Track name.\n  instrument: '4osc' (default) | 'tr808' | 'sampler' | 'tape' | 'none'.",
       "parameters": [
         "name",
         "instrument"
@@ -19,7 +19,7 @@
     },
     {
       "name": "write_piano_roll_notes",
-      "description": "Write MIDI notes into the piano roll of the specified track index.",
+      "description": "Write MIDI notes into the piano roll of the specified track index.\n\nParams:\n  track_index: DAW track index.\n  notes: List of MidiNote (pitch 0-127, start_beat in beats >= 0, length_beats in beats > 0, velocity 1-127, default 100).\n  clip_name: Clip name (default \"AI Pattern\").",
       "parameters": [
         "track_index",
         "notes",
@@ -28,7 +28,7 @@
     },
     {
       "name": "get_piano_roll_notes",
-      "description": "Read existing MIDI notes from a track within [start_beat, end_beat].\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"} plus the RPC's other keys. ``limit`` defaults to 50 and is\ncapped at 50 (hard ceiling); ``offset`` pages through the full set.\nThe notes are sliced Python-side after the RPC \u2014 the IPC frame still\ncarries the full array, so the 4 MiB frame cap can still fire on a huge\nrange (a handler-side cap is a follow-up, not this change).",
+      "description": "Read existing MIDI notes from a track within [start_beat, end_beat].\n\nParams:\n  track_index: DAW track index.\n  start_beat: Start of the beat range to read (default 0.0).\n  end_beat: End of the beat range to read (default 64.0).\n  limit: Page size; defaults to 50 and is capped at 50 (hard ceiling).\n  offset: Page offset into the full set (default 0).\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"} plus the RPC's other keys. ``limit`` defaults to 50 and is\ncapped at 50 (hard ceiling); ``offset`` pages through the full set.\nThe notes are sliced Python-side after the RPC \u2014 the IPC frame still\ncarries the full array, so the 4 MiB frame cap can still fire on a huge\nrange (a handler-side cap is a follow-up, not this change).",
       "parameters": [
         "track_index",
         "start_beat",
@@ -39,7 +39,7 @@
     },
     {
       "name": "set_mixer_channel",
-      "description": "Adjust mixer volume (-60 to +6 dB), pan (-1 to 1), mute, solo, record arm, or input device on a track.",
+      "description": "Adjust mixer volume (-60 to +6 dB), pan (-1 to 1), mute, solo, record arm, or input device on a track.\n\nParams:\n  track_index: DAW track index.\n  volume_db: dB, silently clamped to -60..+6; None (default) leaves the volume unchanged.\n  pan: -1..1, silently clamped; None (default) leaves the pan unchanged.\n  mute: Mute the track; None (default) leaves the setting unchanged.\n  solo: Solo the track; None (default) leaves the setting unchanged.\n  armed: Arm the track for recording; None (default) leaves the setting unchanged.\n  input_device: Input device name; None (default) leaves the input unchanged.",
       "parameters": [
         "track_index",
         "volume_db",
@@ -52,7 +52,7 @@
     },
     {
       "name": "control_transport",
-      "description": "Control DAW transport: play/stop/record, BPM, playhead seek, metronome click, count-in, and loop range.\n\n``action`` must be \"\", \"play\", \"stop\", or \"record\" \u2014 \"\" means no\ntransport action (other params only). Anything else (notably \"pause\",\nwhich the handler used to silently accept) raises ValueError here,\nbefore any RPC is sent.",
+      "description": "Control DAW transport: play/stop/record, BPM, playhead seek, metronome click, count-in, and loop range.\n\nParams:\n  action: \"\" (default; no transport action, other params only) | \"play\" | \"stop\" | \"record\"; anything else (notably \"pause\") raises ValueError here, before any RPC is sent.\n  bpm: BPM, silently clamped to 40..240.\n  beat: Playhead position in beats, floored at 0.\n  click: Metronome click on/off; None (default) leaves the setting unchanged.\n  loop: Loop on/off; None (default) leaves the setting unchanged.\n  loop_start_beat: Loop start in beats, floored at 0.\n  loop_end_beat: Loop end in beats, floored at 1.0.\n  count_in_bars: Any positive value enables one count-in bar; zero or negative disables it.",
       "parameters": [
         "action",
         "bpm",
@@ -71,7 +71,7 @@
     },
     {
       "name": "generate_bgm_arrangement",
-      "description": "Generate a multi-stem BGM arrangement with optional theory-engine controls.",
+      "description": "Generate a multi-stem BGM arrangement with optional theory-engine controls.\n\nParams:\n  genre: Genre profile name (see get_music_theory_catalog for the 14 profiles).\n  key: Key name, e.g. \"Am\" (default).\n  energy: Arrangement energy level (default 4).\n  bars: Bar count (default 8).\n  scale: Scale/mode name, lowercased when given.\n  seed: Random seed, floored at 0 when given.\n  complexity: Complexity name, lowercased when given.\n  time_signature: Time signature, e.g. \"4/4\".\n  bpm: BPM, silently clamped to 30..300 when given.",
       "parameters": [
         "genre",
         "key",
@@ -86,7 +86,7 @@
     },
     {
       "name": "process_audio_clip",
-      "description": "Apply non-destructive bounce-to-take DSP (normalize/reverse/fade_in/fade_out/silence/denoise) to a clip.\n\n``operation`` must be one of \"normalize\", \"reverse\", \"fade_in\",\n\"fade_out\", \"silence\", or \"denoise\"; anything else raises ValueError\nhere, before any RPC is sent.",
+      "description": "Apply non-destructive bounce-to-take DSP (normalize/reverse/fade_in/fade_out/silence/denoise) to a clip.\n\nParams:\n  track_index: DAW track index.\n  operation: \"normalize\" | \"reverse\" | \"fade_in\" | \"fade_out\" | \"silence\" (default) | \"denoise\"; anything else raises ValueError here, before any RPC is sent.\n  clip_index: Clip index (default 0).\n  start_norm: Start of the normalised clip range 0..1, silently clamped (default 0.0).\n  end_norm: End of the normalised clip range 0..1, silently clamped (default 1.0).",
       "parameters": [
         "track_index",
         "operation",
@@ -102,7 +102,7 @@
     },
     {
       "name": "patch_modular_rack",
-      "description": "Connect ('connect') or unplug ('disconnect') a virtual Audio/MIDI/CV cable in a modular rack (use ID 0 for Rack I/O).",
+      "description": "Connect ('connect') or unplug ('disconnect') a virtual Audio/MIDI/CV cable in a modular rack (use ID 0 for Rack I/O).\n\nParams:\n  action: \"connect\" | \"disconnect\".\n  source_id: Source node ID (0 = Rack I/O).\n  source_pin: Source pin index.\n  dest_id: Destination node ID (0 = Rack I/O).\n  dest_pin: Destination pin index.\n  rack_index: Rack index (default 0).",
       "parameters": [
         "action",
         "source_id",
@@ -114,7 +114,7 @@
     },
     {
       "name": "import_audio_stem",
-      "description": "Import an external WAV stem (e.g. from Arioso/Suno/Lyria) onto a timeline track without blocking playback.",
+      "description": "Import an external WAV stem (e.g. from Arioso/Suno/Lyria) onto a timeline track without blocking playback.\n\nParams:\n  track_index: DAW track index.\n  file_path: WAV file to import.\n  start_beat: Start position in beats, floored at 0 (default 0.0).\n  length_beats: Length in beats; 0.0 (default) omits the length (whole clip).\n  clip_name: Clip name; \"\" (default) omits it.\n  auto_tempo: Match the session tempo (default False).\n  pitch_shift: Pitch shift applied on import; 0.0 (default) = none.",
       "parameters": [
         "track_index",
         "file_path",
@@ -127,7 +127,7 @@
     },
     {
       "name": "export_master_wav",
-      "description": "Render a stereo master mixdown of the current DAW session.\n\n``format`` must be \"wav16\", \"wav24\", \"flac\", or \"ogg\" (default \"wav16\");\nanything else raises ValueError here, before any RPC is sent. The\ntarget file is overwritten by the render.",
+      "description": "Render a stereo master mixdown of the current DAW session.\n\nParams:\n  output_path: Target file path.\n  start_beat: Start of the beat range to render, floored at 0 when given (None = session default range).\n  end_beat: End of the beat range to render, floored at 0 when given (None = session default range).\n  format: \"wav16\" (default) | \"wav24\" | \"flac\" | \"ogg\"; anything else raises ValueError here, before any RPC is sent.\n\nThe target file is overwritten by the render.",
       "parameters": [
         "output_path",
         "start_beat",
@@ -137,7 +137,7 @@
     },
     {
       "name": "set_track_eq",
-      "description": "Insert or update the 3-band EQ (Low/Mid/High in dB, -18.0 to +18.0) on a DAW track.",
+      "description": "Insert or update the 3-band EQ (Low/Mid/High in dB, -18.0 to +18.0) on a DAW track.\n\nParams:\n  track_index: DAW track index.\n  low_db: Low band in dB, silently clamped to -18..+18; None (default) leaves that band unchanged.\n  mid_db: Mid band in dB, silently clamped to -18..+18; None (default) leaves that band unchanged.\n  high_db: High band in dB, silently clamped to -18..+18; None (default) leaves that band unchanged.",
       "parameters": [
         "track_index",
         "low_db",
@@ -147,7 +147,7 @@
     },
     {
       "name": "generate_ai_audio_stem",
-      "description": "Generate an AI WAV stem out-of-process and import it onto a DAW timeline track.",
+      "description": "Generate an AI WAV stem out-of-process and import it onto a DAW timeline track.\n\nParams:\n  prompt: Text prompt for the generation.\n  track_index: DAW track index to import onto (default 0).\n  start_beat: Import position in beats, floored at 0 (default 0.0).\n  duration_sec: Seconds, silently clamped to 0.5..60 by the worker (default 4.0).\n  key: Key name, e.g. \"Am\" (default).\n  bpm: BPM, silently clamped to 40..240 by the worker (default 124.0).\n  backend: \"auto\" (default; tries Arioso, then Suno, then ElevenLabs, then the deterministic synth) | \"arioso\" | \"suno\" | \"elevenlabs\" | \"fallback\" | \"offline\" (deterministic synth directly); anything else raises ValueError. Cloud backends are paid calls when their keys are configured.\n  clip_name: Clip name; \"\" (default) uses a slug of the prompt.\n  auto_tempo: Match the session tempo on import (default True).\n\nSide effects: writes a timestamped WAV under GeneratedStems and imports\nit onto the track. Identical params replay the stored result instead of\nre-generating. If the import fails after generation, the tool returns a\nstructured partial result carrying the generated path instead of raising.",
       "parameters": [
         "prompt",
         "track_index",
@@ -162,7 +162,7 @@
     },
     {
       "name": "write_track_automation",
-      "description": "Write automation curve points ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high') on a track.",
+      "description": "Write automation curve points ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high') on a track.\n\nParams:\n  track_index: DAW track index.\n  parameter: \"volume\" | \"pan\" | \"eq_low\" | \"eq_mid\" | \"eq_high\".\n  points: List of AutomationPoint (beat in beats >= 0, value in dB for volume/EQ or -1..1 for pan, curve -1..1, 0 = linear).\n  clear_existing: True (default) clears the track's existing points for this parameter first.",
       "parameters": [
         "track_index",
         "parameter",
@@ -172,7 +172,7 @@
     },
     {
       "name": "get_track_automation",
-      "description": "Read automation curve points for a track parameter ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high').\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"} plus the RPC's other keys. ``limit`` defaults to 50 and is\ncapped at 50 (hard ceiling); ``offset`` pages through the full set.",
+      "description": "Read automation curve points for a track parameter ('volume', 'pan', 'eq_low', 'eq_mid', 'eq_high').\n\nParams:\n  track_index: DAW track index.\n  parameter: \"volume\" (default) | \"pan\" | \"eq_low\" | \"eq_mid\" | \"eq_high\".\n  limit: Page size; defaults to 50 and is capped at 50 (hard ceiling).\n  offset: Page offset into the full set (default 0).\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"} plus the RPC's other keys. ``limit`` defaults to 50 and is\ncapped at 50 (hard ceiling); ``offset`` pages through the full set.",
       "parameters": [
         "track_index",
         "parameter",
@@ -182,7 +182,7 @@
     },
     {
       "name": "configure_fx_send",
-      "description": "Route a track via Aux Send to an FX Return bus hosting built-in Reverb or Delay.",
+      "description": "Route a track via Aux Send to an FX Return bus hosting built-in Reverb or Delay.\n\nParams:\n  track_index: DAW track index.\n  send_db: Send level in dB, silently clamped to -60..+6 (default -6.0).\n  bus_index: FX Return bus 0..7, silently clamped (default 0).\n  effect: \"reverb\" (default) | \"delay\", lowercased before sending.\n  wet_level: Wet level 0..1, silently clamped (default 0.35).",
       "parameters": [
         "track_index",
         "send_db",
@@ -193,7 +193,7 @@
     },
     {
       "name": "transcribe_audio_to_midi",
-      "description": "Transcribe an audio clip into an editable MIDI clip (YIN mono or polyphonic peak tracker).\n\nReturns a page of transcribed notes: {\"total_matches\", \"returned\",\n\"next_offset\", \"truncated\", \"items\"} plus the RPC's other keys\n(target_track_index, clip_name, notes_transcribed). ``limit`` defaults\nto 50 and is capped at 50 (hard ceiling); ``offset`` pages through the\nfull set.",
+      "description": "Transcribe an audio clip into an editable MIDI clip (YIN mono or polyphonic peak tracker).\n\nParams:\n  track_index: DAW track index holding the audio clip.\n  clip_index: Clip index (default 0, floored at 0).\n  target_track_index: Destination track for the MIDI clip (-1 is the default).\n  quantize_beats: Quantize grid in beats, silently clamped to 0..2 (default 0.25).\n  min_note_beats: Minimum note length in beats, silently clamped to 0.03125..2 (default 0.125).\n  polyphonic: True = polyphonic peak tracker, False (default) = YIN mono tracker.\n  max_voices: Polyphonic voice count 1..8, silently clamped (default 4).\n  limit: Page size; defaults to 50 and is capped at 50 (hard ceiling).\n  offset: Page offset into the full set (default 0).\n\nReturns a page of transcribed notes: {\"total_matches\", \"returned\",\n\"next_offset\", \"truncated\", \"items\"} plus the RPC's other keys\n(target_track_index, clip_name, notes_transcribed). ``limit`` defaults\nto 50 and is capped at 50 (hard ceiling); ``offset`` pages through the\nfull set.",
       "parameters": [
         "track_index",
         "clip_index",
@@ -208,7 +208,7 @@
     },
     {
       "name": "comp_track_takes",
-      "description": "List, select or flatten multi-take loop comps on a track.",
+      "description": "List, select or flatten multi-take loop comps on a track.\n\nParams:\n  track_index: DAW track index.\n  action: \"list\" (default) | \"select\" | \"flatten\".\n  take_index: Take to select/flatten (-1 is the default).\n  crossfade_ms: Crossfade in ms, silently clamped to 0..2000 (default 10.0).\n  start_beat: Start of the beat range (default 0.0, floored at 0).\n  end_beat: End of the beat range (default 4.0, floored at 0).\n  lane_index: Comp lane index (default 0).",
       "parameters": [
         "track_index",
         "action",
@@ -221,7 +221,7 @@
     },
     {
       "name": "set_plugin_preset",
-      "description": "List or apply a factory sound preset (e.g. 'Reese Neuro Bass', 'Supersaw Anthem Lead') on a track plugin.",
+      "description": "List or apply a factory sound preset (e.g. 'Reese Neuro Bass', 'Supersaw Anthem Lead') on a track plugin.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  preset_name: Factory preset name; \"\" (default) lists the presets instead of applying one.\n  plugin_index: Plugin index (default 0, floored at 0).",
       "parameters": [
         "track_index",
         "preset_name",
@@ -230,7 +230,7 @@
     },
     {
       "name": "add_rack_machine",
-      "description": "Insert a synth, sampler, effect, or CV utility ('4osc', 'sampler', 'compressor', 'chorus', 'phaser', 'lowpass', 'pitchshift', 'reverb', 'delay', 'eq', 'cv_lfo', 'cv_wobble', 'cv_splitter', 'cv_envelope', 'cv_step', 'vocal_strip') into a modular rack.",
+      "description": "Insert a synth, sampler, effect, or CV utility into a modular rack.\n\nParams:\n  machine_type: '4osc' (default) | 'sampler' | 'compressor' | 'chorus' | 'phaser' | 'lowpass' | 'pitchshift' | 'reverb' | 'delay' | 'eq' | 'cv_lfo' | 'cv_wobble' | 'cv_splitter' | 'cv_envelope' | 'cv_step' | 'vocal_strip', lowercased before sending.\n  rack_index: Rack index (default 0, floored at 0).",
       "parameters": [
         "machine_type",
         "rack_index"
@@ -238,7 +238,7 @@
     },
     {
       "name": "add_rack_module",
-      "description": "Insert a CV or hardware module into a modular rack.\n\nmodule_type: 'cv_lfo', 'cv_filter', 'cv_splitter', 'cv_envelope', 'cv_step',\n'vocal_strip', 'tr808', 'sampler', 'tape', or '4osc'. x/y are normalised 0..1 rack positions.",
+      "description": "Insert a CV or hardware module into a modular rack.\n\nParams:\n  module_type: 'cv_lfo' (default) | 'cv_filter' | 'cv_splitter' | 'cv_envelope' | 'cv_step' | 'vocal_strip' | 'tr808' | 'sampler' | 'tape' | '4osc', lowercased before sending.\n  rack_index: Rack index (default 0, floored at 0).\n  x: Normalised horizontal rack position 0..1 (default 0.25).\n  y: Normalised vertical rack position 0..1 (default 0.5).",
       "parameters": [
         "module_type",
         "rack_index",
@@ -248,7 +248,7 @@
     },
     {
       "name": "generate_chord_progression",
-      "description": "Generate a Roman-numeral voice-led chord progression on a MIDI/instrument track.",
+      "description": "Generate a Roman-numeral voice-led chord progression on a MIDI/instrument track.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  key: Key name (default \"C\").\n  scale: Scale/mode name, lowercased (default \"minor\").\n  progression: List of Roman-numeral chords, default [\"i\", \"VI\", \"III\", \"VII\"].\n  start_beat: Start position in beats, floored at 0 (default 0.0).\n  beats_per_chord: Beats per chord, silently clamped to 0.25..32 (default 4.0).\n  octave: Octave 1..7, silently clamped (default 4).\n  velocity: Note velocity 1..127, silently clamped (default 96).\n  voice_lead: Voice-lead the chords (default True).\n  seed: Random seed, floored at 0 when given.\n  bars: Bar count 8..64, silently clamped when given.\n  complexity: Complexity name, lowercased when given.\n  time_signature: Time signature, e.g. \"4/4\".",
       "parameters": [
         "track_index",
         "key",
@@ -267,7 +267,7 @@
     },
     {
       "name": "quantize_track_to_scale",
-      "description": "Snap MIDI notes on a track into a musical scale and/or beat grid.",
+      "description": "Snap MIDI notes on a track into a musical scale and/or beat grid.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  key: Key name (default \"C\").\n  scale: Scale/mode name, lowercased (default \"minor\").\n  grid_beats: Beat grid, silently clamped to 0.03125..4.0 (default 0.25).\n  snap_pitch: Snap pitches to the scale (default True).\n  snap_timing: Snap timings to the grid (default True).",
       "parameters": [
         "track_index",
         "key",
@@ -279,7 +279,7 @@
     },
     {
       "name": "auto_balance_mix_lufs",
-      "description": "Gain-balance non-muted mixer tracks toward a target LUFS loudness with headroom clamping.",
+      "description": "Gain-balance non-muted mixer tracks toward a target LUFS loudness with headroom clamping.\n\nParams:\n  target_lufs: Target loudness in LUFS, silently clamped to -40..-3 (default -14.0).\n  max_gain_db: Maximum per-track gain in dB, silently clamped to -60..+6 (default 6.0).\n  min_gain_db: Minimum per-track gain in dB, silently clamped to -60..+6 and to <= max_gain_db (default -18.0).\n  headroom_db: Headroom in dB, silently clamped to -12..0 (default -1.0).",
       "parameters": [
         "target_lufs",
         "max_gain_db",
@@ -289,7 +289,7 @@
     },
     {
       "name": "duplicate_arrangement_section",
-      "description": "Duplicate MIDI and audio clip sections in [start_beat, end_beat) to dest_beat.",
+      "description": "Duplicate MIDI and audio clip sections in [start_beat, end_beat) to dest_beat.\n\nParams:\n  start_beat: Start of the section to duplicate, in beats, floored at 0.\n  end_beat: End of the section to duplicate, in beats, floored at 0.\n  dest_beat: Destination beat to duplicate to, floored at 0.\n  track_indices: Track indices to duplicate; None (default) sends no track filter.\n  mute_drums: Mute the drums in the duplicate (default False).",
       "parameters": [
         "start_beat",
         "end_beat",
@@ -300,7 +300,7 @@
     },
     {
       "name": "separate_audio_stems",
-      "description": "Separate an audio WAV into stems via UVR5 / Demucs / offline splitter and optionally import into tracks.\n\nSingle-model default: pass model_name, or set a configured default\nwith configure_ai_brain(uvr5_default_model=...). Ensemble runs\nseveral local models and averages each stem (CPU-only, so ensemble is\nopt-in and slow \u2014 see the UVR5 Phase A notes in SHARED_BRIEF.md).",
+      "description": "Separate an audio WAV into stems and optionally import them into tracks.\n\nParams:\n  input_wav: WAV file to separate. Inputs over the shared 10 min / 500 MB cap are refused (provisional cap, Glenn's call).\n  import_to_daw: True (default) creates one track per stem and imports it.\n  start_beat: Import position in beats, floored at 0 (default 0.0).\n  backend: \"auto\" (default; UVR5 when a model is installed, else Demucs, else the offline splitter) | \"demucs\" | \"offline\" | \"fallback\" (both \"offline\" and \"fallback\" run the offline splitter directly) | \"uvr5\"; anything else raises ValueError.\n  model_name: UVR5 model to use; None (default) uses the configured default, else the first discovered model.\n  model_params: Per-architecture tuning dict (segment_size, overlap, aggression, pitch_shift, sample_rate, output_single_stem, ...); unknown keys raise ValueError.\n  ensemble: Saved ensemble name, or a list of model names / per-stem dict of model names; resolved against locally installed models only, never downloaded.\n  secondary_model: Model name for the secondary separation pass; unknown names raise ValueError.\n  uvr5_models_dir: Directory to search for UVR5 models (None = configured/standard location).\n\nSide effects: writes a timestamped directory under SeparatedStems. A\nmid-chain failure returns a structured partial result naming what landed\ninstead of raising after side effects.",
       "parameters": [
         "input_wav",
         "import_to_daw",
@@ -315,7 +315,7 @@
     },
     {
       "name": "separate_audio_stems_batch",
-      "description": "Separate several WAVs in one call, one subdir + track set per file.\n\nPer-file failures are recorded and the batch continues; a set stop\ncancels the batch between files. Same model/ensemble options as\nseparate_audio_stems, applied to every file.",
+      "description": "Separate several WAVs in one call, one subdir + track set per file.\n\nParams:\n  input_wavs: List of WAV files to separate.\n  import_to_daw: True (default) creates one track set per file and imports it.\n  start_beat: Import position in beats, floored at 0 (default 0.0).\n  backend: Same five stem backends as separate_audio_stems: \"auto\" (default) | \"demucs\" | \"offline\" | \"fallback\" | \"uvr5\".\n  model_name: Same as separate_audio_stems, applied to every file.\n  model_params: Same as separate_audio_stems, applied to every file.\n  ensemble: Same as separate_audio_stems, applied to every file.\n  secondary_model: Same as separate_audio_stems, applied to every file.\n  uvr5_models_dir: Same as separate_audio_stems, applied to every file.\n\nPer-file failures are recorded and the batch continues; a set stop\ncancels the batch between files.",
       "parameters": [
         "input_wavs",
         "import_to_daw",
@@ -330,7 +330,7 @@
     },
     {
       "name": "analyze_vo_specs",
-      "description": "Analyze a WAV (or the selected audio clip) against ACX or audition loudness specs.",
+      "description": "Analyze a WAV (or the selected audio clip) against ACX or audition loudness specs.\n\nParams:\n  file_path: WAV file to analyze; \"\" (default) analyses the selected clip instead.\n  track_index: Track holding the selected clip (default 0, floored at 0).\n  clip_index: Selected clip index (default 0, floored at 0).\n  profile: \"acx\" (default) | \"audition\"; anything else silently falls back to \"acx\".",
       "parameters": [
         "file_path",
         "track_index",
@@ -340,7 +340,7 @@
     },
     {
       "name": "export_abc_audition",
-      "description": "Concatenate A/B/C slate takes with clean gaps into a submission-ready WAV.",
+      "description": "Concatenate A/B/C slate takes with clean gaps into a submission-ready WAV.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  take_indices: Take indices to concatenate, default [0, 1, 2].\n  gap_seconds: Gap between takes in seconds, silently clamped to 0..10 (default 1.5).\n  mono: True (default) renders mono, False renders stereo.\n  output_path: Target file path.\n\nThe target file is overwritten by the render.",
       "parameters": [
         "track_index",
         "take_indices",
@@ -351,7 +351,7 @@
     },
     {
       "name": "punch_and_roll_splice",
-      "description": "Stitch the pre-punch portion of a prior WAV into the new take with an equal-power crossfade.",
+      "description": "Stitch the pre-punch portion of a prior WAV into the new take with an equal-power crossfade.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  prior_wav: WAV holding the pre-punch portion.\n  new_take_wav: WAV holding the new take.\n  punch_seconds: Punch point in seconds, floored at 0 (default 0.0).\n  crossfade_ms: Crossfade in ms, silently clamped to 5..100 (default 15.0).\n  output_path: Target file path; the file is overwritten by the render.",
       "parameters": [
         "track_index",
         "prior_wav",
@@ -363,7 +363,7 @@
     },
     {
       "name": "load_vo_script",
-      "description": "Load original script copy into the VO booth teleprompter and Edit state.",
+      "description": "Load original script copy into the VO booth teleprompter and Edit state.\n\nParams:\n  text: Script copy to load.\n  title: Script title (default \"VO Script\").\n  wpm: Words per minute, silently clamped to 80..220 (default 140).\n  adr_enabled: Enable ADR line timing (default False).\n  adr_line_sec: ADR line length in seconds, silently clamped to 1..15 (default 4.0).",
       "parameters": [
         "text",
         "title",
@@ -379,7 +379,7 @@
     },
     {
       "name": "generate_vo_practice_script",
-      "description": "Generate copyright-free audition copy with 5-P direction and ADR windows.",
+      "description": "Generate copyright-free audition copy with 5-P direction and ADR windows.\n\nParams:\n  genre: \"anime\" (default) | \"cartoon\" | \"commercial\" | \"villain\" | \"game_barks\" | \"audiobook\"; anything else silently falls back to \"anime\".\n  emotion: Feeling word, lowercased (default \"determined\").\n  duration_sec: Script length in seconds, silently clamped to 5..120 (default 15.0).\n  load_into_booth: True (default) loads the script into the teleprompter; False returns it only.",
       "parameters": [
         "genre",
         "emotion",
@@ -389,7 +389,7 @@
     },
     {
       "name": "build_vo_demo_reel_layout",
-      "description": "Wire a vocal booth strip on the voice track and a sidechain ducked music bed.",
+      "description": "Wire a vocal booth strip on the voice track and a sidechain ducked music bed.\n\nParams:\n  voice_track_index: Voice track index (default 0, floored at 0).\n  bed_track_index: Music-bed track index; None (default) = no bed.\n  duck_threshold_db: Ducking threshold in dB, silently clamped to -60..0 (default -20.0).\n  duck_ratio: Ducking ratio, silently clamped to 1..20 (default 6.0).",
       "parameters": [
         "voice_track_index",
         "bed_track_index",
@@ -399,7 +399,7 @@
     },
     {
       "name": "forge_game_sfx_batch",
-      "description": "Forge seeded, non-repetitive procedural game SFX takes into a WAV batch.",
+      "description": "Forge seeded, non-repetitive procedural game SFX takes into a WAV batch.\n\nParams:\n  category: SFX category name, lowercased (default \"gunshot_tactical\").\n  count: Take count 1..16, silently clamped (default 6).\n  seed: Random seed, floored at 0 (default 42).\n  output_path: Output directory (\"\" = default location).\n  prefix: Filename prefix (\"\" = default).\n  duration_sec: Take length in seconds, silently clamped to 0.05..10 (default 0.5).\n  peak_db: Peak level in dB, silently clamped to -60..0 (default -1.0).\n  import_first_to_track: Track index to import the first take onto; -1 (default) = no import.",
       "parameters": [
         "category",
         "count",
@@ -413,7 +413,7 @@
     },
     {
       "name": "export_seamless_game_loop",
-      "description": "Render a beat range with tail-wrapped, click-free looping and BS.1770 normalization.",
+      "description": "Render a beat range with tail-wrapped, click-free looping and BS.1770 normalization.\n\nParams:\n  start_beat: Start of the beat range to render (default 0.0).\n  end_beat: End of the beat range to render (default 8.0).\n  output_path: Target file path.\n  tail_seconds: Loop tail in seconds, silently clamped to 0.1..5 (default 2.0).\n  target_lufs: Target loudness in LUFS, silently clamped to -40..-3 (default -14.0).\n\nThe target file is overwritten by the render.",
       "parameters": [
         "start_beat",
         "end_beat",
@@ -424,7 +424,7 @@
     },
     {
       "name": "export_adaptive_bgm_stems",
-      "description": "Export phase-locked adaptive intensity BGM stems for Godot 4 crossfades.\n\n``layers`` is a list of BgmLayer (name + track_indices); omit it for the\ndefault calm/combat layers. Each layer name becomes a stem file-name\nfragment, so it must be a plain file name.",
+      "description": "Export phase-locked adaptive intensity BGM stems for Godot 4 crossfades.\n\nParams:\n  start_beat: Start of the beat range to export (default 0.0).\n  end_beat: End of the beat range to export (default 8.0).\n  output_path: Output directory for the stem files.\n  layers: List of BgmLayer (name + track_indices); omit it for the default calm/combat layers. Each layer name becomes a stem file-name fragment, so it must be a plain file name.\n  target_lufs: Target loudness in LUFS, silently clamped to -40..-3 (default -14.0).\n\nStem files in the output directory are overwritten by the export.",
       "parameters": [
         "start_beat",
         "end_beat",
@@ -435,7 +435,7 @@
     },
     {
       "name": "process_vox_barks",
-      "description": "Trim, fade and normalize VOX bark WAVs to a -16 LUFS game-ready batch.",
+      "description": "Trim, fade and normalize VOX bark WAVs to a -16 LUFS game-ready batch.\n\nParams:\n  input_files: List of WAV files to process.\n  output_path: Output directory (\"\" = default location).\n  prefix: Filename prefix (default \"actor_bark\").\n  target_lufs: Target loudness in LUFS, silently clamped to -60..0 (default -16.0).\n\nBatch files written to the output directory overwrite same-named files.",
       "parameters": [
         "input_files",
         "output_path",
@@ -445,7 +445,7 @@
     },
     {
       "name": "export_godot_audio_pack",
-      "description": "Build a Godot 4 / asset-vault pack with audio_manifest.json.",
+      "description": "Build a Godot 4 / asset-vault pack with audio_manifest.json.\n\nParams:\n  output_path: Output directory for the pack.\n  include_manifest: True (default) writes audio_manifest.json into the pack.\n  bpm: Pack tempo in BPM (default 120.0).\n\nPack files in the output directory are overwritten by the export.",
       "parameters": [
         "output_path",
         "include_manifest",
@@ -459,7 +459,7 @@
     },
     {
       "name": "generate_song_arrangement",
-      "description": "Generate a seeded multi-section Drums/Bass/Chords/Lead(+Counter) song arrangement.",
+      "description": "Generate a seeded multi-section Drums/Bass/Chords/Lead(+Counter) song arrangement.\n\nParams:\n  genre: Genre profile name (default \"ambient_cinematic\"; see get_music_theory_catalog for the profiles).\n  key: Key name (default \"C\").\n  scale: Scale/mode name, lowercased (\"\" is the default).\n  bars: Bar count 8..64, silently clamped (default 16).\n  bpm: BPM, silently clamped to 0..300 (default 0.0).\n  seed: Random seed, floored at 0 (default 42).\n  complexity: Complexity name, lowercased (default \"standard\").\n  include_counter_melody: Include a counter-melody (default True).",
       "parameters": [
         "genre",
         "key",
@@ -473,7 +473,7 @@
     },
     {
       "name": "set_rpg_scene",
-      "description": "Crossfade the live RPG soundboard ambience and set encounter mood.\n\n``ambient_level`` / ``sfx_level`` (0..1) are optional: when given they\nare applied, when omitted they are NOT sent, so a scene change leaves\nthe user's ambient and SFX levels untouched instead of silently\nresetting them.",
+      "description": "Crossfade the live RPG soundboard ambience and set encounter mood.\n\nParams:\n  biome: Biome name, lowercased (default \"drowned_stars\"; see get_rpg_soundboard_state for the available biomes).\n  mood_intensity: Encounter mood 0..1, silently clamped (default 0.35).\n  crossfade_sec: Crossfade in seconds, silently clamped to 0.5..5 (default 2.0).\n  ambient_level: Ambience level 0..1, optional: when given it is applied, when omitted it is NOT sent, so a scene change leaves the user's ambient level untouched instead of silently resetting it.\n  sfx_level: SFX level 0..1, optional: when given it is applied, when omitted it is NOT sent, so a scene change leaves the user's SFX level untouched instead of silently resetting it.",
       "parameters": [
         "biome",
         "mood_intensity",
@@ -484,7 +484,7 @@
     },
     {
       "name": "trigger_rpg_sfx",
-      "description": "Fire a one-shot procedural tabletop SFX on the live soundboard.",
+      "description": "Fire a one-shot procedural tabletop SFX on the live soundboard.\n\nParams:\n  sfx_name: SFX name, lowercased (default \"sword_clash\"; see get_rpg_soundboard_state for the available names).\n  velocity: Hit velocity 0..1, silently clamped (default 0.9).",
       "parameters": [
         "sfx_name",
         "velocity"
@@ -497,7 +497,7 @@
     },
     {
       "name": "apply_rpg_encounter_cue",
-      "description": "Apply a tabletop encounter cue: biome, mood, SFX and GM voice atomically.",
+      "description": "Apply a tabletop encounter cue: biome, mood, SFX and GM voice atomically.\n\nParams:\n  event: \"exploration\" (default) | \"boss_reveal\" | \"cosmic_dread\" | \"roll_initiative\" | \"tavern_rest\" | \"critical_hit\" | \"spell_cast\"; each event picks a biome, mood, SFX and GM voice.\n  biome: Explicit biome override (lowercased); empty (default) lets the event choose it. An unknown biome returns -32602 from the DAW.\n  gm_voice: Explicit GM voice override (lowercased); empty (default) lets the event choose it.\n  sfx_name: Explicit SFX override (lowercased); empty (default) lets the event choose it. An unknown SFX name returns -32602 from the DAW.",
       "parameters": [
         "event",
         "biome",
@@ -507,7 +507,7 @@
     },
     {
       "name": "set_gm_voice_mode",
-      "description": "Instantly swap the GM VocalChannelPlugin preset without touching ambience.",
+      "description": "Instantly swap the GM VocalChannelPlugin preset without touching ambience.\n\nParams:\n  preset: GM VocalChannelPlugin preset name (default \"ACX Audiobook\").\n  track_index: DAW track index (-1 is the default).",
       "parameters": [
         "preset",
         "track_index"
@@ -515,7 +515,7 @@
     },
     {
       "name": "ask_ghost_tutor",
-      "description": "Ask the in-app Ghost Tutor; answers are grounded in the local knowledge bundle.",
+      "description": "Ask the in-app Ghost Tutor; answers are grounded in the local knowledge bundle.\n\nParams:\n  question: Question to ask.\n  use_llm: True (default) allows the LLM leg; False requests a bundle-only answer. NOTE: the DAW handler currently ignores this flag (C-01), so False still routes through the LLM until the handler is fixed.",
       "parameters": [
         "question",
         "use_llm"
@@ -528,14 +528,14 @@
     },
     {
       "name": "set_ghost_proactive",
-      "description": "Persist Ghost proactive mode (default off; never auto-acts).",
+      "description": "Persist Ghost proactive mode (default off; never auto-acts).\n\nParams:\n  enabled: Enable proactive Ghost mode (default False). Ghost never auto-acts.",
       "parameters": [
         "enabled"
       ]
     },
     {
       "name": "identify_audio_clip",
-      "description": "Identify instrument family, key/BPM hints and a fingerprint for a WAV clip.",
+      "description": "Identify instrument family, key/BPM hints and a fingerprint for a WAV clip.\n\nParams:\n  file_path: WAV file to identify; \"\" (default) resolves the clip from track_index instead.\n  track_index: Track holding the clip; None (default) = use file_path. Raises ValueError unless file_path or track_index is given.\n  clip_index: Clip index (default 0, floored at 0).\n  clip_name: Clip name hint (\"\" is the default).\n\nInputs over the shared 10 min / 500 MB cap are refused (provisional cap, Glenn's call).",
       "parameters": [
         "file_path",
         "track_index",
@@ -545,7 +545,7 @@
     },
     {
       "name": "enroll_voice",
-      "description": "Enroll a local-only voice print with explicit consent.",
+      "description": "Enroll a local-only voice print. Requires explicit consent.\n\nParams:\n  voice_id: Print ID, 1-64 chars of [A-Za-z0-9_-].\n  name: Display name (required, non-empty).\n  reference_wav: Reference WAV, 10-60 seconds, sample rate >= 7000 Hz, non-silent.\n  consent: MUST be True \u2014 the worker raises unless consent is True (default False, so omitting it fails the call instead of enrolling).\n  overwrite: True replaces an existing print for the same voice_id; False (default) raises if already enrolled.",
       "parameters": [
         "voice_id",
         "name",
@@ -556,7 +556,7 @@
     },
     {
       "name": "list_voices",
-      "description": "List locally enrolled voice print metadata (never raw audio).\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"}. ``limit`` defaults to 50 and is capped at 50 (hard ceiling);\n``offset`` pages through the full set.",
+      "description": "List locally enrolled voice print metadata (never raw audio).\n\nParams:\n  limit: Page size; defaults to 50 and is capped at 50 (hard ceiling).\n  offset: Page offset into the full set (default 0).\n\nReturns a page: {\"total_matches\", \"returned\", \"next_offset\", \"truncated\",\n\"items\"}. ``limit`` defaults to 50 and is capped at 50 (hard ceiling);\n``offset`` pages through the full set.",
       "parameters": [
         "limit",
         "offset"
@@ -564,7 +564,7 @@
     },
     {
       "name": "forget_voice",
-      "description": "Delete one local voice print, or all prints with delete_all=True.",
+      "description": "Delete one local voice print, or all prints with delete_all=True.\n\nParams:\n  voice_id: Print ID to delete; \"\" (default) with delete_all=False raises (voice_id or delete_all is required).\n  delete_all: True deletes EVERY voice-print directory (default False).\n\nSide effect: deletion is permanent and irreversible \u2014 the voice-print\ndirectory is removed with shutil.rmtree and there is no undo or backup.",
       "parameters": [
         "voice_id",
         "delete_all"
@@ -572,7 +572,7 @@
     },
     {
       "name": "generate_vo_line",
-      "description": "Generate a line with a local clone model and import the WAV into the DAW.",
+      "description": "Generate a line with a local clone model and import the WAV into the DAW.\n\nParams:\n  voice_id: Enrolled print ID (validated: 1-64 chars of [A-Za-z0-9_-]).\n  text: Line to speak.\n  track_index: -1 (default) = no import; >= 0 imports the WAV onto that track.\n  emotion: Speaking emotion (default \"neutral\").\n\nSide effect: writes vo_{voice_id}_{sha256(text)[:12]}.wav under\nGeneratedStems \u2014 re-generating the same line overwrites the same file.",
       "parameters": [
         "voice_id",
         "text",
@@ -582,7 +582,7 @@
     },
     {
       "name": "generate_arrangement",
-      "description": "Generate stems offline, then import them into one undoable arrangement.",
+      "description": "Generate stems offline, then import them into one undoable arrangement.\n\nParams:\n  prompt: Text prompt for the arrangement.\n  output_path: Output directory; \"\" (default) = a new timestamped directory under GeneratedStems, so two runs never share (and clobber) one directory.\n  key: Key name (default \"Am\").\n  bpm: BPM (default 124.0).\n  style: Arrangement style (default \"trap\").\n  stems: Stem names to generate, default [\"drums\", \"bass\", \"lead\", \"pad\"].\n  reference_wav: Reference WAV; \"\" (default) = none. When given, key/BPM are taken from it.\n\nSide effects: writes the stems into output_path, then imports them in\none undo transaction. If the import fails after generation, the tool\nreturns a structured partial result carrying the generated stems.",
       "parameters": [
         "prompt",
         "output_path",
@@ -595,14 +595,14 @@
     },
     {
       "name": "forge_ui_sound_bank",
-      "description": "Re-render the seven deterministic UI touch sounds at a given seed.",
+      "description": "Re-render the seven deterministic UI touch sounds at a given seed.\n\nParams:\n  seed: Random seed, floored at 0 (default 42).\n\nSide effect: re-renders (overwrites) the seven UI touch sounds.",
       "parameters": [
         "seed"
       ]
     },
     {
       "name": "set_ui_sounds",
-      "description": "Enable/mute UI touch sounds and set their volume (app-level setting).",
+      "description": "Enable/mute UI touch sounds and set their volume (app-level setting).\n\nParams:\n  enabled: Enable UI touch sounds (default True).\n  volume_db: Volume in dB, silently clamped to -60..0 (default -18.0).",
       "parameters": [
         "enabled",
         "volume_db"
@@ -610,7 +610,7 @@
     },
     {
       "name": "configure_ai_brain",
-      "description": "Persist non-secret AI brain settings (config is jailed, base_url is SSRF-checked).\n\nAPI keys are NEVER accepted or stored here (Q-08): set OPENROUTER_API_KEY,\nOPENCODE_API_KEY, or TCS_CUSTOM_LLM_API_KEY in the MCP server environment.\nDECISION NEEDED (Q-08, Glenn's call): env-var-only is the safest default;\nthe alternative is the OS keyring \u2014 see llm_router.py module docstring.",
+      "description": "Persist non-secret AI brain settings (config is jailed, base_url is SSRF-checked).\n\nParams:\n  routing_mode: \"hybrid\" (default) | \"local_only\" | \"cloud_primary\"; anything else raises ValueError when the config is saved.\n  provider: \"openrouter\" (default) | \"ollama\" | \"opencode\" | \"custom\"; anything else raises ValueError when the config is saved.\n  base_url: Custom base URL; SSRF-checked, private-IP URLs are refused.\n  model: Model name override (None = provider default).\n  uvr5_models_dir: Directory to search for UVR5 models.\n  config_path: Config file path; jailed \u2014 a path outside the allowed config location raises ValueError.\n  uvr5_default_model: Default UVR5 model name for separations.\n  uvr5_ensembles: Dict of saved ensembles ({name: model list or per-stem dict}).\n\nSide effect: persists the settings to the config file. API keys are\nNEVER accepted or stored here (Q-08): set OPENROUTER_API_KEY,\nOPENCODE_API_KEY, or TCS_CUSTOM_LLM_API_KEY in the MCP server environment.\nDECISION NEEDED (Q-08, Glenn's call): env-var-only is the safest default;\nthe alternative is the OS keyring \u2014 see llm_router.py module docstring.",
       "parameters": [
         "routing_mode",
         "provider",
@@ -624,14 +624,14 @@
     },
     {
       "name": "list_uvr5_models",
-      "description": "Discover locally installed UVR5 / audio-separator models (no downloads).",
+      "description": "Discover locally installed UVR5 / audio-separator models (no downloads).\n\nParams:\n  uvr5_models_dir: Directory to search (None = configured/standard location).",
       "parameters": [
         "uvr5_models_dir"
       ]
     },
     {
       "name": "save_uvr5_ensemble",
-      "description": "Save a named UVR5 ensemble (model list or per-stem dict) in AI brain config.\n\nThe ensemble only ever runs models already installed locally \u2014 it is\nresolved against discovery at separation time, so saving a name for a\nmodel that is not installed yet is allowed; using it then fails with\na clear \"unknown models\" error instead of downloading anything.",
+      "description": "Save a named UVR5 ensemble (model list or per-stem dict) in AI brain config.\n\nParams:\n  name: Ensemble name (required, non-empty).\n  models: List of model names, or a per-stem dict {stem: [model names]} with canonical stem keys (vocals, drums, bass, other, guitar, piano, instrumental).\n  config_path: Config file path; jailed \u2014 a path outside the allowed config location raises ValueError.\n\nThe ensemble only ever runs models already installed locally \u2014 it is\nresolved against discovery at separation time, so saving a name for a\nmodel that is not installed yet is allowed; using it then fails with\na clear \"unknown models\" error instead of downloading anything.",
       "parameters": [
         "name",
         "models",
@@ -640,7 +640,7 @@
     },
     {
       "name": "list_uvr5_ensembles",
-      "description": "List saved UVR5 ensembles from AI brain config (no downloads).",
+      "description": "List saved UVR5 ensembles from AI brain config (no downloads).\n\nParams:\n  config_path: Config file path; jailed \u2014 a path outside the allowed config location raises ValueError.",
       "parameters": [
         "config_path"
       ]
@@ -652,7 +652,7 @@
     },
     {
       "name": "generate_magenta_melody",
-      "description": "Generate monophonic melodies with Melody RNN from a local checkpoint or .mag bundle (offline, MIDI out).",
+      "description": "Generate monophonic melodies with Melody RNN from a local checkpoint or .mag bundle (offline, MIDI out).\n\nParams:\n  checkpoint_file: Local checkpoint file; one of checkpoint_file / bundle_file is required (the worker refuses a missing checkpoint).\n  bundle_file: Local .mag bundle file; one of checkpoint_file / bundle_file is required.\n  config: Melody RNN config ID (None = worker default; see list_magenta_models for the available IDs).\n  primer_melody: Primer melody as a list of MIDI pitches (None = worker default).\n  primer_midi: Primer MIDI file (None = no primer MIDI).\n  num_steps: Steps to generate (default 128).\n  num_outputs: Melodies to generate (default 1).\n  temperature: Sampling temperature (default 1.0).\n  beam_size: Beam size (default 1).\n  branch_factor: Branch factor (default 1).\n  steps_per_iteration: Steps per iteration (default 1).\n  qpm: Quarters per minute (None = worker default).\n\nSide effect: writes MIDI into a new timestamped directory under\nGeneratedStems (magenta-melody_<ms>). Worker budget is 600 s.",
       "parameters": [
         "checkpoint_file",
         "bundle_file",
@@ -670,7 +670,7 @@
     },
     {
       "name": "generate_magenta_drums",
-      "description": "Generate drum tracks with Drums RNN from a local checkpoint or .mag bundle (offline, MIDI out).",
+      "description": "Generate drum tracks with Drums RNN from a local checkpoint or .mag bundle (offline, MIDI out).\n\nParams:\n  checkpoint_file: Local checkpoint file; one of checkpoint_file / bundle_file is required (the worker refuses a missing checkpoint).\n  bundle_file: Local .mag bundle file; one of checkpoint_file / bundle_file is required.\n  config: Drums RNN config ID (None = worker default; see list_magenta_models for the available IDs).\n  primer_drums: Primer drum pattern (None = worker default).\n  primer_midi: Primer MIDI file (None = no primer MIDI).\n  num_steps: Steps to generate (default 128).\n  num_outputs: Drum tracks to generate (default 1).\n  temperature: Sampling temperature (default 1.0).\n  beam_size: Beam size (default 1).\n  branch_factor: Branch factor (default 1).\n  steps_per_iteration: Steps per iteration (default 1).\n  qpm: Quarters per minute (None = worker default).\n\nSide effect: writes MIDI into a new timestamped directory under\nGeneratedStems (magenta-drums_<ms>). Worker budget is 600 s.",
       "parameters": [
         "checkpoint_file",
         "bundle_file",
@@ -688,7 +688,7 @@
     },
     {
       "name": "generate_magenta_performance",
-      "description": "Generate expressive performances with Performance RNN from a local checkpoint or .mag bundle (offline, MIDI out).",
+      "description": "Generate expressive performances with Performance RNN from a local checkpoint or .mag bundle (offline, MIDI out).\n\nParams:\n  checkpoint_file: Local checkpoint file; one of checkpoint_file / bundle_file is required (the worker refuses a missing checkpoint).\n  bundle_file: Local .mag bundle file; one of checkpoint_file / bundle_file is required.\n  config: Performance RNN config ID (None = worker default; see list_magenta_models for the available IDs).\n  primer_pitches: Primer pitches as a list of MIDI pitches (None = worker default).\n  primer_melody: Primer melody as a list of MIDI pitches (None = worker default).\n  primer_midi: Primer MIDI file (None = no primer MIDI).\n  num_steps: Steps to generate (default 3000).\n  num_outputs: Performances to generate (default 1).\n  temperature: Sampling temperature (default 1.0).\n  beam_size: Beam size (default 1).\n  branch_factor: Branch factor (default 1).\n  steps_per_iteration: Steps per iteration (default 1).\n  controls: Conditioning controls dict (None = worker default).\n  disable_conditioning: Which conditioning to disable (None = worker default).\n\nSide effect: writes MIDI into a new timestamped directory under\nGeneratedStems (magenta-performance_<ms>). Worker budget is 600 s.",
       "parameters": [
         "checkpoint_file",
         "bundle_file",
@@ -708,7 +708,7 @@
     },
     {
       "name": "generate_magenta_music_vae",
-      "description": "Sample or interpolate with MusicVAE from a local checkpoint (offline, MIDI out).",
+      "description": "Sample or interpolate with MusicVAE from a local checkpoint (offline, MIDI out).\n\nParams:\n  checkpoint_file: Local checkpoint file (the worker refuses a missing checkpoint).\n  config: MusicVAE config ID (None = worker default; see list_magenta_models for the available IDs).\n  mode: \"sample\" (default) | \"interpolate\".\n  input_midi_1: First input MIDI file for interpolation (None = not used).\n  input_midi_2: Second input MIDI file for interpolation (None = not used).\n  num_outputs: Samples to generate (default 1).\n  temperature: Sampling temperature (default 0.5).\n  length: Output length (None = worker default).\n\nSide effect: writes MIDI into a new timestamped directory under\nGeneratedStems (magenta-music-vae_<ms>). Worker budget is 600 s.",
       "parameters": [
         "checkpoint_file",
         "config",
@@ -722,7 +722,7 @@
     },
     {
       "name": "deconstruct_song_to_midi",
-      "description": "Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips.\n\nPiano joins the default target/transcribe stems (Phase A): a 6-stem\nmodel (htdemucs_6s) produces guitar + piano stems alongside the usual\nfour, and they route through the same import + transcription path.\n\nImport (W2-15a, WO-028 contract): the ``audio.import_arrangement``\nhandler reads ONLY a ``stems`` array of\n``{\"name\", \"file_path\", \"start_beat\"}`` \u2014 every separated stem is\nimported, one track per stem, in one undo transaction. ``target_stems``\nis accepted for compatibility; the handler has no filter, so it does\nnot narrow the import. Transcription addresses the IMPORTED clips by\nthe ``track_indices`` the import returns (each new track holds its\nclip at ``clip_index`` 0) \u2014 the handler never reads ``file_path``, so\ntranscribing by path would transcribe track 0 repeatedly. A\nseparated stem with no imported clip (import off, or not imported)\nis reported as ``{\"stem\": ..., \"skipped\": ...}`` instead of being\ntranscribed from the wrong clip; a transcribe stem the model never\nproduced is simply absent, as before.",
+      "description": "Song -> stems -> key/BPM -> one-undo audio import -> editable MIDI clips.\n\nParams:\n  input_wav: WAV file to deconstruct. Inputs over the shared 10 min / 500 MB cap are refused (provisional cap, Glenn's call).\n  target_stems: Stem names to target, default (\"vocals\", \"guitar\", \"bass\", \"drums\", \"piano\"); accepted for compatibility \u2014 the handler has no filter, so it does not narrow the import.\n  import_audio_stems: True (default) imports the separated stems into the DAW.\n  transcribe_stems: Stem names to transcribe, default (\"guitar\", \"bass\", \"vocals\", \"piano\").\n  polyphonic: True (default) = polyphonic transcription per stem.\n  backend: Same five stem backends as separate_audio_stems: \"auto\" (default) | \"demucs\" | \"offline\" | \"fallback\" | \"uvr5\".\n  uvr5_models_dir: Directory to search for UVR5 models (None = configured/standard location).\n  model_name: UVR5 model to use; None (default) uses the configured default, else the first discovered model.\n  model_params: Per-architecture tuning dict (same keys as separate_audio_stems); unknown keys raise ValueError.\n  ensemble: Saved ensemble name, or a list of model names / per-stem dict of model names; resolved against locally installed models only.\n  secondary_model: Model name for the secondary separation pass; unknown names raise ValueError.\n\nPiano joins the default target/transcribe stems (Phase A): a 6-stem\nmodel (htdemucs_6s) produces guitar + piano stems alongside the usual\nfour, and they route through the same import + transcription path.\n\nImport (W2-15a, WO-028 contract): the ``audio.import_arrangement``\nhandler reads ONLY a ``stems`` array of\n``{\"name\", \"file_path\", \"start_beat\"}`` \u2014 every separated stem is\nimported, one track per stem, in one undo transaction. ``target_stems``\nis accepted for compatibility; the handler has no filter, so it does\nnot narrow the import. Transcription addresses the IMPORTED clips by\nthe ``track_indices`` the import returns (each new track holds its\nclip at ``clip_index`` 0) \u2014 the handler never reads ``file_path``, so\ntranscribing by path would transcribe track 0 repeatedly. A\nseparated stem with no imported clip (import off, or not imported)\nis reported as ``{\"stem\": ..., \"skipped\": ...}`` instead of being\ntranscribed from the wrong clip; a transcribe stem the model never\nproduced is simply absent, as before.",
       "parameters": [
         "input_wav",
         "target_stems",
@@ -739,7 +739,7 @@
     },
     {
       "name": "ask_hybrid_brain",
-      "description": "Route a heavy/fast reasoning task through the hybrid local/cloud router.\n\n``task_tier`` defaults to \"auto\" (the router picks fast vs heavy from\nthe prompt's hints); \"fast\" routes local-first, \"heavy\" routes\ncloud-first under hybrid routing (a paid call). Anything else raises\nValueError instead of silently degrading to auto. Returned ``text`` is\ncapped at 8000 chars: over-long text is truncated, and the result then\ncarries \"truncated\": true and \"text_char_limit\": 8000.",
+      "description": "Route a heavy/fast reasoning task through the hybrid local/cloud router.\n\nParams:\n  prompt: Task prompt.\n  task_tier: \"auto\" (default; the router picks fast vs heavy from the prompt's hints) | \"fast\" (local-first) | \"heavy\" (cloud-first under hybrid routing \u2014 a paid call); anything else raises ValueError instead of silently degrading to auto.\n  config_path: Config file path; jailed \u2014 a path outside the allowed config location raises ValueError.\n\nReturned ``text`` is capped at 8000 chars: over-long text is truncated,\nand the result then carries \"truncated\": true and \"text_char_limit\": 8000.",
       "parameters": [
         "prompt",
         "task_tier",
@@ -748,7 +748,7 @@
     },
     {
       "name": "solve_guitar_tab",
-      "description": "Solve a MIDI clip into six-string tablature with ASCII rendering.",
+      "description": "Solve a MIDI clip into six-string tablature with ASCII rendering.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  clip_index: Clip index (default 0, floored at 0).\n  tuning: Tuning name (default \"Standard E\").",
       "parameters": [
         "track_index",
         "clip_index",
@@ -757,7 +757,7 @@
     },
     {
       "name": "build_guitar_pedalboard",
-      "description": "Insert an ordered native guitar pedal chain in one undo transaction.\n\n``preset`` must be \"vintage_crunch\", \"clean_ambient\", \"metal_high_gain\",\nor \"full_board\" (all five pedals); anything else raises ValueError here,\nbefore any RPC is sent.",
+      "description": "Insert an ordered native guitar pedal chain in one undo transaction.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  preset: \"vintage_crunch\" (default) | \"clean_ambient\" | \"metal_high_gain\" | \"full_board\" (all five pedals); anything else raises ValueError here, before any RPC is sent.",
       "parameters": [
         "track_index",
         "preset"
@@ -765,7 +765,7 @@
     },
     {
       "name": "reverse_engineer_fx_chain",
-      "description": "Analyze a clip or stem WAV's acoustic FX signature and replicate it with native plugins.",
+      "description": "Analyze a clip or stem WAV's acoustic FX signature and replicate it with native plugins.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  source_file_path: WAV to analyze; None (default) = the selected clip.\n  clip_index: Clip index (default 0, floored at 0).\n\nIf replication fails after a successful analysis, the tool returns the\nfingerprint + plan in a structured partial result instead of losing the\nanalysis to a bare raise.",
       "parameters": [
         "track_index",
         "source_file_path",
@@ -774,7 +774,7 @@
     },
     {
       "name": "remix_from_snatched_riff",
-      "description": "Identify key & BPM from a snatched riff WAV and generate a full remix arrangement.",
+      "description": "Identify key & BPM from a snatched riff WAV and generate a full remix arrangement.\n\nParams:\n  source_wav: Riff WAV to identify.\n  target_genre: Genre name for the remix (default \"synthwave_80s\").\n  bars: Bar count (default 16).\n  seed: Random seed (default 77).",
       "parameters": [
         "source_wav",
         "target_genre",
@@ -784,7 +784,7 @@
     },
     {
       "name": "render_mix_cd_blend",
-      "description": "Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV.\n\n``tracks`` is a list of MixCdTrack (file_path plus the bpm / key /\nis_major the handler reads for beat matching and harmonic ordering).",
+      "description": "Order tracks harmonically on the Camelot wheel and render an equal-power crossfade Mix-CD WAV.\n\nParams:\n  tracks: List of MixCdTrack (file_path plus the bpm / key / is_major the handler reads for beat matching and harmonic ordering).\n  output_path: Target file path.\n  crossfade_sec: Crossfade in seconds, silently clamped to 0.2..16 (default 4.0).\n  harmonic_reorder: Reorder the tracks harmonically (default True).\n\nThe target file is overwritten by the render.",
       "parameters": [
         "tracks",
         "output_path",
@@ -794,14 +794,14 @@
     },
     {
       "name": "get_vo_academy_quiz",
-      "description": "Fetch a curated Voice Acting Academy quiz question (ACX specs, ADR, vocal health, 5-P).",
+      "description": "Fetch a curated Voice Acting Academy quiz question (ACX specs, ADR, vocal health, 5-P).\n\nParams:\n  question_index: Question index (default 0); wraps around the question bank.",
       "parameters": [
         "question_index"
       ]
     },
     {
       "name": "grade_vo_academy_quiz",
-      "description": "Grade a Voice Acting Academy quiz response and return the industry explanation.",
+      "description": "Grade a Voice Acting Academy quiz response and return the industry explanation.\n\nParams:\n  question_id: Quiz question ID.\n  choice_index: Index of the chosen answer.",
       "parameters": [
         "question_id",
         "choice_index"
@@ -809,7 +809,7 @@
     },
     {
       "name": "get_vo_tryout_drill",
-      "description": "Fetch a daily vocal warm-up + emotional-switch cold-read drill.",
+      "description": "Fetch a daily vocal warm-up + emotional-switch cold-read drill.\n\nParams:\n  drill_index: Drill index (default 0); wraps around the drill bank.",
       "parameters": [
         "drill_index"
       ]
@@ -821,7 +821,7 @@
     },
     {
       "name": "bounce_track_to_stem",
-      "description": "Bounce a single track (with its FX chain) to a 24-bit WAV stem and optionally import onto a new track.",
+      "description": "Bounce a single track (with its FX chain) to a 24-bit WAV stem and optionally import onto a new track.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  output_path: Target file path; \"\" (default) = a server-generated file in the system temp dir. A given path is overwritten by the bounce.\n  import_track: True (default) imports the bounced stem onto a new track.",
       "parameters": [
         "track_index",
         "output_path",
@@ -830,7 +830,7 @@
     },
     {
       "name": "write_drum_step_pattern",
-      "description": "Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip.\n\n``rows`` is a list of DrumStepRow (pitch 0-127 + exactly 16 step\nvelocities, 0 = rest, 1-127 = hit); a row without \"steps\", a pitch\noutside 0-127, or a steps list that is not 16 velocities raises\nValueError here, before any RPC is sent.",
+      "description": "Write a multi-row 16-step drum pattern (with optional swing) into a MIDI clip.\n\nParams:\n  track_index: DAW track index (default 0, floored at 0).\n  rows: List of DrumStepRow (pitch 0-127 + exactly 16 step velocities, 0 = rest, 1-127 = hit); None (default) = the built-in kick + snare pattern. A row without \"steps\", a pitch outside 0-127, or a steps list that is not 16 velocities raises ValueError here, before any RPC is sent.\n  bars: Bar count 1..8, silently clamped (default 1).\n  swing: Swing amount 0..0.75, silently clamped (default 0.15).\n  start_beat: Start position in beats, floored at 0 (default 0.0).",
       "parameters": [
         "track_index",
         "rows",
@@ -841,14 +841,14 @@
     },
     {
       "name": "capture_retrospective_midi",
-      "description": "Flush recently played un-recorded live MIDI notes into a new MIDI clip.",
+      "description": "Flush recently played un-recorded live MIDI notes into a new MIDI clip.\n\nParams:\n  track_index: DAW track index (-1 is the default).",
       "parameters": [
         "track_index"
       ]
     },
     {
       "name": "apply_mastering_preset",
-      "description": "Apply a native master bus chain preset ('Streaming -14 LUFS', 'Club Punch', or 'Warm Broadcast').",
+      "description": "Apply a native master bus chain preset.\n\nParams:\n  preset: \"Streaming -14 LUFS\" (default) | \"Club Punch\" | \"Warm Broadcast\".",
       "parameters": [
         "preset"
       ]
