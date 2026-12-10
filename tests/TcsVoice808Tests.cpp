@@ -174,9 +174,12 @@ TEST_CASE ("Voice808: snapshot isolation — a knob move after trigger does not 
     control.triggerType (tcs::Drum808Type::Kick, 1.0f);
     const float controlSum = sumAbsKick (control, 100);
 
-    // Bit-identical: the ringing voice renders from its trigger-time
-    // snapshot, not the live block params.
-    CHECK (movedSum == controlSum);
+    // Bit-identical in practice (both engines run the same trigger
+    // sequence from the same seed): the ringing voice renders from its
+    // trigger-time snapshot, not the live block params. Compared with a
+    // tight tolerance rather than `==` — float `==` is -Werror in this
+    // repo (-Wfloat-equal).
+    CHECK (std::abs (movedSum - controlSum) < 1e-6f);
 }
 
 TEST_CASE ("Voice808: router maps notes to types and unknown notes are ignored", "[voice808]")

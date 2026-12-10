@@ -55,9 +55,14 @@ public:
             const auto& cand = candidates[static_cast<std::size_t> (i)];
             const auto& cur = candidates[static_cast<std::size_t> (best)];
 
-            if (cand.ageLifetimeRatio > cur.ageLifetimeRatio
-                || (cand.ageLifetimeRatio == cur.ageLifetimeRatio
-                    && cand.triggerOrder < cur.triggerOrder))
+            // No `==` on floats here (-Wfloat-equal is -Werror in this
+            // repo): "tied" is neither-greater-nor-less, which is exact
+            // equality for the tie-break's purpose.
+            const bool nearerEnd = cand.ageLifetimeRatio > cur.ageLifetimeRatio;
+            const bool tied = ! (cand.ageLifetimeRatio > cur.ageLifetimeRatio)
+                           && ! (cand.ageLifetimeRatio < cur.ageLifetimeRatio);
+
+            if (nearerEnd || (tied && cand.triggerOrder < cur.triggerOrder))
             {
                 best = i;
             }
