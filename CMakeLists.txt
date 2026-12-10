@@ -173,6 +173,7 @@ set(TCS_OWN_CXX_SOURCES
     src/ScriptPrompterComponent.cpp
     src/SfxForgeEngine.cpp
     src/StepSequencerComponent.cpp
+    src/Tr808SequencerComponent.cpp
     src/UiSoundService.cpp
     src/WaveformEditorComponent.cpp
 )
@@ -223,6 +224,7 @@ add_library(tcs_core STATIC
     src/FxFingerprintAnalyzer.h
     src/MixCdBlender.h
     src/VocalPitchTunerPlugins.h
+    src/Tr808SequencerState.h
     src/LoudnessMeter.h
     src/TcsStorageRoot.h
 )
@@ -387,6 +389,9 @@ if(TCS_BUILD_DESKTOP_APP)
         src/MixerComponent.cpp
         src/CvRackPlugins.h
         src/HardwareRackPlugins.h
+        src/Tr808SequencerState.h
+        src/Tr808SequencerComponent.h
+        src/Tr808SequencerComponent.cpp
         src/SidechainCompressorPlugin.h
         src/VocalChannelPlugin.h
         src/VocalPitchTunerPlugins.h

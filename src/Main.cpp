@@ -7214,6 +7214,212 @@ int MainComponent::runHeadlessSmokeTest()
         std::cout << "[SMOKE_TEST] QA-J A-07 soak (10x edit/render loop, RSS bounded, in-flight render rejected busy) PASS" << std::endl;
     }
 
+    //--- WO-040: TR-808 16-step sequencer (state, clock, bake, detachable UI) ---
+    {
+        // 1. Euclidean (5, 16) is exactly 5 steps; rotation preserves the count.
+        tcs::Tr808SequencerState euclidState;
+        euclidState.applyEuclidean (0, 0, 5, 16, 0, 105);
+        int euclidActive = 0;
+        for (int step = 0; step < tcs::Tr808SequencerState::kNumSteps; ++step)
+            if (euclidState.getStep (0, 0, step).active)
+                ++euclidActive;
+
+        euclidState.applyEuclidean (0, 0, 5, 16, 3, 105);
+        int rotatedActive = 0;
+        for (int step = 0; step < tcs::Tr808SequencerState::kNumSteps; ++step)
+            if (euclidState.getStep (0, 0, step).active)
+                ++rotatedActive;
+
+        if (euclidActive != 5 || rotatedActive != 5)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 Euclidean fill count" << std::endl;
+            return 1;
+        }
+
+        // 2. Swing delays odd steps; probability 0 and mute suppress hits;
+        //    every emitted sample offset is inside the block.
+        tcs::Tr808SequencerState clockState;
+        clockState.resetRandomForTesting();
+        for (int voice = 0; voice < tcs::Tr808SequencerState::kNumVoices; ++voice)
+            clockState.clearVoice (1, voice);
+
+        tcs::Tr808Step hit;
+        hit.active = true;
+        hit.velocity = 110;
+        clockState.setStep (1, 0, 0, hit);
+        clockState.setStep (1, 0, 1, hit);
+
+        constexpr int barSamples = 88200; // 1 bar @ 120 BPM / 44.1 kHz
+        std::array<tcs::Tr808TriggerEvent, tcs::Tr808SequencerState::kMaxEvents> events {};
+
+        auto kickOffsets = [&events] (int count)
+        {
+            std::vector<int> offsets;
+            for (int i = 0; i < count; ++i)
+                if (events[static_cast<size_t> (i)].midiNote == 36)
+                    offsets.push_back (events[static_cast<size_t> (i)].sampleOffset);
+            return offsets;
+        };
+
+        clockState.setSwing (1, 0.50f);
+        const int straightCount = clockState.evaluateBlock (0.0, 4.0, 120.0, 44100.0, barSamples, 1, events);
+        const auto straightOffsets = kickOffsets (straightCount);
+
+        clockState.setSwing (1, 0.62f);
+        const int swungCount = clockState.evaluateBlock (0.0, 4.0, 120.0, 44100.0, barSamples, 1, events);
+        const auto swungOffsets = kickOffsets (swungCount);
+
+        if (straightOffsets.size() != 2 || swungOffsets.size() != 2
+            || swungOffsets[1] <= straightOffsets[1])
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 swing did not delay the odd step" << std::endl;
+            return 1;
+        }
+
+        for (int i = 0; i < swungCount; ++i)
+            if (events[static_cast<size_t> (i)].sampleOffset < 0
+                || events[static_cast<size_t> (i)].sampleOffset >= barSamples)
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-040 out-of-range trigger offset" << std::endl;
+                return 1;
+            }
+
+        auto impossible = hit;
+        impossible.probability = 0;
+        clockState.setStep (1, 0, 1, impossible);
+        const int noProbabilityCount = clockState.evaluateBlock (0.0, 4.0, 120.0, 44100.0, barSamples, 1, events);
+        if (kickOffsets (noProbabilityCount).size() != 1)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 probability 0 still fired" << std::endl;
+            return 1;
+        }
+
+        clockState.setStep (1, 0, 1, hit);
+        clockState.setVoiceMuted (1, 0, true);
+        const int mutedCount = clockState.evaluateBlock (0.0, 4.0, 120.0, 44100.0, barSamples, 1, events);
+        if (kickOffsets (mutedCount).size() != 0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 muted voice still fired" << std::endl;
+            return 1;
+        }
+        clockState.setVoiceMuted (1, 0, false);
+
+        // 3. JSON round-trip preserves all 4 banks byte-accurately; malformed input falls back.
+        tcs::Tr808SequencerState original;
+        for (int bank = 0; bank < tcs::Tr808SequencerState::kNumBanks; ++bank)
+        {
+            original.setSwing (bank, 0.50f + 0.05f * static_cast<float> (bank));
+            original.setAccentBoost (bank, 10 + bank);
+            original.setVoiceMuted (bank, bank, true);
+
+            for (int voice = 0; voice < tcs::Tr808SequencerState::kNumVoices; ++voice)
+            {
+                tcs::Tr808Step s;
+                s.active = ((bank + voice) % 3) == 0;
+                s.velocity = static_cast<std::uint8_t> (60 + bank * 10 + voice);
+                s.accent = (voice % 2) == 0;
+                s.probability = static_cast<std::uint8_t> (50 + bank * 10);
+                original.setStep (bank, voice, (bank * 3 + voice) % tcs::Tr808SequencerState::kNumSteps, s);
+            }
+        }
+
+        const auto json = original.toJsonString();
+        tcs::Tr808SequencerState reloaded;
+        if (! reloaded.fromJsonString (json) || reloaded.toJsonString() != json)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 JSON round-trip" << std::endl;
+            return 1;
+        }
+
+        tcs::Tr808SequencerState malformed;
+        if (malformed.fromJsonString (juce::String ("{ not json"))
+            || std::abs (malformed.getSwing (0) - 0.50f) > 1.0e-6f)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 malformed JSON fallback" << std::endl;
+            return 1;
+        }
+
+        // 4. Plugin clock renders a non-silent bar; bake creates a matching MIDI clip.
+        auto drumPtr = app.edit->getPluginCache().createNewPlugin (Tr808DrumPlugin::xmlTypeName, {});
+        auto* drum = dynamic_cast<Tr808DrumPlugin*> (drumPtr.get());
+        if (drum == nullptr)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 Tr808DrumPlugin could not be created" << std::endl;
+            return 1;
+        }
+
+        drum->initialise (te::PluginInitialisationInfo {
+            tracktion::TimePosition::fromSeconds (0.0), 44100.0, 128 });
+        drum->getSequencerState().loadFactoryPreset (0, 0);
+        drum->setActiveBank (0);
+        drum->setInternalSequencerEnabled (true);
+
+        juce::AudioBuffer<float> drumBuffer (5, barSamples);
+        drumBuffer.clear();
+        const auto barRange = tracktion::TimeRange (
+            tracktion::TimePosition::fromSeconds (0.0),
+            tracktion::TimePosition::fromSeconds (2.0));
+        drum->applyToBuffer (te::PluginRenderContext (&drumBuffer, 0, barSamples, nullptr, 0.0,
+                                                      barRange, true, false, false, false));
+
+        if (drumBuffer.getMagnitude (0, 0, barSamples) <= 0.05f
+            || drum->getCurrentPlayheadStep() < 0)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 sequencer bar rendered silent" << std::endl;
+            return 1;
+        }
+
+        auto tracks = te::getAudioTracks (*app.edit);
+        if (tracks.isEmpty())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 no audio track for bake" << std::endl;
+            return 1;
+        }
+
+        app.edit->getUndoManager().beginNewTransaction ("WO-040 bake smoke");
+        const int baked = drum->bakeBankToMidiClip (*tracks[0], 0, 1);
+        te::MidiClip* bakedClip = nullptr;
+        for (auto* c : tracks[0]->getClips())
+            if (auto* midiClip = dynamic_cast<te::MidiClip*> (c))
+                if (midiClip->getName() == "808 Bank A")
+                    bakedClip = midiClip;
+
+        if (baked <= 0 || bakedClip == nullptr
+            || bakedClip->getSequence().getNumNotes() != baked)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 bake-to-MIDI note count" << std::endl;
+            return 1;
+        }
+        app.edit->getUndoManager().undo();
+
+        drum->setInternalSequencerEnabled (false);
+        drum->deinitialise();
+        drumPtr = nullptr;
+
+        // 5. Sequencer faceplate detaches/re-docks the same component (headless).
+        auto drumPtr2 = app.edit->getPluginCache().createNewPlugin (Tr808DrumPlugin::xmlTypeName, {});
+        auto drumEditor = createCustomEditorForPlugin (*drumPtr2);
+        auto* drumFace = dynamic_cast<Tr808Editor*> (drumEditor.get());
+        auto* sequencerFace = drumFace != nullptr ? drumFace->getSequencerComponent() : nullptr;
+        if (sequencerFace == nullptr)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 sequencer faceplate missing" << std::endl;
+            return 1;
+        }
+        sequencerFace->detachPanel();
+        const bool detached = sequencerFace->isDetached();
+        sequencerFace->redockPanel();
+        if (! detached || sequencerFace->isDetached())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-040 sequencer detach/re-dock" << std::endl;
+            return 1;
+        }
+        drumEditor.reset();
+        drumPtr2 = nullptr;
+
+        std::cout << "[SMOKE_TEST] WO-040 808 sequencer state, swing/probability, JSON, clock render, bake & detach PASS" << std::endl;
+    }
+
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
     app.startVst3Scan();
     app.stopVst3Scan (10000);

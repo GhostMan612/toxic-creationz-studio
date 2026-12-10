@@ -17,7 +17,7 @@ pre-share one by setting TCS_DAW_IPC_TOKEN in the environment before
 launching both processes (the reliable path for a GUI double-click launch).
 
 The token carries a scope (TCS_DAW_IPC_SCOPE, default "read_only"): every
-one of the 83 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
+one of the 87 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
 DESTRUCTIVE, and require_scope enforces the mapping before dispatch — a
 tool called without its required scope fails with a clear error instead of
 silently succeeding. The DAW enforces the same read-only line on its side,
@@ -636,7 +636,7 @@ async def send_daw_rpc(
 # P-01: per-tool authorization. Every @mcp.tool() in this module MUST have
 # exactly one entry here, keyed by the tool function's name; require_scope
 # raises at import time for a tool with no entry, so an unmapped tool can
-# never run (fail closed). The count stays 83 — tools are not consolidated
+# never run (fail closed). The count stays 87 — tools are not consolidated
 # (M-D4 is Glenn's call).
 #
 #   READ_ONLY   — pure reads / local computation; no DAW, file, or settings
@@ -656,7 +656,7 @@ async def send_daw_rpc(
 #                 configured; they stay MUTATE because their default backends
 #                 are local and the spend needs an explicit backend choice.
 TOOL_SCOPES: dict[str, IpcScope] = {
-    # READ_ONLY (21)
+    # READ_ONLY (22)
     "get_session_state": IpcScope.READ_ONLY,
     "get_piano_roll_notes": IpcScope.READ_ONLY,
     "list_recording_inputs": IpcScope.READ_ONLY,
@@ -678,10 +678,11 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     "get_vo_career_resources": IpcScope.READ_ONLY,
     "analyze_vo_specs": IpcScope.READ_ONLY,
     "solve_guitar_tab": IpcScope.READ_ONLY,
+    "drum808_get_pattern": IpcScope.READ_ONLY,
     # DESTRUCTIVE (2)
     "forget_voice": IpcScope.DESTRUCTIVE,
     "ask_hybrid_brain": IpcScope.DESTRUCTIVE,
-    # MUTATE (60)
+    # MUTATE (63)
     "create_instrument_track": IpcScope.MUTATE,
     "write_piano_roll_notes": IpcScope.MUTATE,
     "set_mixer_channel": IpcScope.MUTATE,
@@ -742,6 +743,9 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     "generate_magenta_drums": IpcScope.MUTATE,
     "generate_magenta_performance": IpcScope.MUTATE,
     "generate_magenta_music_vae": IpcScope.MUTATE,
+    "drum808_set_step": IpcScope.MUTATE,
+    "drum808_apply_euclidean": IpcScope.MUTATE,
+    "drum808_bake_to_midi": IpcScope.MUTATE,
 }
 
 
@@ -3574,6 +3578,104 @@ async def apply_mastering_preset(preset: str = "Streaming -14 LUFS") -> dict[str
     """
     return await send_daw_rpc("mixer.apply_mastering", {
         "preset": str(preset),
+    })
+
+
+@mcp.tool()
+@require_scope
+async def drum808_get_pattern(track_index: int = 0, bank: int = 0) -> dict[str, Any]:
+    """Read the TR-808 16-step sequencer pattern for one bank.
+
+    Params:
+      track_index: DAW track index holding the TR-808 (default 0, floored at 0).
+      bank: Pattern bank A/B/C/D (0..3, clamped; default 0).
+    """
+    return await send_daw_rpc("drum808.get_pattern", {
+        "trackIndex": max(0, int(track_index)),
+        "bank": max(0, min(3, int(bank))),
+    })
+
+
+@mcp.tool()
+@require_scope
+async def drum808_set_step(
+    track_index: int = 0,
+    bank: int = 0,
+    voice: int = 0,
+    step: int = 0,
+    active: bool = True,
+    velocity: int = 110,
+    accent: bool = False,
+    probability: int = 100,
+) -> dict[str, Any]:
+    """Edit one step of the TR-808 sequencer.
+
+    Params:
+      track_index: DAW track index holding the TR-808 (floored at 0).
+      bank: Pattern bank 0..3 (clamped).
+      voice: Voice 0..7 = BD, SD, LT, MT, HT, RS, CP, CH (clamped).
+      step: Step 0..15 (clamped).
+      active: Whether the step fires (default True).
+      velocity: 1..127 (clamped, default 110).
+      accent: Adds the bank accent boost (default False).
+      probability: 0..100 % chance to fire (clamped, default 100).
+    """
+    return await send_daw_rpc("drum808.set_step", {
+        "trackIndex": max(0, int(track_index)),
+        "bank": max(0, min(3, int(bank))),
+        "voice": max(0, min(7, int(voice))),
+        "step": max(0, min(15, int(step))),
+        "active": bool(active),
+        "velocity": max(1, min(127, int(velocity))),
+        "accent": bool(accent),
+        "probability": max(0, min(100, int(probability))),
+    })
+
+
+@mcp.tool()
+@require_scope
+async def drum808_apply_euclidean(
+    track_index: int = 0,
+    bank: int = 0,
+    voice: int = 0,
+    pulses: int = 5,
+    steps: int = 16,
+    rotation: int = 0,
+) -> dict[str, Any]:
+    """Fill one TR-808 voice with a Euclidean (Bjorklund) rhythm.
+
+    Params:
+      track_index: DAW track index holding the TR-808 (floored at 0).
+      bank: Pattern bank 0..3 (clamped).
+      voice: Voice 0..7 (clamped).
+      pulses: Number of hits 0..16 (clamped, default 5).
+      steps: Pattern length 1..16 (clamped, default 16).
+      rotation: Rotation offset in steps (can be negative).
+    """
+    return await send_daw_rpc("drum808.apply_euclidean", {
+        "trackIndex": max(0, int(track_index)),
+        "bank": max(0, min(3, int(bank))),
+        "voice": max(0, min(7, int(voice))),
+        "pulses": max(0, min(16, int(pulses))),
+        "steps": max(1, min(16, int(steps))),
+        "rotation": int(rotation),
+    })
+
+
+@mcp.tool()
+@require_scope
+async def drum808_bake_to_midi(track_index: int = 0, bank: int = 0, bars: int = 4) -> dict[str, Any]:
+    """Bake one TR-808 bank into a swung MIDI clip on the track.
+
+    Params:
+      track_index: DAW track index holding the TR-808 (floored at 0).
+      bank: Pattern bank 0..3 (clamped).
+      bars: Clip length in bars 1..16 (clamped, default 4).
+    """
+    return await send_daw_rpc("drum808.bake_to_midi", {
+        "trackIndex": max(0, int(track_index)),
+        "bank": max(0, min(3, int(bank))),
+        "bars": max(1, min(16, int(bars))),
     })
 
 

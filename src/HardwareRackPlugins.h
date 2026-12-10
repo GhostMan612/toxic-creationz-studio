@@ -8,6 +8,7 @@
 
 #include "VocalChannelPlugin.h"
 #include "RpgSoundboardPlugin.h"
+#include "Tr808SequencerState.h"
 
 #include <algorithm>
 #include <array>
@@ -131,6 +132,7 @@ public:
     {
         lastSampleRate = std::max (8000.0, info.sampleRate);
         rngSeed = 0x9e3779b9u;
+        currentPlayheadStep.store (-1, std::memory_order_relaxed);
         for (auto& v : voices)
             v = DrumVoice {};
     }
@@ -173,33 +175,30 @@ public:
                 if (! msg.isNoteOn())
                     continue;
 
-                const int note = msg.getNoteNumber();
-                const float vel = juce::jlimit (0.0f, 1.0f, msg.getFloatVelocity());
-
-                if (note == 36)        trigger (voiceKick,   vel);
-                else if (note == 38)   trigger (voiceSnare,  vel);
-                else if (note == 42)
-                {
-                    voices[voiceOHat].active = false; // Authentic 808 CHat chokes OHat
-                    trigger (voiceCHat, vel);
-                }
-                else if (note == 46)   trigger (voiceOHat,   vel);
-                else if (note == 45)   trigger (voiceLowTom, vel);
-                else if (note == 48)   trigger (voiceMidTom, vel);
+                triggerNote (msg.getNoteNumber(), juce::jlimit (0.0f, 1.0f, msg.getFloatVelocity()));
             }
         }
 
-        const int auditionNote = pendingAuditionNote.exchange (-1);
-        if (auditionNote == 36)        trigger (voiceKick, 0.9f);
-        else if (auditionNote == 38)   trigger (voiceSnare, 0.9f);
-        else if (auditionNote == 42)
+        triggerNote (pendingAuditionNote.exchange (-1), 0.9f);
+
+        // WO-040: internal 16-step sequencer. evaluateBlock() only touches
+        // atomics and writes a fixed stack array; the sample loop below fires
+        // each event at its exact sample offset. No locks, no allocation.
+        std::array<tcs::Tr808TriggerEvent, tcs::Tr808SequencerState::kMaxEvents> seqEvents {};
+        int numSeqEvents = 0;
+        int seqEventIndex = 0;
+
+        if (isInternalSequencerEnabled() && fc.isPlaying && ! fc.editTime.isEmpty())
         {
-            voices[voiceOHat].active = false;
-            trigger (voiceCHat, 0.9f);
+            const int bank = juce::jlimit (0, tcs::Tr808SequencerState::kNumBanks - 1, getActiveBank());
+            const double startBeat = edit.tempoSequence.toBeats (fc.editTime.getStart()).inBeats();
+            const double endBeat = edit.tempoSequence.toBeats (fc.editTime.getEnd()).inBeats();
+            const double bpm = edit.tempoSequence.getTempoAt (fc.editTime.getStart()).getBpm();
+
+            numSeqEvents = sequencerState.evaluateBlock (startBeat, endBeat, bpm, lastSampleRate,
+                                                         n, bank, seqEvents);
+            currentPlayheadStep.store (sequencerState.getPlayheadStep(), std::memory_order_relaxed);
         }
-        else if (auditionNote == 46)   trigger (voiceOHat, 0.9f);
-        else if (auditionNote == 45)   trigger (voiceLowTom, 0.9f);
-        else if (auditionNote == 48)   trigger (voiceMidTom, 0.9f);
 
         // P-06 wave 1: channel pointers once per block instead of
         // getSample/setSample per sample. Channel 0 is read into a scalar
@@ -213,6 +212,16 @@ public:
 
         for (int i = 0; i < n; ++i)
         {
+            // Sequencer triggers are sorted by offset: fire all events due at
+            // this sample before rendering it.
+            while (seqEventIndex < numSeqEvents
+                   && seqEvents[static_cast<std::size_t> (seqEventIndex)].sampleOffset <= i)
+            {
+                const auto& ev = seqEvents[static_cast<std::size_t> (seqEventIndex)];
+                triggerNote (static_cast<int> (ev.midiNote), static_cast<float> (ev.velocity) / 127.0f);
+                ++seqEventIndex;
+            }
+
             // Pin 1 / channel 0 is both "CV Accent In" and "Master L": read it
             // into a scalar before any output channel (including 0) is written.
             const float cv = juce::jlimit (-1.0f, 1.0f, cvPtr[i]);
@@ -220,31 +229,40 @@ public:
                                                1.0f + cv * accentDepth * 0.8f);
 
             float kick = 0.0f, snare = 0.0f, hat = 0.0f, lowTom = 0.0f, midTom = 0.0f;
+            float highTom = 0.0f, rim = 0.0f, clap = 0.0f;
 
-            // Bridged-T damped sine sweep: kick + two toms.
+            // Bridged-T damped sine sweep: kick + three toms.
             renderDampedSine (voices[voiceKick],   kick,
                               tone * 3.2f, tone, kDec, sampleInc);
             renderDampedSine (voices[voiceLowTom], lowTom,
                               tone * 2.4f, tone * 1.30f, kDec * 0.70f, sampleInc);
             renderDampedSine (voices[voiceMidTom], midTom,
                               tone * 3.0f, tone * 1.65f, kDec * 0.55f, sampleInc);
-            const float tom = lowTom * lowTomLevel + midTom * midTomLevel;
+            renderDampedSine (voices[voiceHighTom], highTom,
+                              tone * 3.6f, tone * 2.05f, kDec * 0.45f, sampleInc);
+            renderDampedSine (voices[voiceRim], rim,
+                              tone * 38.0f, tone * 26.0f, 0.035f, sampleInc);
+            const float tom = lowTom * lowTomLevel + midTom * midTomLevel + highTom * midTomLevel;
 
             // Snare: dual-tone body + 1-pole HP white noise.
             renderSnare (voices[voiceSnare], snare, snappy, sampleInc);
+
+            // Hand clap: three decaying noise bursts.
+            renderClap (voices[voiceClap], clap, sampleInc);
 
             // Hats: 6 inharmonic squares + HP + tanh diode clipping.
             renderHat (voices[voiceCHat], hat, hDec, sampleInc);
             renderHat (voices[voiceOHat], hat, hDec * 3.0f, sampleInc);
 
             const float master = (kick * kickLevel * 0.95f + snare * snareLevel * 0.62f
-                                  + hat * hatLevel * 0.40f + tom * 0.55f) * accent;
+                                  + hat * hatLevel * 0.40f + tom * 0.55f
+                                  + rim * 0.40f + clap * 0.50f) * accent;
 
             outL[i] = master;
             outR[i] = master;
             if (outKick != nullptr) outKick[i] = kick * kickLevel * accent;
             if (outSnare != nullptr) outSnare[i] = snare * snareLevel * accent;
-            if (outHatTom != nullptr) outHatTom[i] = (hat * hatLevel * 0.6f + tom) * accent;
+            if (outHatTom != nullptr) outHatTom[i] = (hat * hatLevel * 0.6f + tom + rim * 0.3f + clap * 0.4f) * accent;
         }
     }
 
@@ -257,6 +275,17 @@ public:
                                           kickLevelValue, snareLevelValue, lowTomLevelValue,
                                           midTomLevelValue, hatLevelValue);
 
+        // A pre-WO-040 session has no sequencerJson: keep the factory patterns
+        // instead of resetting to an empty grid.
+        const auto sequencerJson = v.getProperty ("sequencerJson", juce::String()).toString();
+        if (sequencerJson.isNotEmpty())
+            sequencerState.fromJsonString (sequencerJson);
+        internalSequencerEnabled.store (static_cast<bool> (v.getProperty ("sequencerEnabled", false)),
+                                        std::memory_order_relaxed);
+        activeBank.store (juce::jlimit (0, tcs::Tr808SequencerState::kNumBanks - 1,
+                                        static_cast<int> (v.getProperty ("activeBank", 0))),
+                          std::memory_order_relaxed);
+
         for (auto* p : getAutomatableParameters())
             p->updateFromAttachedValue();
     }
@@ -268,16 +297,136 @@ public:
     /** Monitor-only audition trigger used by the bespoke faceplate pads. */
     void triggerAudition (int noteNumber) noexcept
     {
-        if (noteNumber == 36 || noteNumber == 38 || noteNumber == 42
-            || noteNumber == 45 || noteNumber == 46 || noteNumber == 48)
+        if (isDrumNote (noteNumber))
             pendingAuditionNote.store (noteNumber);
+    }
+
+    //==========================================================================
+    // WO-040: internal 16-step sequencer (state lives outside te::Edit content
+    // in this plugin's ValueTree properties; audio reads atomics only).
+    //==========================================================================
+    tcs::Tr808SequencerState& getSequencerState() noexcept { return sequencerState; }
+
+    bool isInternalSequencerEnabled() const noexcept
+    {
+        return internalSequencerEnabled.load (std::memory_order_relaxed);
+    }
+
+    void setInternalSequencerEnabled (bool shouldBeEnabled)
+    {
+        internalSequencerEnabled.store (shouldBeEnabled, std::memory_order_relaxed);
+        state.setProperty ("sequencerEnabled", shouldBeEnabled, getUndoManager());
+    }
+
+    int getActiveBank() const noexcept { return activeBank.load (std::memory_order_relaxed); }
+
+    void setActiveBank (int bank)
+    {
+        activeBank.store (juce::jlimit (0, tcs::Tr808SequencerState::kNumBanks - 1, bank),
+                          std::memory_order_relaxed);
+        state.setProperty ("activeBank", activeBank.load(), getUndoManager());
+    }
+
+    int getCurrentPlayheadStep() const noexcept
+    {
+        return currentPlayheadStep.load (std::memory_order_relaxed);
+    }
+
+    /** Message thread: writes the full pattern JSON + flags back to the plugin state. */
+    void persistSequencerState()
+    {
+        if (auto* um = getUndoManager())
+            um->beginNewTransaction ("808 Pattern Edit");
+        state.setProperty ("sequencerJson", sequencerState.toJsonString(), getUndoManager());
+        state.setProperty ("sequencerEnabled", isInternalSequencerEnabled(), getUndoManager());
+        state.setProperty ("activeBank", getActiveBank(), getUndoManager());
+    }
+
+    /** Message thread: bakes one bank into a swung MIDI clip on the given track.
+        Returns the number of MIDI notes written (0 on failure). */
+    int bakeBankToMidiClip (te::AudioTrack& track, int bank, int numBars = 4)
+    {
+        bank = juce::jlimit (0, tcs::Tr808SequencerState::kNumBanks - 1, bank);
+        numBars = juce::jlimit (1, 16, numBars);
+
+        auto& editRef = track.edit;
+        auto& um = editRef.getUndoManager();
+        um.beginNewTransaction ("Bake 808 Bank to MIDI");
+
+        const double startBeat = editRef.tempoSequence.toBeats (
+            editRef.getTransport().getPosition()).inBeats();
+        const auto startTime = editRef.tempoSequence.toTime (
+            tracktion::BeatPosition::fromBeats (startBeat));
+        const auto endTime = editRef.tempoSequence.toTime (
+            tracktion::BeatPosition::fromBeats (startBeat + static_cast<double> (numBars) * 4.0));
+
+        const auto clipName = "808 Bank " + juce::String::charToString (
+            static_cast<juce::juce_wchar> ('A' + bank));
+        auto* clip = dynamic_cast<te::MidiClip*> (
+            track.insertNewClip (te::TrackItem::Type::midi, clipName, { startTime, endTime }, nullptr));
+
+        if (clip == nullptr)
+            return 0;
+
+        auto& seq = clip->getSequence();
+        const float swing = sequencerState.getSwing (bank);
+        const double swingOffset = (static_cast<double> (swing) - 0.5) * 0.25;
+        const int boost = sequencerState.getAccentBoost (bank);
+        int notesWritten = 0;
+
+        for (int bar = 0; bar < numBars; ++bar)
+        {
+            for (int step = 0; step < tcs::Tr808SequencerState::kNumSteps; ++step)
+            {
+                const double relBeat = static_cast<double> (bar) * 4.0
+                                        + static_cast<double> (step) * 0.25
+                                        + ((step % 2 == 1) ? swingOffset : 0.0);
+
+                for (int voice = 0; voice < tcs::Tr808SequencerState::kNumVoices; ++voice)
+                {
+                    if (sequencerState.isVoiceMuted (bank, voice))
+                        continue;
+
+                    const auto s = sequencerState.getStep (bank, voice, step);
+                    if (! s.active)
+                        continue;
+
+                    const int velocity = juce::jlimit (1, 127,
+                                                      static_cast<int> (s.velocity) + (s.accent ? boost : 0));
+                    const auto note = tcs::Tr808SequencerState::kMidiNotes[static_cast<size_t> (voice)];
+
+                    if (seq.addNote (static_cast<int> (note),
+                                     tracktion::BeatPosition::fromBeats (relBeat),
+                                     tracktion::BeatDuration::fromBeats (0.20),
+                                     velocity, 0, &um) != nullptr)
+                        ++notesWritten;
+
+                    if (voice == 7 && s.accent
+                        && seq.addNote (static_cast<int> (tcs::Tr808SequencerState::kOpenHatNote),
+                                        tracktion::BeatPosition::fromBeats (relBeat),
+                                        tracktion::BeatDuration::fromBeats (0.20),
+                                        velocity, 0, &um) != nullptr)
+                        ++notesWritten;
+                }
+            }
+        }
+
+        return notesWritten;
+    }
+
+    static bool isDrumNote (int noteNumber) noexcept
+    {
+        return noteNumber == 36 || noteNumber == 38 || noteNumber == 41 || noteNumber == 45
+               || noteNumber == 48 || noteNumber == 37 || noteNumber == 39
+               || noteNumber == 42 || noteNumber == 46;
     }
 
 private:
     std::atomic<int> pendingAuditionNote { -1 };
     static constexpr int voiceKick = 0, voiceSnare = 1, voiceCHat = 2;
     static constexpr int voiceOHat = 3, voiceLowTom = 4, voiceMidTom = 5;
-    static constexpr int numVoices = 6;
+    static constexpr int voiceHighTom = 6, voiceRim = 7, voiceClap = 8;
+    static constexpr int numVoices = 9;
 
     struct DrumVoice
     {
@@ -298,6 +447,26 @@ private:
         v.noiseState = (rngSeed != 0u) ? rngSeed : 0x9e3779b9u;
         v.env = juce::jlimit (0.0f, 1.0f, velocity);
         v.active = v.env > 0.0f;
+    }
+
+    void triggerNote (int note, float velocity) noexcept
+    {
+        switch (note)
+        {
+            case 36: trigger (voiceKick, velocity); break;
+            case 38: trigger (voiceSnare, velocity); break;
+            case 41: trigger (voiceLowTom, velocity); break;
+            case 45: trigger (voiceMidTom, velocity); break;
+            case 48: trigger (voiceHighTom, velocity); break;
+            case 37: trigger (voiceRim, velocity); break;
+            case 39: trigger (voiceClap, velocity); break;
+            case 42:
+                voices[voiceOHat].active = false; // Authentic 808 CHat chokes OHat
+                trigger (voiceCHat, velocity);
+                break;
+            case 46: trigger (voiceOHat, velocity); break;
+            default: break;
+        }
     }
 
     static float nextNoise (DrumVoice& v) noexcept
@@ -371,6 +540,20 @@ private:
         advance (v, decaySec, sampleInc);
     }
 
+    void renderClap (DrumVoice& v, float& out, float sampleInc) noexcept
+    {
+        if (! v.active)
+            return;
+
+        const float noise = highPass (v, nextNoise (v), 0.55f);
+        const float t = static_cast<float> (v.age);
+        const float burst = std::exp (-t * 90.0f)
+                          + 0.70f * std::exp (-std::max (0.0f, t - 0.012f) * 120.0f)
+                          + 0.50f * std::exp (-std::max (0.0f, t - 0.024f) * 140.0f);
+        out = noise * burst * static_cast<float> (v.env) * 0.8f;
+        advance (v, 0.08f, sampleInc);
+    }
+
     static void advance (DrumVoice& v, float decaySec, float sampleInc) noexcept
     {
         v.age += sampleInc;
@@ -386,6 +569,14 @@ private:
     std::array<DrumVoice, numVoices> voices {};
     std::uint32_t rngSeed = 0x9e3779b9u;
     double lastSampleRate = 44100.0;
+
+    // WO-040 sequencer. The pattern itself lives in Tr808SequencerState
+    // (atomics); these flags are written on the message thread and read
+    // lock-free by the audio thread.
+    tcs::Tr808SequencerState sequencerState;
+    std::atomic<bool> internalSequencerEnabled { false };
+    std::atomic<int> activeBank { 0 };
+    std::atomic<int> currentPlayheadStep { -1 };
 };
 
 //------------------------------------------------------------------------------
