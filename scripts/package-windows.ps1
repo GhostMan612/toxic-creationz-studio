@@ -40,6 +40,8 @@ Copy-Item "mcp\audio_identify_worker.py" (Join-Path $StageDir "mcp\audio_identif
 Copy-Item "mcp\voice_clone_worker.py"    (Join-Path $StageDir "mcp\voice_clone_worker.py")
 Copy-Item "mcp\riff_remixer.py"          (Join-Path $StageDir "mcp\riff_remixer.py")
 Copy-Item "mcp\vo_academy_worker.py"     (Join-Path $StageDir "mcp\vo_academy_worker.py")
+Copy-Item "mcp\lan_companion_server.py" (Join-Path $StageDir "mcp\lan_companion_server.py")
+Copy-Item "mcp\companion_ui.html"       (Join-Path $StageDir "mcp\companion_ui.html")
 # The three docs are required package contents, exactly like the mcp/ files
 # above: a missing doc fails the package loudly (audit D9) instead of being
 # silently omitted.
@@ -56,7 +58,7 @@ Copy-Item "docs\PLUGIN_LINKS.md" (Join-Path $StageDir "PLUGIN_LINKS.md")
 # EXE's file version follows the CMake version, derived from the same tag.
 # LICENSE is not staged in the ZIP: the repo license is the
 # personal-use LICENSE at the root (Glenn's decision, 8 Dec 2026),
-# and the 13-file package gate is unchanged.
+# and the 15-file package gate is unchanged.
 $VersionTag = (git describe --tags --match "v*" --abbrev=0 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $VersionTag) { $VersionTag = "dev" }
 $CommitSha = (git rev-parse HEAD 2>$null)
@@ -93,7 +95,7 @@ try {
 } finally { $ZipStream.Dispose() }
 
 # Validate the zip against the same gate the brief records for the manual
-# check (audit D9): exactly the 13 expected files, no more and no fewer, and
+# check (audit D9): exactly the 15 expected files, no more and no fewer, and
 # every packaged file's SHA-256 must match its source. Entry names in the zip
 # use forward slashes; directory entries (empty Name) are not files.
 $ExpectedFiles = [ordered]@{
@@ -106,6 +108,8 @@ $ExpectedFiles = [ordered]@{
     "mcp/voice_clone_worker.py"    = "mcp\voice_clone_worker.py"
     "mcp/riff_remixer.py"          = "mcp\riff_remixer.py"
     "mcp/vo_academy_worker.py"     = "mcp\vo_academy_worker.py"
+    "mcp/lan_companion_server.py"   = "mcp\lan_companion_server.py"
+    "mcp/companion_ui.html"         = "mcp\companion_ui.html"
     "README.md"                    = "README.md"
     "GHOST_KNOWLEDGE.md"           = "docs\GHOST_KNOWLEDGE.md"
     "PLUGIN_LINKS.md"              = "docs\PLUGIN_LINKS.md"
@@ -147,7 +151,7 @@ try {
     $Archive.Dispose()
 }
 
-Write-Host "[PACKAGE] Validated $ZipPath (13 files, all SHA-256 hashes match sources)" -ForegroundColor Green
+Write-Host "[PACKAGE] Validated $ZipPath (15 files, all SHA-256 hashes match sources)" -ForegroundColor Green
 
 # SHA256SUMS.txt (W-04): one line per release artifact, `sha256sum` format,
 # written alongside the ZIP (not inside it) so a user can verify a download

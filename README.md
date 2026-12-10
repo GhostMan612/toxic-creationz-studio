@@ -25,7 +25,7 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 
 ---
 
-## Implemented Work Orders (`WO-001` through `WO-040`)
+## Implemented Work Orders (`WO-001` through `WO-041`)
 
 | Phase | Highlights |
 | --- | --- |
@@ -72,6 +72,7 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 | **WO-038 (Phase 21)** | Pitch, Spectral & Mastering Suite: YIN-based `AutoPitchPlugin` with live needle tuner faceplate, cached FFT spectrogram & spectral-subtraction `Denoise` with wheel zoom/pan, and pinned `MasterStrip` (`mixer.apply_mastering`). |
 | **WO-039 (Phase 22)** | FL-Studio-Style Interface: F11/Esc fullscreen & `layout.xml` window/layout persistence with display clamping, draggable `StretchableLayoutManager` splitters, detachable floating panel windows (`DetachablePanelWindow`), Arrangement scrollbars + clickable song overview minimap, pinch-zoom (`mouseMagnify`), inertial viewport drag-scroll, workspace-bar swipe navigation, touch mode (32 px targets), and 100–200% live UI scaling. |
 | **WO-040 (Phase 23)** | TR-808 16-step hardware sequencer: 4 pattern banks with per-step velocity/accent/probability and per-voice mute, swing, Euclidean auto-fill, four factory grooves, sample-accurate transport clocking into `Tr808DrumPlugin`, session JSON persistence, bake-to-MIDI clip, `drum808.*` JSON-RPC + FastMCP tools, and a detachable faceplate UI. |
+| **WO-041 (Phase 24)** | Opt-in LAN Web Companion: stdlib HTTP server with a rotating 6-digit PIN, HMAC-signed `HttpOnly; SameSite=Strict` sessions, per-IP `429` rate limiting, a strict 13-route allow-list forwarding only to the loopback DAW IPC, an offline single-file touch UI for the VO Booth (record/punch/ADR/takes/teleprompter) and 16-pad RPG soundboard (trigger, master gain, panic), matching DAW RPCs, `companion_status` / `companion_generate_pin` MCP tools, and a desktop start/stop dialog. |
 
 ### Free Plugins
 

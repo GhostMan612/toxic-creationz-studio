@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "LanCompanionController.h"
 #include "AudioToMidiTranscriber.h"
 #include "CoreIsolationCheck.h"
 #include "AdrCueGenerator.h"
@@ -7418,6 +7419,137 @@ int MainComponent::runHeadlessSmokeTest()
         drumPtr2 = nullptr;
 
         std::cout << "[SMOKE_TEST] WO-040 808 sequencer state, swing/probability, JSON, clock render, bake & detach PASS" << std::endl;
+    }
+
+    //--- WO-041: LAN companion allow-list, opt-in lifecycle & VO/Soundboard RPCs ---
+    {
+        // 1. The companion must never spawn a listener in the headless harness.
+        if (app.lanCompanion == nullptr || app.lanCompanion->start() || app.lanCompanion->isRunning())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 companion started in headless mode" << std::endl;
+            return 1;
+        }
+
+        // 2. Parse the same status JSON the Python server writes, then clear it.
+        {
+            const auto statusFile = app.lanCompanion->getStatusFile();
+            statusFile.getParentDirectory().createDirectory();
+            statusFile.replaceWithText (
+                R"({"urls":["http://192.168.1.20:9460"],"pin":"123456","port":9460})");
+            app.lanCompanion->refreshStatus();
+            const bool parsed = app.lanCompanion->getPin() == "123456"
+                             && app.lanCompanion->getPrimaryUrl() == "http://192.168.1.20:9460";
+            statusFile.deleteFile();
+            app.lanCompanion->refreshStatus();
+
+            if (! parsed || app.lanCompanion->getPin().isNotEmpty())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-041 companion status parsing" << std::endl;
+                return 1;
+            }
+        }
+
+        auto callRpc = [&app] (const juce::String& method, const juce::var& params)
+        {
+            auto* request = new juce::DynamicObject();
+            request->setProperty ("jsonrpc", "2.0");
+            request->setProperty ("id", 9100);
+            request->setProperty ("method", method);
+            request->setProperty ("params", params);
+            return juce::JSON::parse (app.ipcServer.executeJsonRpcOnMessageThread (
+                juce::JSON::toString (juce::var (request), true)));
+        };
+        auto paramsOf = [] (std::initializer_list<std::pair<const char*, juce::var>> pairs)
+        {
+            auto* object = new juce::DynamicObject();
+            for (const auto& pair : pairs)
+                object->setProperty (pair.first, pair.second);
+            return juce::var (object);
+        };
+
+        const auto emptyParams = juce::var (new juce::DynamicObject());
+
+        // 3. session.get_status
+        const auto status = callRpc ("session.get_status", emptyParams);
+        if (! status["result"].hasProperty ("bpm")
+            || ! status["result"].hasProperty ("position_beats"))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 session.get_status" << std::endl;
+            return 1;
+        }
+
+        // 4. VO script state and line stepping
+        callRpc ("vo.set_script", paramsOf ({ { "title", "Companion Smoke" },
+                                             { "text", "Line one\nLine two\nLine three" } }));
+        auto scriptState = callRpc ("vo.get_script_state", emptyParams);
+        if (static_cast<int> (scriptState["result"]["active_line"]) != 0
+            || static_cast<int> (scriptState["result"]["line_count"]) != 3)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 vo.get_script_state" << std::endl;
+            return 1;
+        }
+        const auto stepped = callRpc ("vo.step_script", paramsOf ({ { "delta", 1 } }));
+        if (static_cast<int> (stepped["result"]["active_line"]) != 1)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 vo.step_script" << std::endl;
+            return 1;
+        }
+        callRpc ("vo.step_script", paramsOf ({ { "delta", -1 } }));
+
+        const auto adr = callRpc ("vo.trigger_adr_cue", emptyParams);
+        if (! static_cast<bool> (adr["result"]["adr_enabled"]))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 vo.trigger_adr_cue" << std::endl;
+            return 1;
+        }
+
+        const auto badTag = callRpc ("vo.tag_take", paramsOf ({ { "tag", "Z" } }));
+        if (! badTag.hasProperty ("error"))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 vo.tag_take validation" << std::endl;
+            return 1;
+        }
+
+        // 5. Soundboard state, trigger, gain and panic (creates the board via rpg.set_scene).
+        callRpc ("rpg.set_scene", paramsOf ({ { "biome", "drowned_stars" } }));
+        const auto boardState = callRpc ("soundboard.get_state", emptyParams);
+        if (! boardState["result"].hasProperty ("pads")
+            || boardState["result"]["pads"].size() != 16)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 soundboard.get_state" << std::endl;
+            return 1;
+        }
+        const auto triggered = callRpc ("soundboard.trigger_pad",
+                                        paramsOf ({ { "padIndex", 3 }, { "velocity", 0.8 } }));
+        if (! static_cast<bool> (triggered["result"]["triggered"]))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 soundboard.trigger_pad" << std::endl;
+            return 1;
+        }
+        const auto gained = callRpc ("soundboard.set_master_gain", paramsOf ({ { "gain", 0.5 } }));
+        if (std::abs (static_cast<double> (gained["result"]["master_gain"]) - 0.5) > 1.0e-6)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 soundboard.set_master_gain" << std::endl;
+            return 1;
+        }
+        const auto panic = callRpc ("soundboard.stop_all", emptyParams);
+        if (! static_cast<bool> (panic["result"]["stopped"]))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 soundboard.stop_all" << std::endl;
+            return 1;
+        }
+
+        // 6. Transport aliases, always stopped again before the next suite.
+        const auto played = callRpc ("transport.play", emptyParams);
+        const auto stopped = callRpc ("transport.stop", emptyParams);
+        if (! static_cast<bool> (played["result"]["is_playing"])
+            || static_cast<bool> (stopped["result"]["is_playing"]))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-041 transport play/stop" << std::endl;
+            return 1;
+        }
+
+        std::cout << "[SMOKE_TEST] WO-041 companion headless opt-in, status parsing, VO/Soundboard allow-list RPCs PASS" << std::endl;
     }
 
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------

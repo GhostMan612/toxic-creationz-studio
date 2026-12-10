@@ -154,6 +154,7 @@ set(TCS_OWN_CXX_SOURCES
     src/GhostKnowledge.cpp
     src/GhostTutorComponent.cpp
     src/HardwarePluginEditors.cpp
+    src/LanCompanionController.cpp
     src/Main.cpp
     src/MainComponent.cpp
     src/MidiKeyboardDock.cpp
@@ -444,6 +445,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/LayoutState.h
         src/DetachablePanelWindow.h
         src/DetachablePanelWindow.cpp
+        src/LanCompanionController.h
+        src/LanCompanionController.cpp
         src/HardwarePluginEditors.h
         src/HardwarePluginEditors.cpp
         src/PluginPresetManager.h

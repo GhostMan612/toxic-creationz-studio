@@ -1,6 +1,6 @@
 {
-  "tool_count": 87,
-  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 87 (WO-040 added four drum808 tools) (re-recorded 2026-12-09 against main 4efa9722 (post-#81) after the Magenta sidecar wiring: 78 -> 83).",
+  "tool_count": 89,
+  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 89 (WO-041 added two companion tools) (WO-040 added four drum808 tools) (re-recorded 2026-12-09 against main 4efa9722 (post-#81) after the Magenta sidecar wiring: 78 -> 83).",
   "tools": [
     {
       "name": "get_session_state",
@@ -895,6 +895,16 @@
         "bank",
         "bars"
       ]
+    },
+    {
+      "name": "companion_status",
+      "description": "Report the LAN web companion's running state, URL(s) and allow-listed routes.\n\nReturns running=false when the companion has not been started or is not\nreachable. It never returns the PIN or the HMAC signing key.",
+      "parameters": []
+    },
+    {
+      "name": "companion_generate_pin",
+      "description": "Rotate the LAN companion PIN; existing web sessions are invalidated.\n\nReads the local companion status file and calls the authenticated\nloopback rotate endpoint. Returns the new PIN so the operator can enter\nit on the phone/tablet.",
+      "parameters": []
     }
   ]
 }

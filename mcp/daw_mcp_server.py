@@ -17,7 +17,7 @@ pre-share one by setting TCS_DAW_IPC_TOKEN in the environment before
 launching both processes (the reliable path for a GUI double-click launch).
 
 The token carries a scope (TCS_DAW_IPC_SCOPE, default "read_only"): every
-one of the 87 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
+one of the 89 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
 DESTRUCTIVE, and require_scope enforces the mapping before dispatch — a
 tool called without its required scope fails with a clear error instead of
 silently succeeding. The DAW enforces the same read-only line on its side,
@@ -636,7 +636,7 @@ async def send_daw_rpc(
 # P-01: per-tool authorization. Every @mcp.tool() in this module MUST have
 # exactly one entry here, keyed by the tool function's name; require_scope
 # raises at import time for a tool with no entry, so an unmapped tool can
-# never run (fail closed). The count stays 87 — tools are not consolidated
+# never run (fail closed). The count stays 89 — tools are not consolidated
 # (M-D4 is Glenn's call).
 #
 #   READ_ONLY   — pure reads / local computation; no DAW, file, or settings
@@ -656,7 +656,7 @@ async def send_daw_rpc(
 #                 configured; they stay MUTATE because their default backends
 #                 are local and the spend needs an explicit backend choice.
 TOOL_SCOPES: dict[str, IpcScope] = {
-    # READ_ONLY (22)
+    # READ_ONLY (23)
     "get_session_state": IpcScope.READ_ONLY,
     "get_piano_roll_notes": IpcScope.READ_ONLY,
     "list_recording_inputs": IpcScope.READ_ONLY,
@@ -682,7 +682,7 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     # DESTRUCTIVE (2)
     "forget_voice": IpcScope.DESTRUCTIVE,
     "ask_hybrid_brain": IpcScope.DESTRUCTIVE,
-    # MUTATE (63)
+    # MUTATE (64)
     "create_instrument_track": IpcScope.MUTATE,
     "write_piano_roll_notes": IpcScope.MUTATE,
     "set_mixer_channel": IpcScope.MUTATE,
@@ -746,6 +746,8 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     "drum808_set_step": IpcScope.MUTATE,
     "drum808_apply_euclidean": IpcScope.MUTATE,
     "drum808_bake_to_midi": IpcScope.MUTATE,
+    "companion_status": IpcScope.READ_ONLY,
+    "companion_generate_pin": IpcScope.MUTATE,
 }
 
 
@@ -3677,6 +3679,97 @@ async def drum808_bake_to_midi(track_index: int = 0, bank: int = 0, bars: int = 
         "bank": max(0, min(3, int(bank))),
         "bars": max(1, min(16, int(bars))),
     })
+
+
+def _companion_status_file() -> Path:
+    return Path.home() / "Documents" / "Toxic Creationz Studio" / "companion_status.json"
+
+
+def _read_companion_status() -> dict[str, Any] | None:
+    import json as _json
+
+    try:
+        data = _json.loads(_companion_status_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _companion_reachable(url: str, timeout: float = 0.5) -> bool:
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    try:
+        with socket.create_connection((parsed.hostname or "127.0.0.1", parsed.port or 9460),
+                                      timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _rotate_companion_pin(url: str, pin: str, timeout: float = 2.0) -> dict[str, Any]:
+    import json as _json
+    import urllib.request
+
+    request = urllib.request.Request(
+        url.rstrip("/") + "/api/rotate_pin",
+        data=b"{}",
+        method="POST",
+        headers={"X-TCS-PIN": pin, "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return _json.loads(response.read().decode("utf-8"))
+
+
+@mcp.tool()
+@require_scope
+async def companion_status() -> dict[str, Any]:
+    """Report the LAN web companion's running state, URL(s) and allow-listed routes.
+
+    Returns running=false when the companion has not been started or is not
+    reachable. It never returns the PIN or the HMAC signing key.
+    """
+    from lan_companion_server import ROUTES
+
+    routes = sorted(f"{verb} {path}" for (verb, path) in ROUTES)
+    status = _read_companion_status()
+
+    if status is None:
+        return {"running": False, "urls": [], "allowed_routes": routes, "pin_configured": False}
+
+    urls = [u for u in status.get("urls", []) if isinstance(u, str)]
+    running = any(_companion_reachable(u) for u in urls)
+    return {
+        "running": running,
+        "urls": urls,
+        "allowed_routes": routes,
+        "pin_configured": bool(status.get("pin")),
+    }
+
+
+@mcp.tool()
+@require_scope
+async def companion_generate_pin() -> dict[str, Any]:
+    """Rotate the LAN companion PIN; existing web sessions are invalidated.
+
+    Reads the local companion status file and calls the authenticated
+    loopback rotate endpoint. Returns the new PIN so the operator can enter
+    it on the phone/tablet.
+    """
+    status = _read_companion_status()
+
+    if status is None or not status.get("pin"):
+        return {"rotated": False, "error": "companion is not running"}
+
+    urls = [u for u in status.get("urls", []) if isinstance(u, str)]
+    url = next((u for u in urls if _companion_reachable(u)), None)
+
+    if url is None:
+        return {"rotated": False, "error": "companion is not reachable"}
+
+    result = await run_worker(_rotate_companion_pin, url, str(status["pin"]), budget=2.0)
+    return {"rotated": True, "pin": result.get("pin", ""), "url": url}
 
 
 if __name__ == "__main__":
