@@ -67,7 +67,30 @@ if ($LASTEXITCODE -ne 0 -or -not $CommitSha) { $CommitSha = "unknown" }
     "commit: $CommitSha"
 ) | Set-Content -Path (Join-Path $StageDir "VERSION.txt") -Encoding utf8
 
-Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -Force
+# Build the archive with an explicit forward-slash entry name. Windows
+# PowerShell 5.1's Compress-Archive writes `mcp\daw_mcp_server.py` (a
+# backslash), which is not the ZIP-spec path form and breaks the GetEntry
+# validation below as well as non-Windows extractors. PowerShell 7 happened
+# to write forward slashes, so the gate was version-dependent.
+if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$ZipStream = [System.IO.File]::Open($ZipPath, [System.IO.FileMode]::CreateNew)
+try {
+    $ZipWriter = New-Object System.IO.Compression.ZipArchive($ZipStream, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $StageRoot = (Resolve-Path $StageDir).Path
+        Get-ChildItem -Path $StageRoot -Recurse -File | ForEach-Object {
+            $RelativeName = $_.FullName.Substring($StageRoot.Length + 1).Replace('\', '/')
+            $Entry = $ZipWriter.CreateEntry($RelativeName, [System.IO.Compression.CompressionLevel]::Optimal)
+            $EntryStream = $Entry.Open()
+            try {
+                $SourceStream = [System.IO.File]::OpenRead($_.FullName)
+                try { $SourceStream.CopyTo($EntryStream) } finally { $SourceStream.Dispose() }
+            } finally { $EntryStream.Dispose() }
+        }
+    } finally { $ZipWriter.Dispose() }
+} finally { $ZipStream.Dispose() }
 
 # Validate the zip against the same gate the brief records for the manual
 # check (audit D9): exactly the 13 expected files, no more and no fewer, and

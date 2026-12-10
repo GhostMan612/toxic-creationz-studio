@@ -17,6 +17,12 @@
 #include "FxFingerprintAnalyzer.h"
 #include "MixCdBlender.h"
 #include "VocalPitchTunerPlugins.h"
+#include "Tr808SequencerState.h"
+
+static_assert (tcs::Tr808SequencerState::kNumVoices == 8
+               && tcs::Tr808SequencerState::kNumSteps == 16
+               && tcs::Tr808SequencerState::kNumBanks == 4,
+               "WO-040 sequencer state must stay GUI-free and fixed-size in tcs_core_isolation");
 
 namespace tcs
 {

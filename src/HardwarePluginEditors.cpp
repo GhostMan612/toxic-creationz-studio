@@ -308,18 +308,41 @@ Tr808Editor::Tr808Editor (te::Plugin& p)
     addKnob ("midTomLevel", "MT LEVEL", 248, 122, 66);
     addKnob ("hatLevel", "CH/OH LEVEL", 324, 122, 66);
 
-    const int padNotes[6] = { 36, 38, 42, 46, 45, 48 };
-    const char* names[6] = { "KICK", "SNARE", "CH", "OH", "LT", "MT" };
-    for (int i = 0; i < 6; ++i)
+    // WO-040 voice order: BD, SD, LT, MT, HT, RS, CP, CH (OH stays MIDI 46).
+    const int padNotes[8] = { 36, 38, 41, 45, 48, 37, 39, 42 };
+    const char* names[8] = { "KICK", "SNARE", "LT", "MT", "HT", "RIM", "CLAP", "CH" };
+    for (int i = 0; i < 8; ++i)
     {
         addPad (names[i], 20 + i * 102, 172, 92, 56,
-                i < 3 ? crimson : (i < 5 ? amber : silkscreen),
+                i < 2 ? crimson : (i < 5 ? amber : (i < 7 ? juce::Colour (0xffff8000) : silkscreen)),
                 [this, note = padNotes[i]]()
                 {
                     if (auto* drum = dynamic_cast<Tr808DrumPlugin*> (&plugin))
                         drum->triggerAudition (note);
                 });
     }
+
+    if (auto* drum = dynamic_cast<Tr808DrumPlugin*> (&plugin))
+    {
+        sequencer = std::make_unique<Tr808SequencerComponent> (*drum);
+        addAndMakeVisible (*sequencer);
+        panelHeight = 570;
+        setSize (panelWidth, panelHeight);
+    }
+}
+
+Tr808Editor::~Tr808Editor()
+{
+    sequencer.reset();
+}
+
+void Tr808Editor::resized()
+{
+    HardwareEditorBase::resized();
+
+    if (sequencer != nullptr)
+        sequencer->setBounds (20, 332, juce::jmax (320, getWidth() - 40),
+                             juce::jmax (180, getHeight() - 344));
 }
 
 void Tr808Editor::updateMeters()

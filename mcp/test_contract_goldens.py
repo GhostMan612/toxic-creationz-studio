@@ -8,7 +8,7 @@
   lands the pinned SDK in CI, this leg is CI-only by design (the VM has
   no mcp/pydantic).
 - M-B5 tool-list snapshot: mcp/tests/golden/tools_list_snapshot.json
-  pins all 83 tool names + descriptions + parameter names, extracted
+  pins all 87 tool names + descriptions + parameter names, extracted
   from the source by AST. Until D6 lands, the snapshot is AST-extracted,
   NOT a live-server snapshot; the live-server snapshot replaces it once
   the SDK runs in CI. A rename / description / parameter change fails
@@ -431,9 +431,9 @@ class ContractGoldensTests(unittest.TestCase):
             (_GOLDEN_DIR / "tools_list_snapshot.json").read_text(
                 encoding="utf-8"))
         extracted = extract_tool_table()
-        self.assertEqual(snapshot["tool_count"], 83,
-                         "snapshot must pin the verified-live count of 83")
-        self.assertEqual(len(snapshot["tools"]), 83)
+        self.assertEqual(snapshot["tool_count"], 87,
+                         "snapshot must pin the verified-live count of 87")
+        self.assertEqual(len(snapshot["tools"]), 87)
         self.assertEqual(snapshot["tools"], extracted,
                          "tool table drifted: rename / description / "
                          "parameter change — update the snapshot deliberately, "

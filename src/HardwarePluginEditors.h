@@ -6,6 +6,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <tracktion_engine/tracktion_engine.h>
 
+#include "Tr808SequencerComponent.h"
+
 #include <functional>
 #include <memory>
 #include <vector>
@@ -87,8 +89,11 @@ class Tr808Editor : public HardwareEditorBase
 {
 public:
     explicit Tr808Editor (te::Plugin& p);
+    ~Tr808Editor() override;
+    void resized() override;
     void syncFromPlayheadBeats (double beats, bool isPlaying);
     int getActiveStep() const noexcept { return activeStep; }
+    Tr808SequencerComponent* getSequencerComponent() const noexcept { return sequencer.get(); }
 private:
     void updateMeters() override;
     void syncPlayhead (double beats, bool isPlaying) override;
@@ -98,6 +103,7 @@ private:
     int lastPaintedStep = -2;
     // N-02: upper-cased column labels, computed once in the ctor.
     juce::String columnsUpper[11];
+    std::unique_ptr<Tr808SequencerComponent> sequencer;
 };
 
 class VintageSamplerEditor : public HardwareEditorBase

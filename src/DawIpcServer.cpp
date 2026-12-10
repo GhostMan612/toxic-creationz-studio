@@ -693,6 +693,7 @@ bool DawIpcServer::isReadOnlyIpcMethod (const juce::String& method)
         "ghost.get_state",
         "theory.get_catalog",
         "rpg.get_state",
+        "drum808.get_pattern",
         // Q-10: the health probe is a pure read; the wrapper answers it
         // before the scope check, and this entry documents it as read-only.
         "daw.ping",
@@ -1003,6 +1004,28 @@ juce::String DawIpcServer::ghostSessionSnapshot() const
     return "tracks=" + juce::String (te::getAudioTracks (*edit).size()) + " [" + names
          + "] bpm=" + juce::String (bpm, 1);
 }
+
+namespace
+{
+// WO-040: finds the TR-808 on a track, whether it sits directly in the track's
+// plugin list or inside one of its rack instances.
+Tr808DrumPlugin* findTr808OnTrack (te::AudioTrack& track)
+{
+    for (auto* p : track.pluginList)
+    {
+        if (auto* drum = dynamic_cast<Tr808DrumPlugin*> (p))
+            return drum;
+
+        if (auto* rackInstance = dynamic_cast<te::RackInstance*> (p))
+            if (rackInstance->type != nullptr)
+                for (auto* rackPlugin : rackInstance->type->getPlugins())
+                    if (auto* drum = dynamic_cast<Tr808DrumPlugin*> (rackPlugin))
+                        return drum;
+    }
+
+    return nullptr;
+}
+} // namespace
 
 juce::String DawIpcServer::dispatchMethod (const juce::var& id,
                                            const juce::String& method,
@@ -1645,6 +1668,152 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         res->setProperty ("rack_index", rackIdx);
         res->setProperty ("action", action);
         res->setProperty ("connection_count", rack->getConnections().size());
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    // 10b. WO-040: TR-808 16-step sequencer control
+    if (method == "drum808.get_pattern" || method == "drum808.set_step"
+        || method == "drum808.apply_euclidean" || method == "drum808.bake_to_midi")
+    {
+        const int trackIdx = static_cast<int> (params.getProperty ("trackIndex", 0));
+        const int bank = juce::jlimit (0, tcs::Tr808SequencerState::kNumBanks - 1,
+                                      static_cast<int> (params.getProperty ("bank", 0)));
+        auto tracks = te::getAudioTracks (*edit);
+
+        if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+            return makeErrorResponse (id, -32602, "Invalid trackIndex");
+
+        auto* track = tracks[trackIdx];
+        auto* drum = findTr808OnTrack (*track);
+
+        if (drum == nullptr)
+            return makeErrorResponse (id, -32603, "No TR-808 Drum Synth on that track");
+
+        auto& seq = drum->getSequencerState();
+
+        if (method == "drum808.get_pattern")
+        {
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("enabled", drum->isInternalSequencerEnabled());
+            res->setProperty ("activeBank", drum->getActiveBank());
+            res->setProperty ("bank", bank);
+            res->setProperty ("swing", static_cast<double> (seq.getSwing (bank)));
+            res->setProperty ("accentBoost", seq.getAccentBoost (bank));
+
+            juce::Array<juce::var> voicesOut;
+
+            for (int voice = 0; voice < tcs::Tr808SequencerState::kNumVoices; ++voice)
+            {
+                auto* voiceObj = new juce::DynamicObject();
+                voiceObj->setProperty ("index", voice);
+                voiceObj->setProperty ("name", tcs::Tr808SequencerState::getVoiceName (voice));
+                voiceObj->setProperty ("midiNote",
+                                       static_cast<int> (tcs::Tr808SequencerState::kMidiNotes[static_cast<size_t> (voice)]));
+                voiceObj->setProperty ("muted", seq.isVoiceMuted (bank, voice));
+
+                juce::Array<juce::var> stepsOut;
+
+                for (int step = 0; step < tcs::Tr808SequencerState::kNumSteps; ++step)
+                {
+                    const auto s = seq.getStep (bank, voice, step);
+                    auto* stepObj = new juce::DynamicObject();
+                    stepObj->setProperty ("active", s.active);
+                    stepObj->setProperty ("velocity", static_cast<int> (s.velocity));
+                    stepObj->setProperty ("accent", s.accent);
+                    stepObj->setProperty ("probability", static_cast<int> (s.probability));
+                    stepsOut.add (juce::var (stepObj));
+                }
+
+                voiceObj->setProperty ("steps", stepsOut);
+                voicesOut.add (juce::var (voiceObj));
+            }
+
+            res->setProperty ("voices", voicesOut);
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "drum808.set_step")
+        {
+            const int voice = juce::jlimit (0, tcs::Tr808SequencerState::kNumVoices - 1,
+                                            static_cast<int> (params.getProperty ("voice", 0)));
+            const int step = juce::jlimit (0, tcs::Tr808SequencerState::kNumSteps - 1,
+                                           static_cast<int> (params.getProperty ("step", 0)));
+
+            auto s = seq.getStep (bank, voice, step);
+            s.active = static_cast<bool> (params.getProperty ("active", true));
+            s.velocity = static_cast<std::uint8_t> (
+                juce::jlimit (1, 127, static_cast<int> (params.getProperty ("velocity", 100))));
+            s.accent = static_cast<bool> (params.getProperty ("accent", false));
+            s.probability = static_cast<std::uint8_t> (
+                juce::jlimit (0, 100, static_cast<int> (params.getProperty ("probability", 100))));
+
+            edit->getUndoManager().beginNewTransaction ("808 Set Step");
+            seq.setStep (bank, voice, step, s);
+            drum->persistSequencerState();
+
+            if (onEditMutatedByRpc)
+                onEditMutatedByRpc ("MCP 808 step updated");
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("trackIndex", trackIdx);
+            res->setProperty ("bank", bank);
+            res->setProperty ("voice", voice);
+            res->setProperty ("step", step);
+            res->setProperty ("active", s.active);
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "drum808.apply_euclidean")
+        {
+            const int voice = juce::jlimit (0, tcs::Tr808SequencerState::kNumVoices - 1,
+                                            static_cast<int> (params.getProperty ("voice", 0)));
+            const int pulses = juce::jlimit (0, tcs::Tr808SequencerState::kNumSteps,
+                                             static_cast<int> (params.getProperty ("pulses", 5)));
+            const int steps = juce::jlimit (1, tcs::Tr808SequencerState::kNumSteps,
+                                            static_cast<int> (params.getProperty ("steps", 16)));
+            const int rotation = static_cast<int> (params.getProperty ("rotation", 0));
+
+            edit->getUndoManager().beginNewTransaction ("808 Euclidean Fill");
+            seq.applyEuclidean (bank, voice, pulses, steps, rotation);
+
+            if (onEditMutatedByRpc)
+                onEditMutatedByRpc ("MCP 808 Euclidean fill");
+
+            drum->persistSequencerState();
+
+            int activeCount = 0;
+            for (int step = 0; step < tcs::Tr808SequencerState::kNumSteps; ++step)
+                if (seq.isStepActive (bank, voice, step))
+                    ++activeCount;
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("trackIndex", trackIdx);
+            res->setProperty ("bank", bank);
+            res->setProperty ("voice", voice);
+            res->setProperty ("pulses", pulses);
+            res->setProperty ("steps", steps);
+            res->setProperty ("rotation", rotation);
+            res->setProperty ("activeSteps", activeCount);
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        // drum808.bake_to_midi
+        const int bars = juce::jlimit (1, 16, static_cast<int> (params.getProperty ("bars", 4)));
+        const int bakedNotes = drum->bakeBankToMidiClip (*track, bank, bars);
+
+        if (bakedNotes <= 0)
+            return makeErrorResponse (id, -32603, "Failed to bake 808 bank to MIDI");
+
+        if (onEditMutatedByRpc)
+            onEditMutatedByRpc ("MCP baked 808 bank to MIDI");
+
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("bakedNotes", bakedNotes);
+        res->setProperty ("clipName", "808 Bank " + juce::String::charToString (
+            static_cast<juce::juce_wchar> ('A' + bank)));
+        res->setProperty ("trackIndex", trackIdx);
+        res->setProperty ("bank", bank);
+        res->setProperty ("bars", bars);
         return makeResultResponse (id, juce::var (res));
     }
 

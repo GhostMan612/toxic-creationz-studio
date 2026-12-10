@@ -2975,18 +2975,18 @@ class Recon6AuthTests(unittest.TestCase):
         self.assertEqual(res, {"removed": 1})
         mock_forget.assert_called_once_with(None, True)
 
-    def test_scope_table_covers_all_83_tools(self) -> None:
+    def test_scope_table_covers_all_87_tools(self) -> None:
         srv = _load_daw_mcp_server()
         tools = {name for name, fn in vars(srv).items() if getattr(fn, "_tcs_tool", False)}
 
-        self.assertEqual(len(tools), 83)
+        self.assertEqual(len(tools), 87)
         self.assertEqual(set(srv.TOOL_SCOPES), tools)
         for name, scope in srv.TOOL_SCOPES.items():
             self.assertIsInstance(scope, srv.IpcScope)
             self.assertEqual(getattr(srv, name)._required_scope, scope)
 
         read_only = {n for n, s in srv.TOOL_SCOPES.items() if s == srv.IpcScope.READ_ONLY}
-        self.assertEqual(len(read_only), 21)
+        self.assertEqual(len(read_only), 22)
         destructive = {n for n, s in srv.TOOL_SCOPES.items() if s == srv.IpcScope.DESTRUCTIVE}
         self.assertEqual(destructive, {"forget_voice", "ask_hybrid_brain"})
 
@@ -4815,7 +4815,7 @@ class TestW2_15(unittest.TestCase):
         table = self._tool_table()
         # Tool count moved since the spec's "75" — the live count is pinned
         # here and in the M-B5 snapshot, never hard-coded from the spec.
-        self.assertEqual(len(table), 83)
+        self.assertEqual(len(table), 87)
         for (tool, param), (_filename, _func, _mode, values) in self.ENUM_PARAMS.items():
             doc, _params = table[tool]
             self.assertIn(param, doc, f"{tool} docstring must name its {param} parameter")

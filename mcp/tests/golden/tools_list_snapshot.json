@@ -1,6 +1,6 @@
 {
-  "tool_count": 83,
-  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 83 (re-recorded 2026-12-09 against main 4efa9722 (post-#81) after the Magenta sidecar wiring: 78 -> 83).",
+  "tool_count": 87,
+  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 87 (WO-040 added four drum808 tools) (re-recorded 2026-12-09 against main 4efa9722 (post-#81) after the Magenta sidecar wiring: 78 -> 83).",
   "tools": [
     {
       "name": "get_session_state",
@@ -851,6 +851,49 @@
       "description": "Apply a native master bus chain preset.\n\nParams:\n  preset: \"Streaming -14 LUFS\" (default) | \"Club Punch\" | \"Warm Broadcast\".",
       "parameters": [
         "preset"
+      ]
+    },
+    {
+      "name": "drum808_get_pattern",
+      "description": "Read the TR-808 16-step sequencer pattern for one bank.\n\nParams:\n  track_index: DAW track index holding the TR-808 (default 0, floored at 0).\n  bank: Pattern bank A/B/C/D (0..3, clamped; default 0).",
+      "parameters": [
+        "track_index",
+        "bank"
+      ]
+    },
+    {
+      "name": "drum808_set_step",
+      "description": "Edit one step of the TR-808 sequencer.\n\nParams:\n  track_index: DAW track index holding the TR-808 (floored at 0).\n  bank: Pattern bank 0..3 (clamped).\n  voice: Voice 0..7 = BD, SD, LT, MT, HT, RS, CP, CH (clamped).\n  step: Step 0..15 (clamped).\n  active: Whether the step fires (default True).\n  velocity: 1..127 (clamped, default 110).\n  accent: Adds the bank accent boost (default False).\n  probability: 0..100 % chance to fire (clamped, default 100).",
+      "parameters": [
+        "track_index",
+        "bank",
+        "voice",
+        "step",
+        "active",
+        "velocity",
+        "accent",
+        "probability"
+      ]
+    },
+    {
+      "name": "drum808_apply_euclidean",
+      "description": "Fill one TR-808 voice with a Euclidean (Bjorklund) rhythm.\n\nParams:\n  track_index: DAW track index holding the TR-808 (floored at 0).\n  bank: Pattern bank 0..3 (clamped).\n  voice: Voice 0..7 (clamped).\n  pulses: Number of hits 0..16 (clamped, default 5).\n  steps: Pattern length 1..16 (clamped, default 16).\n  rotation: Rotation offset in steps (can be negative).",
+      "parameters": [
+        "track_index",
+        "bank",
+        "voice",
+        "pulses",
+        "steps",
+        "rotation"
+      ]
+    },
+    {
+      "name": "drum808_bake_to_midi",
+      "description": "Bake one TR-808 bank into a swung MIDI clip on the track.\n\nParams:\n  track_index: DAW track index holding the TR-808 (floored at 0).\n  bank: Pattern bank 0..3 (clamped).\n  bars: Clip length in bars 1..16 (clamped, default 4).",
+      "parameters": [
+        "track_index",
+        "bank",
+        "bars"
       ]
     }
   ]

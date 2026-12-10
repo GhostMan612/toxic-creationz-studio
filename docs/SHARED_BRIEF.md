@@ -5,6 +5,10 @@
   The user explicitly overrode the blueprint's old no-PR rule. Release 5/5, Python 114/114,
   default Windows ASAN and portable-package gates passed; see the verification record
   and sanitizer limitation below.
+- WO-040 / Phase 23 (editable 16-step TR-808 sequencer) is under implementation on
+  `dev/v2.4-808-sequencer` in the dedicated worktree `C:\tcs-worktrees\v2.4-808-sequencer`,
+  cut from `origin/main` `d8ca026`. Its blueprint package (`PHASE23-26-ROADMAP.md`,
+  `WO-040`..`WO-043`) is committed there. No PR, merge or release is claimed yet.
 - Remote inventory: sixteen branch heads (main + eight dev branches + five docs/handbooks branches + two audit-fix branches). No branches, tags,
   or existing releases are deleted or rewritten by this reconciliation.
 - See [Repository reconciliation](#repository-reconciliation-wo-001wo-039) for
