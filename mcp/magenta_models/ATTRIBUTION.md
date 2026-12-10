@@ -7,11 +7,16 @@ License: Apache License 2.0 — full text in `LICENSE` in this directory.
 
 Files copied verbatim (45) from `magenta/models/{melody_rnn,music_vae,drums_rnn,performance_rnn}/` at that commit. No modifications. Per-file Apache headers retained.
 
-Status: copy only. NOT wired as MCP tools — wiring deferred. The models
-need TensorFlow 2.9.1 / numpy 1.21.6 / note-seq 0.0.3 (pins do not resolve
-on Python 3.12) and support modules outside the copy scope
-(`magenta.pipelines`, `magenta.models.shared`, `magenta.contrib`,
-`magenta.common`, `note_seq`). See the PR body for the resume plan.
+Status: WIRED as MCP tools via `mcp/magenta_worker.py` (generation-only,
+offline, lazy import) — `list_magenta_models`,
+`generate_magenta_melody`, `generate_magenta_drums`,
+`generate_magenta_performance`, `generate_magenta_music_vae`. Support
+modules vendored alongside in `mcp/magenta/` (see its ATTRIBUTION.md).
+Runtime deps re-pinned for Python 3.12 in
+`mcp/requirements-magenta.txt` (TF 2.22.0 / note-seq 0.0.5 / numpy
+2.5.5); the upstream pins (TF 2.9.1 / numpy 1.21.6 / note-seq 0.0.3)
+do not resolve on Python 3.12. Checkpoints / .mag bundles are
+caller-supplied local files; nothing is downloaded.
 
 Not copied: `magenta-realtime` C++ engine (macOS-only), `ddsp`
 (research direction), any model weights (CC-BY-4.0, never bundled),
