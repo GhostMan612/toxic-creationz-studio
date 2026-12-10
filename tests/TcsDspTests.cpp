@@ -231,6 +231,50 @@ TEST_CASE ("A-M2: no heap allocation in applyToBuffer across all 17 rack plugins
         plugin->deinitialise();
 }
 
+TEST_CASE ("A-M2: Voice808 engine triggers at full density allocate nothing", "[alloc][a-m2][voice808]")
+{
+    // Spec 01 AC-2: drive the TR-808 plugin at full density — every drum
+    // note, every block — through the new pool/stealing/choke path and
+    // assert zero audio-thread allocations. Reuses this TU's scoped
+    // operator new counter; no other TU defines one.
+    tcs::test::HeadlessTestEdit fixture;
+
+    auto plugin = fixture.createPlugin (Tr808DrumPlugin::xmlTypeName);
+    REQUIRE (plugin != nullptr);
+    plugin->initialise (te::PluginInitialisationInfo {
+        tracktion::TimePosition::fromSeconds (0.0), 44100.0, 128 });
+
+    // 8 channels covers the TR-808's 5 outputs.
+    juce::AudioBuffer<float> buffer (8, 128);
+    buffer.clear();
+
+    // All nine drum notes, every block: pool fills, stealing fires,
+    // CH chokes OH — the whole engine path, at full density.
+    te::MidiMessageArray midi;
+    for (int note : { 36, 38, 41, 45, 48, 37, 39, 42, 46 })
+        midi.addMidiMessage (juce::MidiMessage::noteOn (1, note, static_cast<juce::uint8> (120)),
+                             0.0, te::MPESourceID{});
+
+    // Warm-up block outside the counter.
+    plugin->applyToBuffer (te::PluginRenderContext (
+        &buffer, 0, 128, &midi, 0.0, {}, false, false, false, false));
+
+    std::size_t allocations = 0;
+    {
+        ScopedAllocationCounting counting;
+        for (int block = 0; block < 100; ++block)
+        {
+            plugin->applyToBuffer (te::PluginRenderContext (
+                &buffer, 0, 128, &midi, 0.0, {}, false, false, false, false));
+        }
+        allocations = counting.count();
+    }
+
+    CHECK (allocations == 0);
+
+    plugin->deinitialise();
+}
+
 TEST_CASE ("A-M2 sabotage: the counter sees a heap allocation in a plugin render path", "[!shouldfail][alloc]")
 {
     // Negative control for the counting shim. This test MUST fail: it

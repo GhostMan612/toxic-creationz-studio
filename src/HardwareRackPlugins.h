@@ -9,6 +9,8 @@
 #include "VocalChannelPlugin.h"
 #include "RpgSoundboardPlugin.h"
 #include "Tr808SequencerState.h"
+#include "Voice808Engine.h"
+#include "StepVoiceRouter.h"
 
 #include <algorithm>
 #include <array>
@@ -131,10 +133,8 @@ public:
     void initialise (const te::PluginInitialisationInfo& info) override
     {
         lastSampleRate = std::max (8000.0, info.sampleRate);
-        rngSeed = 0x9e3779b9u;
+        voiceEngine.reset (lastSampleRate);
         currentPlayheadStep.store (-1, std::memory_order_relaxed);
-        for (auto& v : voices)
-            v = DrumVoice {};
     }
 
     void deinitialise() override {}
@@ -156,7 +156,6 @@ public:
         const int numCh = buf->getNumChannels();
         const int n = fc.bufferNumSamples;
         const int base = fc.bufferStartSample;
-        const float sampleInc = static_cast<float> (1.0 / lastSampleRate);
         const float tone  = juce::jlimit (38.0f, 90.0f, kickToneParam->getCurrentValue());
         const float kDec  = juce::jlimit (0.08f, 1.20f, kickDecayParam->getCurrentValue());
         const float snappy= juce::jlimit (0.0f, 1.0f, snareSnappyParam->getCurrentValue());
@@ -168,6 +167,12 @@ public:
         const float midTomLevel = juce::jlimit (0.0f, 1.5f, static_cast<float> (midTomLevelParam->getCurrentValue()));
         const float hatLevel = juce::jlimit (0.0f, 1.5f, static_cast<float> (hatLevelParam->getCurrentValue()));
 
+        // Spec 01: block params are copied into the engine once per block.
+        // A voice triggered this block snapshots these values; a knob move
+        // in a later block cannot change a voice that is already ringing.
+        voiceEngine.setBlockParams (tcs::Voice808BlockParams {
+            tone, kDec, snappy, hDec, kickLevel, snareLevel, lowTomLevel, midTomLevel, hatLevel });
+
         if (fc.bufferForMidiMessages != nullptr)
         {
             for (const auto& msg : *fc.bufferForMidiMessages)
@@ -175,11 +180,13 @@ public:
                 if (! msg.isNoteOn())
                     continue;
 
-                triggerNote (msg.getNoteNumber(), juce::jlimit (0.0f, 1.0f, msg.getFloatVelocity()));
+                voiceEngine.triggerNote (msg.getNoteNumber(), juce::jlimit (0.0f, 1.0f, msg.getFloatVelocity()));
             }
         }
 
-        triggerNote (pendingAuditionNote.exchange (-1), 0.9f);
+        const int auditionNote = pendingAuditionNote.exchange (-1);
+        if (auditionNote >= 0)
+            voiceEngine.triggerNote (auditionNote, 0.9f);
 
         // WO-040: internal 16-step sequencer. evaluateBlock() only touches
         // atomics and writes a fixed stack array; the sample loop below fires
@@ -212,15 +219,9 @@ public:
 
         for (int i = 0; i < n; ++i)
         {
-            // Sequencer triggers are sorted by offset: fire all events due at
-            // this sample before rendering it.
-            while (seqEventIndex < numSeqEvents
-                   && seqEvents[static_cast<std::size_t> (seqEventIndex)].sampleOffset <= i)
-            {
-                const auto& ev = seqEvents[static_cast<std::size_t> (seqEventIndex)];
-                triggerNote (static_cast<int> (ev.midiNote), static_cast<float> (ev.velocity) / 127.0f);
-                ++seqEventIndex;
-            }
+            // Sequencer triggers are sorted by offset: the router fires
+            // all events due at this sample before rendering it.
+            voiceRouter.dispatchDue (seqEvents.data(), numSeqEvents, seqEventIndex, i, voiceEngine);
 
             // Pin 1 / channel 0 is both "CV Accent In" and "Master L": read it
             // into a scalar before any output channel (including 0) is written.
@@ -228,31 +229,18 @@ public:
             const float accent = juce::jlimit (0.25f, 2.0f,
                                                1.0f + cv * accentDepth * 0.8f);
 
-            float kick = 0.0f, snare = 0.0f, hat = 0.0f, lowTom = 0.0f, midTom = 0.0f;
-            float highTom = 0.0f, rim = 0.0f, clap = 0.0f;
-
-            // Bridged-T damped sine sweep: kick + three toms.
-            renderDampedSine (voices[voiceKick],   kick,
-                              tone * 3.2f, tone, kDec, sampleInc);
-            renderDampedSine (voices[voiceLowTom], lowTom,
-                              tone * 2.4f, tone * 1.30f, kDec * 0.70f, sampleInc);
-            renderDampedSine (voices[voiceMidTom], midTom,
-                              tone * 3.0f, tone * 1.65f, kDec * 0.55f, sampleInc);
-            renderDampedSine (voices[voiceHighTom], highTom,
-                              tone * 3.6f, tone * 2.05f, kDec * 0.45f, sampleInc);
-            renderDampedSine (voices[voiceRim], rim,
-                              tone * 38.0f, tone * 26.0f, 0.035f, sampleInc);
+            // Spec 01: per-type voice sums from the engine. Mixing, CV
+            // accent and discrete outputs are unchanged from before.
+            const auto voiceOut = voiceEngine.renderSample();
+            const float kick = voiceOut.kick;
+            const float snare = voiceOut.snare;
+            const float hat = voiceOut.hat;
+            const float lowTom = voiceOut.lowTom;
+            const float midTom = voiceOut.midTom;
+            const float highTom = voiceOut.highTom;
+            const float rim = voiceOut.rim;
+            const float clap = voiceOut.clap;
             const float tom = lowTom * lowTomLevel + midTom * midTomLevel + highTom * midTomLevel;
-
-            // Snare: dual-tone body + 1-pole HP white noise.
-            renderSnare (voices[voiceSnare], snare, snappy, sampleInc);
-
-            // Hand clap: three decaying noise bursts.
-            renderClap (voices[voiceClap], clap, sampleInc);
-
-            // Hats: 6 inharmonic squares + HP + tanh diode clipping.
-            renderHat (voices[voiceCHat], hat, hDec, sampleInc);
-            renderHat (voices[voiceOHat], hat, hDec * 3.0f, sampleInc);
 
             const float master = (kick * kickLevel * 0.95f + snare * snareLevel * 0.62f
                                   + hat * hatLevel * 0.40f + tom * 0.55f
@@ -266,7 +254,12 @@ public:
         }
     }
 
-    bool isOHatActiveForSmokeTest() const noexcept { return voices[voiceOHat].active; }
+    // Spec 01: open-hat activity is now an engine query (pool voices
+    // only — a hat in the fade ring is fading out, not active).
+    bool isOHatActiveForSmokeTest() const noexcept
+    {
+        return voiceEngine.isTypeActive (tcs::Drum808Type::OpenHat);
+    }
 
     void restorePluginStateFromValueTree (const juce::ValueTree& v) override
     {
@@ -423,151 +416,16 @@ public:
 
 private:
     std::atomic<int> pendingAuditionNote { -1 };
-    static constexpr int voiceKick = 0, voiceSnare = 1, voiceCHat = 2;
-    static constexpr int voiceOHat = 3, voiceLowTom = 4, voiceMidTom = 5;
-    static constexpr int voiceHighTom = 6, voiceRim = 7, voiceClap = 8;
-    static constexpr int numVoices = 9;
-
-    struct DrumVoice
-    {
-        double phase   = 0.0;
-        double age     = 0.0;
-        double env     = 0.0;
-        double noiseLp = 0.0;
-        double oscPhase[6] {};
-        std::uint32_t noiseState = 0x9e3779b9u;
-        bool active = false;
-    };
-
-    void trigger (int index, float velocity)
-    {
-        auto& v = voices[static_cast<size_t> (index)];
-        v = DrumVoice {};
-        rngSeed = rngSeed * 1664525u + 1013904223u;
-        v.noiseState = (rngSeed != 0u) ? rngSeed : 0x9e3779b9u;
-        v.env = juce::jlimit (0.0f, 1.0f, velocity);
-        v.active = v.env > 0.0f;
-    }
-
-    void triggerNote (int note, float velocity) noexcept
-    {
-        switch (note)
-        {
-            case 36: trigger (voiceKick, velocity); break;
-            case 38: trigger (voiceSnare, velocity); break;
-            case 41: trigger (voiceLowTom, velocity); break;
-            case 45: trigger (voiceMidTom, velocity); break;
-            case 48: trigger (voiceHighTom, velocity); break;
-            case 37: trigger (voiceRim, velocity); break;
-            case 39: trigger (voiceClap, velocity); break;
-            case 42:
-                voices[voiceOHat].active = false; // Authentic 808 CHat chokes OHat
-                trigger (voiceCHat, velocity);
-                break;
-            case 46: trigger (voiceOHat, velocity); break;
-            default: break;
-        }
-    }
-
-    static float nextNoise (DrumVoice& v) noexcept
-    {
-        v.noiseState ^= v.noiseState << 13;
-        v.noiseState ^= v.noiseState >> 17;
-        v.noiseState ^= v.noiseState << 5;
-        return static_cast<float> (static_cast<int32_t> (v.noiseState)) / 2147483648.0f;
-    }
-
-    static float highPass (DrumVoice& v, float x, float coeff) noexcept
-    {
-        v.noiseLp += static_cast<double> (coeff) * (static_cast<double> (x) - v.noiseLp);
-        return x - static_cast<float> (v.noiseLp);
-    }
-
-    void renderDampedSine (DrumVoice& v, float& out, float startHz, float endHz,
-                          float decaySec, float sampleInc) noexcept
-    {
-        if (! v.active)
-            return;
-
-        const float ratio = std::exp (-static_cast<float> (v.age) * 40.0f);
-        const float hz = endHz + (startHz - endHz) * ratio;
-        v.phase += static_cast<double> (hz * sampleInc);
-        if (v.phase >= juce::MathConstants<double>::twoPi)
-            v.phase -= juce::MathConstants<double>::twoPi;
-
-        const float env = static_cast<float> (std::exp (-3.0 * v.age / std::max (0.01, static_cast<double> (decaySec))));
-        out = static_cast<float> (std::sin (v.phase)) * env * static_cast<float> (v.env);
-        advance (v, decaySec, sampleInc);
-    }
-
-    void renderSnare (DrumVoice& v, float& out, float snappy, float sampleInc) noexcept
-    {
-        if (! v.active)
-            return;
-
-        v.phase += juce::MathConstants<double>::twoPi * (180.0 * sampleInc);
-        if (v.phase >= juce::MathConstants<double>::twoPi)
-            v.phase -= juce::MathConstants<double>::twoPi;
-
-        const float body = static_cast<float> (std::sin (v.phase)) * 0.65f
-                         + static_cast<float> (std::sin (v.phase * 1.8333)) * 0.35f;
-        const float noise = highPass (v, nextNoise (v), 0.04f);
-        const float env = static_cast<float> (std::exp (-14.0 * v.age));
-        out = (body * (1.0f - 0.35f * snappy) + noise * snappy * 0.85f) * env * static_cast<float> (v.env);
-        advance (v, 0.42f, sampleInc);
-    }
-
-    void renderHat (DrumVoice& v, float& out, float decaySec, float sampleInc) noexcept
-    {
-        if (! v.active)
-            return;
-
-        static constexpr float oscHz[6] = { 205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f };
-
-        float sum = 0.0f;
-
-        for (int k = 0; k < 6; ++k)
-        {
-            v.oscPhase[k] += juce::MathConstants<double>::twoPi * (static_cast<double> (oscHz[k]) * sampleInc);
-            if (v.oscPhase[k] >= juce::MathConstants<double>::twoPi)
-                v.oscPhase[k] -= juce::MathConstants<double>::twoPi;
-            sum += v.oscPhase[k] < juce::MathConstants<double>::pi ? 1.0f : -1.0f;
-        }
-
-        const float hp = highPass (v, sum * (1.0f / 6.0f), 0.28f);
-        const float env = static_cast<float> (std::exp (-3.0 * v.age / std::max (0.01, static_cast<double> (decaySec))));
-        out = std::tanh (2.6f * hp) * 0.72f * env * static_cast<float> (v.env);
-        advance (v, decaySec, sampleInc);
-    }
-
-    void renderClap (DrumVoice& v, float& out, float sampleInc) noexcept
-    {
-        if (! v.active)
-            return;
-
-        const float noise = highPass (v, nextNoise (v), 0.55f);
-        const float t = static_cast<float> (v.age);
-        const float burst = std::exp (-t * 90.0f)
-                          + 0.70f * std::exp (-std::max (0.0f, t - 0.012f) * 120.0f)
-                          + 0.50f * std::exp (-std::max (0.0f, t - 0.024f) * 140.0f);
-        out = noise * burst * static_cast<float> (v.env) * 0.8f;
-        advance (v, 0.08f, sampleInc);
-    }
-
-    static void advance (DrumVoice& v, float decaySec, float sampleInc) noexcept
-    {
-        v.age += sampleInc;
-        const double lifetime = std::max (0.02, static_cast<double> (decaySec) * 3.0);
-        if (v.age > lifetime || v.env < 0.0001)
-            v.active = false;
-    }
 
     juce::CachedValue<float> kickDecayValue, kickToneValue, snareSnappyValue, hatDecayValue, accentValue;
     juce::CachedValue<float> kickLevelValue, snareLevelValue, lowTomLevelValue, midTomLevelValue, hatLevelValue;
     te::AutomatableParameter::Ptr kickDecayParam, kickToneParam, snareSnappyParam, hatDecayParam, accentParam;
     te::AutomatableParameter::Ptr kickLevelParam, snareLevelParam, lowTomLevelParam, midTomLevelParam, hatLevelParam;
-    std::array<DrumVoice, numVoices> voices {};
-    std::uint32_t rngSeed = 0x9e3779b9u;
+    // Spec 01: the voice engine owns the pool + fade ring; the router
+    // owns the note -> type table. Both are fixed-size members — no
+    // allocation in applyToBuffer().
+    tcs::Voice808Engine voiceEngine {};
+    tcs::StepVoiceRouter voiceRouter {};
     double lastSampleRate = 44100.0;
 
     // WO-040 sequencer. The pattern itself lives in Tr808SequencerState

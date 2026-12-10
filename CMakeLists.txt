@@ -148,6 +148,7 @@ set(TCS_OWN_CXX_SOURCES
     src/CoreLinkCheck.cpp
     src/DawIpcServer.cpp
     src/DetachablePanelWindow.cpp
+    src/DrumVoice.cpp
     src/GameAssetExporter.cpp
     src/GameForgeComponent.cpp
     src/GhostBrain.cpp
@@ -173,8 +174,10 @@ set(TCS_OWN_CXX_SOURCES
     src/ScriptPrompterComponent.cpp
     src/SfxForgeEngine.cpp
     src/StepSequencerComponent.cpp
+    src/StepVoiceRouter.cpp
     src/Tr808SequencerComponent.cpp
     src/UiSoundService.cpp
+    src/Voice808Engine.cpp
     src/WaveformEditorComponent.cpp
 )
 if(NOT MSVC)
@@ -215,7 +218,10 @@ add_library(tcs_core STATIC
     # archive without resolving symbols, so the failure would only surface
     # at the Android shell's first .so link.
     src/AutomationManager.cpp
+    src/DrumVoice.cpp
     src/SfxForgeEngine.cpp
+    src/StepVoiceRouter.cpp
+    src/Voice808Engine.cpp
     src/GameAssetExporter.cpp
     src/MusicTheoryEngine.cpp
     src/RpgSoundboardPlugin.cpp
@@ -321,7 +327,10 @@ if(TCS_BUILD_CORE_ISOLATION_CHECK)
         src/PluginPresetManager.cpp
         src/AudioToMidiTranscriber.cpp
         src/AutomationManager.cpp
+        src/DrumVoice.cpp
         src/SfxForgeEngine.cpp
+        src/StepVoiceRouter.cpp
+        src/Voice808Engine.cpp
         src/GameAssetExporter.cpp
         src/MusicTheoryEngine.cpp
         src/RpgSoundboardPlugin.cpp
@@ -587,6 +596,7 @@ if(TCS_BUILD_TESTS AND NOT ANDROID)
         tests/TcsDspTests.cpp
         tests/TcsExportPathGuardTests.cpp
         tests/TcsLoudnessTests.cpp
+        tests/TcsVoice808Tests.cpp
         tests/TcsAiBrainSettingsTests.cpp
         # GhostBrain/GhostKnowledge are desktop-only sources (AIDAW
         # target); compiling them into this target too is intentional —
@@ -632,7 +642,7 @@ if(TCS_BUILD_TESTS AND NOT ANDROID)
     # TCS_PLATFORM_COMPILE_OPTIONS; GCC/Clang get -Werror per file).
     if(NOT MSVC)
         set_source_files_properties(
-            tests/TcsTestMain.cpp tests/TcsTests.cpp tests/TcsDspTests.cpp tests/TcsExportPathGuardTests.cpp tests/TcsLoudnessTests.cpp
+            tests/TcsTestMain.cpp tests/TcsTests.cpp tests/TcsDspTests.cpp tests/TcsExportPathGuardTests.cpp tests/TcsLoudnessTests.cpp tests/TcsVoice808Tests.cpp
             PROPERTIES COMPILE_OPTIONS -Werror)
     endif()
 
