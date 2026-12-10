@@ -41,6 +41,8 @@
 
 namespace te = tracktion::engine;
 
+class LanCompanionController;
+
 class MainComponent : public juce::Component,
                       private juce::Timer,
                       private juce::ValueTree::Listener
@@ -346,6 +348,7 @@ private:
     juce::TextButton ghostToggleButton     { "GHOST" };
     juce::TextButton mixCdToggleButton     { "MixCD" };
     juce::TextButton stepsToggleButton     { "Steps" };
+    juce::TextButton lanCompanionButton     { "LAN Companion" };
     juce::TextButton captureMidiButton     { "Cap MIDI" };
     WorkspaceMode workspaceMode = WorkspaceMode::studio;
     juce::TextButton audioSettingsButton { "Audio Settings" };
@@ -387,6 +390,9 @@ private:
 
     // Declared AFTER all panel components so windows tear down first if needed.
     std::array<std::unique_ptr<DetachablePanelWindow>, tcs::ui::LayoutState::numPanels> detachedWindows;
+
+    // WO-041: opt-in Python LAN companion (desktop-only; never in tcs_core).
+    std::unique_ptr<LanCompanionController> lanCompanion;
     std::array<juce::Rectangle<int>, tcs::ui::LayoutState::numPanels> detachedPanelBounds;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)

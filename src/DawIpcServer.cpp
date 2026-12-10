@@ -694,6 +694,9 @@ bool DawIpcServer::isReadOnlyIpcMethod (const juce::String& method)
         "theory.get_catalog",
         "rpg.get_state",
         "drum808.get_pattern",
+        "vo.get_script_state",
+        "soundboard.get_state",
+        "session.get_status",
         // Q-10: the health probe is a pure read; the wrapper answers it
         // before the scope check, and this entry documents it as read-only.
         "daw.ping",
@@ -1668,6 +1671,309 @@ juce::String DawIpcServer::dispatchMethod (const juce::var& id,
         res->setProperty ("rack_index", rackIdx);
         res->setProperty ("action", action);
         res->setProperty ("connection_count", rack->getConnections().size());
+        return makeResultResponse (id, juce::var (res));
+    }
+
+    // WO-041: LAN companion allow-listed control surface. Every method here is
+    // explicitly listed in mcp/lan_companion_server.py ALLOWED_RPC_METHODS; no
+    // generic RPC passthrough, file access or shell is exposed.
+    if (method == "transport.play" || method == "transport.stop" || method == "transport.record"
+        || method == "vo.punch_and_roll" || method == "vo.trigger_adr_cue" || method == "vo.tag_take"
+        || method == "vo.get_script_state" || method == "vo.step_script"
+        || method == "soundboard.get_state" || method == "soundboard.trigger_pad"
+        || method == "soundboard.stop_all" || method == "soundboard.set_master_gain"
+        || method == "session.get_status")
+    {
+        if (edit == nullptr)
+            return makeErrorResponse (id, -32002, "No active Edit");
+
+        const auto findBoard = [] (te::Edit& target) -> RpgSoundboardPlugin*
+        {
+            for (auto* track : te::getAudioTracks (target))
+                if (auto* p = track->pluginList.findFirstPluginOfType<RpgSoundboardPlugin>())
+                    return p;
+            return nullptr;
+        };
+
+        if (method == "transport.play" || method == "transport.stop" || method == "transport.record")
+        {
+            const auto action = method.fromFirstOccurrenceOf (".", false, false);
+
+            if (action == "play")
+            {
+                edit->getTransport().play (false);
+            }
+            else if (action == "record")
+            {
+                const bool headless = juce::JUCEApplicationBase::getCommandLineParameters().contains ("--smoke-test");
+                recordingManager.startRecording (headless);
+            }
+            else
+            {
+                if (recordingManager.isRecording())
+                    recordingManager.stopRecording();
+                else
+                    edit->getTransport().stop (false, false);
+            }
+
+            if (onEditMutatedByRpc)
+                onEditMutatedByRpc ("Companion transport " + action);
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("action", action);
+            res->setProperty ("is_playing", edit->getTransport().isPlaying());
+            res->setProperty ("is_recording", recordingManager.isRecording() || edit->getTransport().isRecording());
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "vo.get_script_state" || method == "vo.step_script")
+        {
+            const juce::Identifier voTreeName ("VOSCRIPT");
+            auto tree = edit->state.getChildWithName (voTreeName);
+            juce::StringArray lines;
+            lines.addLines (tree.getProperty ("text", "").toString());
+
+            if (lines.isEmpty())
+                lines.add ("");
+
+            int activeLine = juce::jlimit (0, lines.size() - 1,
+                                           static_cast<int> (tree.getProperty ("activeLine", 0)));
+
+            if (method == "vo.step_script")
+            {
+                const int delta = juce::jlimit (-16, 16, static_cast<int> (params.getProperty ("delta", 1)));
+                const int next = juce::jlimit (0, lines.size() - 1, activeLine + delta);
+                auto& um = edit->getUndoManager();
+                um.beginNewTransaction ("VO Script Step");
+                edit->state.getOrCreateChildWithName (voTreeName, &um)
+                    .setProperty (juce::Identifier ("activeLine"), next, &um);
+                activeLine = next;
+
+                if (onEditMutatedByRpc)
+                    onEditMutatedByRpc ("VO script line " + juce::String (activeLine + 1));
+            }
+
+            juce::Array<juce::var> linesArray;
+            for (const auto& line : lines)
+                linesArray.add (juce::var (line));
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("title", tree.getProperty ("title", "").toString());
+            res->setProperty ("active_line", activeLine);
+            res->setProperty ("line_count", lines.size());
+            res->setProperty ("lines", juce::var (linesArray));
+            res->setProperty ("adr_enabled", static_cast<bool> (tree.getProperty ("adrEnabled", false)));
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "vo.trigger_adr_cue")
+        {
+            const juce::Identifier voTreeName ("VOSCRIPT");
+            auto& um = edit->getUndoManager();
+            um.beginNewTransaction ("VO ADR Cue");
+            auto tree = edit->state.getOrCreateChildWithName (voTreeName, &um);
+            tree.setProperty (juce::Identifier ("adrEnabled"), true, &um);
+            tree.setProperty (juce::Identifier ("adrCueNonce"),
+                              static_cast<int> (tree.getProperty ("adrCueNonce", 0)) + 1, &um);
+
+            if (onEditMutatedByRpc)
+                onEditMutatedByRpc ("ADR 3-beep cue triggered");
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("adr_enabled", true);
+            res->setProperty ("nonce", static_cast<int> (tree.getProperty ("adrCueNonce", 0)));
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "vo.tag_take")
+        {
+            const auto tag = params.getProperty ("tag", "A").toString().trim().toUpperCase();
+
+            if (tag != "A" && tag != "B" && tag != "C")
+                return makeErrorResponse (id, -32602, "tag must be A, B or C");
+
+            auto tracks = te::getAudioTracks (*edit);
+            int trackIdx = static_cast<int> (params.getProperty ("track_index", -1));
+
+            if (trackIdx < 0)
+                for (int i = 0; i < tracks.size(); ++i)
+                    if (! tracks[i]->getClips().isEmpty())
+                    {
+                        trackIdx = i;
+                        break;
+                    }
+
+            if (! juce::isPositiveAndBelow (trackIdx, tracks.size()))
+                return makeErrorResponse (id, -32602, "No track with a recorded take");
+
+            te::Clip* newest = nullptr;
+            for (auto* clip : tracks[trackIdx]->getClips())
+                if (dynamic_cast<te::WaveAudioClip*> (clip) != nullptr
+                    && (newest == nullptr || clip->getPosition().getStart() > newest->getPosition().getStart()))
+                    newest = clip;
+
+            if (newest == nullptr)
+                return makeErrorResponse (id, -32603, "No wave take on that track");
+
+            auto& um = edit->getUndoManager();
+            um.beginNewTransaction ("VO Tag Take " + tag);
+            newest->state.setProperty (juce::Identifier ("takeTag"), tag, &um);
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("clip_name", newest->getName());
+            res->setProperty ("tag", tag);
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "vo.punch_and_roll")
+        {
+            juce::File prior (params.getProperty ("prior_wav", "").toString().trim());
+            juce::File fresh (params.getProperty ("new_take_wav", "").toString().trim());
+            const auto takesDir = getTakesDirectoryCallback
+                                      ? getTakesDirectoryCallback()
+                                      : juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                            .getChildFile ("tcs_punch_roll");
+
+            if (! prior.existsAsFile() || ! fresh.existsAsFile())
+            {
+                auto takes = takesDir.findChildFiles (juce::File::findFiles, false, "*.wav");
+                takes.sort();
+
+                if (takes.size() < 2)
+                    return makeErrorResponse (id, -32603,
+                                              "Need two takes (or prior_wav/new_take_wav) for punch-and-roll");
+
+                prior = takes[takes.size() - 2];
+                fresh = takes.getLast();
+            }
+
+            auto tracks = te::getAudioTracks (*edit);
+            if (tracks.isEmpty())
+                return makeErrorResponse (id, -32603, "No audio track");
+
+            const int trackIdx = juce::jlimit (0, tracks.size() - 1,
+                                               static_cast<int> (params.getProperty ("track_index", 0)));
+            const auto outWav = takesDir.getNonexistentChildFile ("PunchRoll", ".wav", false);
+            const auto result = RecordingManager::executePunchAndRollSplice (
+                *edit, *tracks[trackIdx], prior, fresh,
+                RecordingManager::getPunchPreRollSeconds(), 15.0, outWav);
+
+            if (! result.existsAsFile())
+                return makeErrorResponse (id, -32603, "Punch-and-roll splice failed");
+
+            if (onEditMutatedByRpc)
+                onEditMutatedByRpc ("Punch-and-roll from companion");
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("output_file", result.getFullPathName());
+            res->setProperty ("prior_wav", prior.getFileName());
+            res->setProperty ("new_take_wav", fresh.getFileName());
+            res->setProperty ("track_index", trackIdx);
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "soundboard.get_state")
+        {
+            auto* board = findBoard (*edit);
+            juce::Array<juce::var> pads;
+
+            for (int i = 0; i < 16; ++i)
+            {
+                const bool isBiome = i >= RpgSoundboardPlugin::numSfx;
+                auto* pad = new juce::DynamicObject();
+                pad->setProperty ("index", i);
+                pad->setProperty ("label", isBiome
+                                               ? juce::String (RpgSoundboardPlugin::biomeNames()[i - RpgSoundboardPlugin::numSfx])
+                                               : juce::String (RpgSoundboardPlugin::sfxNames()[i]));
+                pad->setProperty ("category", isBiome ? "ambience" : "sfx");
+                pad->setProperty ("active", board != nullptr && board->getLastTriggeredPad() == i);
+                pads.add (juce::var (pad));
+            }
+
+            float ambientLevel = 0.75f, sfxLevel = 0.85f;
+
+            if (board != nullptr)
+            {
+                if (auto p = board->getAutomatableParameterByID ("ambientLevel"))
+                    ambientLevel = p->getCurrentValue();
+                if (auto p = board->getAutomatableParameterByID ("sfxLevel"))
+                    sfxLevel = p->getCurrentValue();
+            }
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("active_biome", board != nullptr ? board->getActiveBiome() : juce::String ("none"));
+            res->setProperty ("master_gain", static_cast<double> ((ambientLevel + sfxLevel) * 0.5f));
+            res->setProperty ("ambient_level", static_cast<double> (ambientLevel));
+            res->setProperty ("sfx_level", static_cast<double> (sfxLevel));
+            res->setProperty ("pads", juce::var (pads));
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "soundboard.trigger_pad")
+        {
+            auto* board = findBoard (*edit);
+
+            if (board == nullptr)
+                return makeErrorResponse (id, -32603, "RPG Soundboard plugin unavailable");
+
+            const int padIndex = juce::jlimit (0, 15, static_cast<int> (
+                params.getProperty ("padIndex", params.getProperty ("pad_index", 0))));
+
+            if (padIndex < RpgSoundboardPlugin::numSfx)
+            {
+                board->triggerPad (padIndex, juce::jlimit (0.0f, 1.0f, static_cast<float> (
+                    static_cast<double> (params.getProperty ("velocity", 0.9)))));
+            }
+            else
+            {
+                edit->getUndoManager().beginNewTransaction ("Companion Set Ambience");
+                board->setBiome (RpgSoundboardPlugin::biomeNames()[padIndex - RpgSoundboardPlugin::numSfx]);
+            }
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("padIndex", padIndex);
+            res->setProperty ("triggered", true);
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "soundboard.stop_all")
+        {
+            if (auto* board = findBoard (*edit))
+                board->panic();
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("stopped", true);
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        if (method == "soundboard.set_master_gain")
+        {
+            auto* board = findBoard (*edit);
+
+            if (board == nullptr)
+                return makeErrorResponse (id, -32603, "RPG Soundboard plugin unavailable");
+
+            const float gain = juce::jlimit (0.0f, 1.0f, static_cast<float> (static_cast<double> (
+                params.getProperty ("gain", params.getProperty ("master_gain", 0.75)))));
+            edit->getUndoManager().beginNewTransaction ("Companion Master Gain");
+            if (auto p = board->getAutomatableParameterByID ("ambientLevel"))
+                p->setParameter (gain, juce::sendNotification);
+            if (auto p = board->getAutomatableParameterByID ("sfxLevel"))
+                p->setParameter (gain, juce::sendNotification);
+
+            auto* res = new juce::DynamicObject();
+            res->setProperty ("master_gain", static_cast<double> (gain));
+            return makeResultResponse (id, juce::var (res));
+        }
+
+        // session.get_status
+        auto* res = new juce::DynamicObject();
+        res->setProperty ("is_playing", edit->getTransport().isPlaying());
+        res->setProperty ("is_recording", recordingManager.isRecording() || edit->getTransport().isRecording());
+        res->setProperty ("bpm", edit->tempoSequence.getTempo (0)->getBpm());
+        res->setProperty ("position_seconds", edit->getTransport().getPosition().inSeconds());
+        res->setProperty ("position_beats",
+                          edit->tempoSequence.toBeats (edit->getTransport().getPosition()).inBeats());
         return makeResultResponse (id, juce::var (res));
     }
 

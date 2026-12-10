@@ -178,8 +178,13 @@ public:
         const int pad = juce::jlimit (0, 15, padIndex);
         triggerVelocities[static_cast<size_t> (pad)].store (
             juce::jlimit (0.0f, 1.0f, velocity), std::memory_order_relaxed);
+        lastTriggeredPad.store (pad, std::memory_order_relaxed);
         triggerMask.fetch_or (1u << pad, std::memory_order_release);
     }
+
+    /** Message-thread request: the audio thread silences all voices next block. */
+    void panic() noexcept { panicRequested.store (true, std::memory_order_release); }
+    int getLastTriggeredPad() const noexcept { return lastTriggeredPad.load (std::memory_order_relaxed); }
 
     /** Message-thread biome setter: parses the name once and publishes the
         index to the audio thread via the atomic. Never call parseBiome() from
@@ -227,6 +232,13 @@ public:
                                   buffer->getNumSamples() - fc.bufferStartSample);
         if (n <= 0 || fc.bufferStartSample < 0)
             return;
+
+        if (panicRequested.exchange (false, std::memory_order_acq_rel))
+        {
+            triggerMask.store (0u, std::memory_order_release);
+            for (auto& voice : voices)
+                voice.active = false;
+        }
 
         if (fc.bufferForMidiMessages != nullptr)
             for (const auto& msg : *fc.bufferForMidiMessages)
@@ -417,6 +429,8 @@ private:
     std::atomic<std::uint32_t> triggerMask { 0 };
     std::atomic<int> biomeIndex { 0 };
     Voice voices[numVoices];
+    std::atomic<bool> panicRequested { false };
+    std::atomic<int> lastTriggeredPad { -1 };
     double clampedSampleRate = 44100.0;
     double phase = 0.0;
     double fadePos = 1.0;

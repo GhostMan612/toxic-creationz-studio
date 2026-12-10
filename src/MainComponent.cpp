@@ -5,6 +5,7 @@
 #include "HardwareRackPlugins.h"
 #include "SidechainCompressorPlugin.h"
 #include "VocalPitchTunerPlugins.h"
+#include "LanCompanionController.h"
 
 // B-M1: the CustomScanner type is not in the tracktion_engine umbrella
 // header — it lives in plugins/tracktion_PluginScanHelpers.h (included by
@@ -1345,6 +1346,24 @@ MainComponent::MainComponent()
         opts.launchAsync();
     };
 
+    // WO-041: opt-in LAN companion. Headless smoke never spawns a listener.
+    lanCompanion = std::make_unique<LanCompanionController> (
+        getStudioRootDir().getChildFile ("companion_status.json"), 9460, headlessSmokeTest);
+    addAndMakeVisible (lanCompanionButton);
+    lanCompanionButton.onClick = [this]
+    {
+        auto* dialog = new LanCompanionDialog (*lanCompanion);
+
+        juce::DialogWindow::LaunchOptions opts;
+        opts.content.setOwned (dialog);
+        opts.dialogTitle = "LAN Companion";
+        opts.dialogBackgroundColour = juce::Colour (0xff1e2128);
+        opts.escapeKeyTriggersCloseButton = true;
+        opts.useNativeTitleBar = true;
+        opts.resizable = false;
+        opts.launchAsync();
+    };
+
     bpmSlider.onValueChange = [this]
     {
         if (edit != nullptr)
@@ -1841,8 +1860,15 @@ MainComponent::~MainComponent()
     rackWorkspaceButton.onClick = nullptr;
     voWorkspaceButton.onClick = nullptr;
     audioSettingsButton.onClick = nullptr;
+    lanCompanionButton.onClick = nullptr;
     bpmSlider.onValueChange = nullptr;
     onFullScreenChange = nullptr;
+
+    if (lanCompanion != nullptr)
+    {
+        lanCompanion->stop();
+        lanCompanion.reset();
+    }
 
     arrangementView.onPopOut = nullptr;
     pianoRoll.onPopOut = nullptr;
@@ -3203,6 +3229,7 @@ void MainComponent::resized()
         addRowItem (workspaceRow, guitarTabToggleButton, 86);
         addRowItem (workspaceRow, mixCdToggleButton, 62);
         addRowItem (workspaceRow, stepsToggleButton, 58);
+        addRowItem (workspaceRow, lanCompanionButton, 96);
 
         // Row 2: Transport, Record, Loop/Click/Count-In, Edit actions, BPM, Bar:Beat & Status
         addRowItem (row2, rtzButton, 28);
@@ -3296,7 +3323,8 @@ void MainComponent::resized()
         const auto wsBounds = layoutFlowGroup ({
             { &studioWorkspaceButton, 70 }, { &rackWorkspaceButton, 104 }, { &voWorkspaceButton, 112 },
             { &gameForgeToggleButton, 118 }, { &rpgBoardToggleButton, 104 }, { &ghostToggleButton, 52 },
-            { &guitarTabToggleButton, 86 }, { &mixCdToggleButton, 62 }, { &stepsToggleButton, 58 }
+            { &guitarTabToggleButton, 86 }, { &mixCdToggleButton, 62 }, { &stepsToggleButton, 58 },
+            { &lanCompanionButton, 96 }
         });
         workspaceSwipeBar.setBounds (wsBounds);
     }

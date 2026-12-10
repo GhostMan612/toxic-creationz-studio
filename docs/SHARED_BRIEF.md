@@ -1,5 +1,13 @@
 ## Pipeline State
 
+- WO-041 / Phase 24 (LAN Web Companion) is under implementation on
+  `dev/v2.5-lan-companion` in the dedicated worktree
+  `C:\tcs-worktrees\v2.5-lan-companion`. The companion is opt-in (OFF at
+  startup), binds only when the user starts it, authenticates with a rotating
+  PIN + HMAC session, and forwards ONLY its 13-route allow-list to the loopback
+  DAW IPC. `docs/LAN_COMPANION_SECURITY_GATE.md` remains the broader gate: its
+  SSRF-guard and general path-jail items are outside this companion's
+  allow-listed surface and are not claimed complete by WO-041.
 - Current base: `origin/main` at `f60e30e` (merge of PR #40, fix/audit-werror-list-render-progress-window, on top of the PR #29 render/threadpool merge `3159448`, the PR #34 main-break fix `3ceeff4`, and the PR #19 / WO-039 merge `41694fe`, tag `v2.3.0`); WO-001–WO-039 are merged.
 - WO-039 / Phase 22 is merged to `main` in [PR #19](https://github.com/GhostMan612/toxic-creationz-studio/pull/19) (`41694fe`, tag `v2.3.0`).
   The user explicitly overrode the blueprint's old no-PR rule. Release 5/5, Python 114/114,
@@ -349,6 +357,23 @@ AddressSanitizer bounds/use-after-free checks remain enabled; this does **not**
 claim that the supplementary allocation-family check passed. See
 [Microsoft's documentation](https://learn.microsoft.com/en-us/cpp/sanitizers/error-alloc-dealloc-mismatch?view=msvc-170).
 ASAN builds also disable incremental linking to avoid the unrelated LNK4300 warning.
+
+### WO-041 verification
+
+Feature source: `dev/v2.5-lan-companion` (PR pending). Local gates:
+
+| Gate | Result |
+| --- | --- |
+| Release `tcs_core_isolation` + `AIDAW` | PASS; zero compiler warnings |
+| Python compile + unittest | PASS; 341 tests OK (5 skipped), including `test_lan_companion.py` (9 security/forwarding tests) |
+| Waited Release `--smoke-test` | PASS; 5/5 consecutive runs including WO-041 |
+| Isolated RelWithDebInfo ASAN | PASS; 1/1, exit 0, Windows defaults with `halt_on_error=1`, no sanitizer errors or compiler/linker warnings; owned `out/asan` removed |
+| Portable ZIP | PASS; 15 files incl. `mcp/lan_companion_server.py` + `mcp/companion_ui.html`, forward-slash names, CRC, x64 PE and source hashes; pre-tag SHA-256 `705343b0ed92602995e21863fdd666a011e12a907c979469e7780e13421c9bff` (rebuilt after `v2.5.0`) |
+
+The companion is opt-in and forwards only the 13 allow-listed methods; the
+broader LAN security gate's SSRF-guard and general path-jail items are outside
+that surface and are not claimed complete by WO-041. CI results on the PR head
+must be checked separately, and per-run JSON QA records are still absent.
 
 ---
 
