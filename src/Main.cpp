@@ -7333,7 +7333,7 @@ int MainComponent::runHeadlessSmokeTest()
 
         tcs::Tr808SequencerState malformed;
         if (malformed.fromJsonString (juce::String ("{ not json"))
-            || malformed.getSwing (0) != 0.50f)
+            || std::abs (malformed.getSwing (0) - 0.50f) > 1.0e-6f)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-040 malformed JSON fallback" << std::endl;
             return 1;
