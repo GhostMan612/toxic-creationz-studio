@@ -7552,6 +7552,152 @@ int MainComponent::runHeadlessSmokeTest()
         std::cout << "[SMOKE_TEST] WO-041 companion headless opt-in, status parsing, VO/Soundboard allow-list RPCs PASS" << std::endl;
     }
 
+    //--- WO-043: layout hardening, corrupt configs & detachable lifecycle ------
+    {
+        using Rect = juce::Rectangle<int>;
+
+        // 1. Off-screen restore is moved fully on-screen, size preserved.
+        const std::vector<Rect> singleDisplay { Rect (0, 0, 1920, 1080) };
+        const auto offscreen = tcs::ui::LayoutState::clampWindowBoundsToDisplays (
+            Rect (-4000, -3000, 900, 600), singleDisplay, singleDisplay[0]);
+        if (! singleDisplay[0].contains (offscreen)
+            || offscreen.getWidth() != 900 || offscreen.getHeight() != 600)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 off-screen clamp" << std::endl;
+            return 1;
+        }
+
+        // 2. Oversized restore is capped to the 1366x768 laptop panel.
+        const std::vector<Rect> laptopDisplay { Rect (0, 0, 1366, 768) };
+        const auto oversized = tcs::ui::LayoutState::clampWindowBoundsToDisplays (
+            Rect (100, 100, 5000, 3000), laptopDisplay, laptopDisplay[0]);
+        if (oversized.getWidth() > 1366 || oversized.getHeight() > 768
+            || oversized.getWidth() < 360 || oversized.getHeight() < 240)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 oversized clamp" << std::endl;
+            return 1;
+        }
+
+        // 3. Headless / zero displays clamps against the fallback area.
+        const auto headlessClamp = tcs::ui::LayoutState::clampWindowBoundsToDisplays (
+            Rect (-500, -500, 1600, 1200), {}, Rect (0, 0, 1280, 720));
+        if (! Rect (0, 0, 1280, 720).contains (headlessClamp))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 headless clamp" << std::endl;
+            return 1;
+        }
+
+        // 4. Corrupt layout XML falls back without poisoning values.
+        tcs::ui::LayoutState parsedLayout;
+        parsedLayout.splitWeights[0] = 0.33;
+        juce::XmlElement badLayout ("LAYOUT");
+        badLayout.setAttribute ("splitArrangement", "NaN");
+        badLayout.setAttribute ("splitMiddle", "not_a_number");
+        badLayout.setAttribute ("w", -5);
+        badLayout.setAttribute ("h", -7);
+        badLayout.setAttribute ("scale", 9999);
+        if (! tcs::ui::LayoutState::fromXml (badLayout, parsedLayout)
+            || ! std::isfinite (parsedLayout.splitWeights[0])
+            || parsedLayout.splitWeights[0] < 0.05 || parsedLayout.splitWeights[0] > 0.90
+            || parsedLayout.scalePercent < 100 || parsedLayout.scalePercent > 200)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 corrupt layout XML" << std::endl;
+            return 1;
+        }
+        juce::XmlElement wrongLayoutTag ("NOT_LAYOUT");
+        if (tcs::ui::LayoutState::fromXml (wrongLayoutTag, parsedLayout))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 wrong layout tag accepted" << std::endl;
+            return 1;
+        }
+
+        // 5. Corrupt/NaN sequencer JSON falls back to valid ranges.
+        tcs::Tr808SequencerState drumState;
+        if (drumState.fromJsonString (juce::String ("{broken_json:::")))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 broken sequencer JSON accepted" << std::endl;
+            return 1;
+        }
+        auto* badRoot = new juce::DynamicObject();
+        badRoot->setProperty ("banks", "not_an_object");
+        drumState.fromJsonString (juce::JSON::toString (juce::var (badRoot), false));
+        drumState.setSwing (0, 0.60f);
+        drumState.fromJsonString (juce::String (
+            R"({"banks":[{"swing":"NaN","accent":null,"grid":[[{"on":true,"vel":"nope","acc":"x","prob":-1}]]}]})"));
+        const auto repairedSwing = drumState.getSwing (0);
+        const auto repairedStep = drumState.getStep (0, 0, 0);
+        if (! std::isfinite (repairedSwing) || repairedSwing < 0.50f || repairedSwing > 0.75f
+            || repairedStep.velocity < 1 || repairedStep.velocity > 127
+            || repairedStep.probability > 100)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 corrupt sequencer JSON" << std::endl;
+            return 1;
+        }
+
+        // 6. Detach -> reload -> redock stress (3 cycles) keeps the window alive
+        //    and rebinds the hosted panel to the new Edit without dangling state.
+        const auto stressFile = tempDir.getChildFile ("wo043_reload_stress.tracktionedit");
+        app.currentEditFile = stressFile;
+        app.sessionUntitled = false;
+        app.saveSession();
+
+        for (int cycle = 0; cycle < 3; ++cycle)
+        {
+            if (! app.detachPanel (MainComponent::DetachablePanel::mixer)
+                || ! app.isPanelDetached (MainComponent::DetachablePanel::mixer))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-043 detach before reload " << cycle << std::endl;
+                return 1;
+            }
+            if (! app.loadSessionFromFileSafely (stressFile)
+                || ! app.isPanelDetached (MainComponent::DetachablePanel::mixer))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-043 detached state lost across reload " << cycle << std::endl;
+                return 1;
+            }
+            if (! app.redockPanel (MainComponent::DetachablePanel::mixer)
+                || app.isPanelDetached (MainComponent::DetachablePanel::mixer))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-043 redock after reload " << cycle << std::endl;
+                return 1;
+            }
+        }
+        stressFile.deleteFile();
+
+        // 7. Detached-window shortcuts forward to the main window's handlers.
+        if (! app.detachPanel (MainComponent::DetachablePanel::mixer))
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 detach for shortcut test" << std::endl;
+            return 1;
+        }
+        auto* detachedWindow = app.getDetachedPanelWindow (MainComponent::DetachablePanel::mixer);
+        const bool wasFullScreen = app.isFullScreenMode();
+        const bool forwarded = detachedWindow != nullptr && detachedWindow->onGlobalKeyPressed != nullptr
+                               && detachedWindow->onGlobalKeyPressed (juce::KeyPress (juce::KeyPress::F11Key));
+        const bool toggled = app.isFullScreenMode() != wasFullScreen;
+        app.setFullScreenMode (false);
+        app.redockPanel (MainComponent::DetachablePanel::mixer);
+        if (! forwarded || ! toggled)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 detached shortcut forwarding" << std::endl;
+            return 1;
+        }
+
+        // 8. Reset Layout redocks everything and rewrites a clean default file.
+        app.detachPanel (MainComponent::DetachablePanel::mixer);
+        app.setSplitterWeights ({ 0.5, 0.2, 0.2, 0.1 });
+        app.resetWindowLayout();
+        if (app.isPanelDetached (MainComponent::DetachablePanel::mixer)
+            || app.getSplitterWeights() != std::array<double, 4> { 0.30, 0.32, 0.19, 0.19 }
+            || ! app.getLayoutFile().existsAsFile())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WO-043 reset window layout" << std::endl;
+            return 1;
+        }
+
+        std::cout << "[SMOKE_TEST] WO-043 display clamping, corrupt configs, detach/reload stress & shortcut forwarding PASS" << std::endl;
+    }
+
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
     app.startVst3Scan();
     app.stopVst3Scan (10000);

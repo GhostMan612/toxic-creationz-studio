@@ -25,7 +25,7 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 
 ---
 
-## Implemented Work Orders (`WO-001` through `WO-042`)
+## Implemented Work Orders (`WO-001` through `WO-043`)
 
 | Phase | Highlights |
 | --- | --- |
@@ -74,6 +74,7 @@ A native Windows desktop DAW built with **C++20, JUCE 9, and Tracktion Engine**,
 | **WO-040 (Phase 23)** | TR-808 16-step hardware sequencer: 4 pattern banks with per-step velocity/accent/probability and per-voice mute, swing, Euclidean auto-fill, four factory grooves, sample-accurate transport clocking into `Tr808DrumPlugin`, session JSON persistence, bake-to-MIDI clip, `drum808.*` JSON-RPC + FastMCP tools, and a detachable faceplate UI. |
 | **WO-041 (Phase 24)** | Opt-in LAN Web Companion: stdlib HTTP server with a rotating 6-digit PIN, HMAC-signed `HttpOnly; SameSite=Strict` sessions, per-IP `429` rate limiting, a strict 13-route allow-list forwarding only to the loopback DAW IPC, an offline single-file touch UI for the VO Booth (record/punch/ADR/takes/teleprompter) and 16-pad RPG soundboard (trigger, master gain, panic), matching DAW RPCs, `companion_status` / `companion_generate_pin` MCP tools, and a desktop start/stop dialog. |
 | **WO-042 (Phase 25)** | Runnable Android/Oboe APK shell: platform-neutral `Tr808SequencerState` reused with `TCS_MOBILE_CORE_ONLY` (no JUCE in the native Android build), an allocation-free Oboe engine with 8-voice 808 synthesis and the 16-step clock, JNI bridge, Compose shell with 808 pads/sequencer, an embedded LAN-companion WebView tab, engine diagnostics, and a `scripts/build-android.ps1` gate that verifies 16 KB ELF `LOAD` alignment. |
+| **WO-043 (Phase 26)** | Detachable-workspace hardening: pure multi-monitor/DPI bounds clamping, a Reset Layout command, detached-window shortcut forwarding (TextEditor-safe), deterministic reload/shutdown ordering, NaN/wrong-type config resilience across layout and 808 state, and an expanded WO-043 headless regression block. |
 
 ### Free Plugins
 

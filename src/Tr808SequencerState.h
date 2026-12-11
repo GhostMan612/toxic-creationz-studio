@@ -487,10 +487,17 @@ public:
                 if (! bankVar.isObject())
                     continue;
 
-                nextSwing[static_cast<std::size_t> (bank)] =
-                    static_cast<float> (juce::jlimit (0.50, 0.75, static_cast<double> (bankVar["swing"])));
-                nextBoost[static_cast<std::size_t> (bank)] =
-                    juce::jlimit (0, 64, static_cast<int> (bankVar["accent"]));
+                // WO-043: a NaN/Inf (or non-numeric) field must fall back to the
+                // default, never poison the bank or hit an undefined int cast.
+                const double storedSwing = static_cast<double> (bankVar["swing"]);
+                if (std::isfinite (storedSwing))
+                    nextSwing[static_cast<std::size_t> (bank)] =
+                        static_cast<float> (detail::clamp (storedSwing, 0.50, 0.75));
+
+                const double storedAccent = static_cast<double> (bankVar["accent"]);
+                if (std::isfinite (storedAccent))
+                    nextBoost[static_cast<std::size_t> (bank)] =
+                        detail::clamp (static_cast<int> (storedAccent), 0, 64);
 
                 if (const auto* mute = bankVar["mute"].getArray())
                     for (int voice = 0; voice < kNumVoices && voice < mute->size(); ++voice)
@@ -511,11 +518,16 @@ public:
 
                                 Tr808Step s;
                                 s.active = static_cast<bool> (stepVar["on"]);
+
+                                const double storedVel = static_cast<double> (stepVar["vel"]);
                                 s.velocity = static_cast<std::uint8_t> (
-                                    juce::jlimit (1, 127, static_cast<int> (stepVar["vel"])));
+                                    std::isfinite (storedVel) ? detail::clamp (static_cast<int> (storedVel), 1, 127) : 100);
+
                                 s.accent = static_cast<bool> (stepVar["acc"]);
+
+                                const double storedProb = static_cast<double> (stepVar["prob"]);
                                 s.probability = static_cast<std::uint8_t> (
-                                    juce::jlimit (0, 100, static_cast<int> (stepVar["prob"])));
+                                    std::isfinite (storedProb) ? detail::clamp (static_cast<int> (storedProb), 0, 100) : 100);
                                 next[static_cast<std::size_t> (bank)][static_cast<std::size_t> (voice)]
                                     [static_cast<std::size_t> (step)] = packStep (s);
                             }

@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <limits>
+#include <vector>
 
 namespace tcs
 {
@@ -186,6 +187,95 @@ namespace ui
             auto result = saved.withSize (std::min (saved.getWidth(), totalUserArea.getWidth()),
                                           std::min (saved.getHeight(), totalUserArea.getHeight()));
             return result.constrainedWithin (totalUserArea);
+        }
+
+        /** WO-043: pure, unit-testable restore clamp for detached windows.
+
+            Enforces at least minWidth x minHeight and caps the size to the target
+            display. If the saved title-bar strip (top 32 px) touches no display -
+            an unplugged monitor or a DPI change - the window is re-centred inside
+            fallbackArea while keeping its clamped size. An empty display list
+            (headless smoke / CI) clamps cleanly against fallbackArea. */
+        static juce::Rectangle<int> clampWindowBoundsToDisplays (
+            juce::Rectangle<int> savedBounds,
+            const std::vector<juce::Rectangle<int>>& availableDisplays,
+            juce::Rectangle<int> fallbackArea,
+            int minWidth = 360,
+            int minHeight = 240)
+        {
+            const auto sanitiseSize = [] (juce::Rectangle<int> r, juce::Rectangle<int> area,
+                                          int minW, int minH)
+            {
+                const int maxW = std::max (minW, area.getWidth());
+                const int maxH = std::max (minH, area.getHeight());
+                const int w = juce::jlimit (minW, maxW, r.getWidth() > 0 ? r.getWidth() : defaultWidth);
+                const int h = juce::jlimit (minH, maxH, r.getHeight() > 0 ? r.getHeight() : defaultHeight);
+                return juce::Rectangle<int> (w, h).withCentre (r.getCentre());
+            };
+
+            const auto moveInside = [] (juce::Rectangle<int> r, juce::Rectangle<int> area)
+            {
+                r.setPosition (juce::jlimit (area.getX(), std::max (area.getX(), area.getRight() - r.getWidth()), r.getX()),
+                               juce::jlimit (area.getY(), std::max (area.getY(), area.getBottom() - r.getHeight()), r.getY()));
+                return r;
+            };
+
+            if (availableDisplays.empty())
+            {
+                const auto area = fallbackArea.isEmpty()
+                                      ? juce::Rectangle<int> (0, 0, defaultWidth, defaultHeight)
+                                      : fallbackArea;
+                return moveInside (sanitiseSize (savedBounds, area, minWidth, minHeight), area);
+            }
+
+            // The display showing most of the saved window (first one on a tie).
+            juce::Rectangle<int> best = availableDisplays.front();
+            juce::int64 bestArea = -1;
+            for (const auto& display : availableDisplays)
+            {
+                const auto overlap = savedBounds.getIntersection (display);
+                const auto overlapArea = static_cast<juce::int64> (overlap.getWidth()) * overlap.getHeight();
+                if (overlapArea > bestArea)
+                {
+                    bestArea = overlapArea;
+                    best = display;
+                }
+            }
+
+            const juce::Rectangle<int> titleStrip (savedBounds.getX(), savedBounds.getY(),
+                                                  savedBounds.getWidth(),
+                                                  std::min (32, std::max (1, savedBounds.getHeight())));
+            bool titleVisible = false;
+            for (const auto& display : availableDisplays)
+                if (! titleStrip.getIntersection (display).isEmpty())
+                {
+                    titleVisible = true;
+                    break;
+                }
+
+            auto result = sanitiseSize (savedBounds, best, minWidth, minHeight);
+
+            if (! titleVisible)
+            {
+                const auto area = fallbackArea.isEmpty() ? best : fallbackArea;
+                result.setPosition (area.getCentreX() - result.getWidth() / 2,
+                                    area.getCentreY() - result.getHeight() / 2);
+            }
+
+            // Clamp into the display the (possibly re-centred) window overlaps most.
+            juce::Rectangle<int> target = best;
+            juce::int64 targetArea = -1;
+            for (const auto& display : availableDisplays)
+            {
+                const auto overlap = result.getIntersection (display);
+                const auto overlapArea = static_cast<juce::int64> (overlap.getWidth()) * overlap.getHeight();
+                if (overlapArea > targetArea)
+                {
+                    targetArea = overlapArea;
+                    target = display;
+                }
+            }
+            return moveInside (result, target);
         }
 
         // Use individual displays, not their enclosing rectangle: the latter can
