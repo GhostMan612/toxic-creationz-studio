@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WO-042: cleartext is needed only for the desktop LAN companion on a
+     private network. Android's network-security-config cannot express CIDR
+     ranges, so the RFC1918 restriction is enforced in MainActivity
+     (isPrivateLanHost) before any URL is loaded; this file keeps cleartext
+     scoped to the app instead of a global platform default. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
