@@ -1,5 +1,12 @@
 ## Pipeline State
 
+- WO-042 / Phase 25 (Android/Oboe APK shell) is implemented and locally verified
+  on `dev/v2.6-android-oboe-shell` in the dedicated worktree
+  `C:\tcs-worktrees\v2.6-android-oboe-shell`. All Android-specific code lives
+  under `android/` + `scripts/build-android.ps1`; the desktop CMake targets are
+  unchanged. `Tr808SequencerState.h` becomes JUCE-free only under
+  `TCS_MOBILE_CORE_ONLY=1`, which the Android native build defines. See the
+  WO-042 verification record below.
 - WO-041 / Phase 24 (LAN Web Companion) is under implementation on
   `dev/v2.5-lan-companion` in the dedicated worktree
   `C:\tcs-worktrees\v2.5-lan-companion`. The companion is opt-in (OFF at
@@ -374,6 +381,25 @@ The companion is opt-in and forwards only the 13 allow-listed methods; the
 broader LAN security gate's SSRF-guard and general path-jail items are outside
 that surface and are not claimed complete by WO-041. CI results on the PR head
 must be checked separately, and per-run JSON QA records are still absent.
+
+### WO-042 verification
+
+Feature source: `dev/v2.6-android-oboe-shell` (PR pending). Local gates:
+
+| Gate | Result |
+| --- | --- |
+| Desktop Release `tcs_core_isolation` + `AIDAW` | PASS; zero compiler warnings |
+| Python unittest | PASS; 341 tests OK (5 skipped) |
+| Desktop Release `--smoke-test` | PASS; 5/5 consecutive runs |
+| Isolated Windows ASAN smoke | PASS; 1/1, exit 0, no sanitizer errors or compiler/linker warnings; owned `out/asan` removed |
+| Android `:app:assembleDebug` | PASS; `app-debug.apk` produced with the NDK 27.2 toolchain |
+| 16 KB ELF alignment | PASS; 3 `LOAD` segments, all `0x4000`, verified with the NDK `llvm-readelf -l` |
+| Portable ZIP | PASS; 15 files, forward-slash names, CRC, x64 PE and source hashes; pre-tag SHA-256 `03b0b5248a037043f146cdf3f7d15cfae239cd437d6b540aedafc0ee2983d03a` (rebuilt after `v2.6.0`) |
+
+No Android device was attached (`adb devices` was empty), so the optional
+on-device launch smoke was not run. The Android UI is Kotlin/Compose over the
+Oboe engine; `Tr808SequencerState` compiles without JUCE under
+`TCS_MOBILE_CORE_ONLY`. CI results on the PR head must be checked separately.
 
 ---
 

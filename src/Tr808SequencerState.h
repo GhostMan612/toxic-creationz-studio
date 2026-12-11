@@ -10,7 +10,9 @@
 // thread only loads them (no locks, no allocation). Swing and accent boost are
 // atomics too. evaluateBlock() writes into a caller-provided fixed array.
 
-#include <juce_core/juce_core.h>
+#if ! defined (TCS_MOBILE_CORE_ONLY)
+ #include <juce_core/juce_core.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -22,6 +24,17 @@
 
 namespace tcs
 {
+
+namespace detail
+{
+// juce::jlimit is unavailable when TCS_MOBILE_CORE_ONLY keeps JUCE out of
+// the Android native build.
+template <typename T>
+constexpr T clamp (T value, T lower, T upper) noexcept
+{
+    return value < lower ? lower : (value > upper ? upper : value);
+}
+} // namespace detail
 
 struct Tr808Step
 {
@@ -175,7 +188,7 @@ public:
     {
         if (bank < 0 || bank >= kNumBanks)
             return;
-        swing[static_cast<std::size_t> (bank)].store (juce::jlimit (0.50f, 0.75f, value),
+        swing[static_cast<std::size_t> (bank)].store (detail::clamp (value, 0.50f, 0.75f),
                                                        std::memory_order_relaxed);
     }
 
@@ -190,7 +203,7 @@ public:
     {
         if (bank < 0 || bank >= kNumBanks)
             return;
-        accentBoost[static_cast<std::size_t> (bank)].store (juce::jlimit (0, 64, value),
+        accentBoost[static_cast<std::size_t> (bank)].store (detail::clamp (value, 0, 64),
                                                              std::memory_order_relaxed);
     }
 
@@ -210,8 +223,8 @@ public:
         if (bank < 0 || bank >= kNumBanks || voice < 0 || voice >= kNumVoices)
             return;
 
-        const int n = juce::jlimit (1, kNumSteps, steps);
-        const int p = juce::jlimit (0, n, pulses);
+        const int n = detail::clamp (steps, 1, kNumSteps);
+        const int p = detail::clamp (pulses, 0, n);
         std::array<int, kNumSteps> base {};
 
         int bucket = 0;
@@ -260,7 +273,7 @@ public:
             setStep (bank, voice, step, s);
         };
 
-        switch (juce::jlimit (0, kNumFactoryPresets - 1, presetIndex))
+        switch (detail::clamp (presetIndex, 0, kNumFactoryPresets - 1))
         {
             case 0: // Classic Boom-Bap
                 setActive (0, 0, 120, true);  setActive (0, 7, 104);  setActive (0, 10, 110);
@@ -312,7 +325,7 @@ public:
 
         // The transport beat range is authoritative (it already accounts for
         // tempo changes); bpm stays in the API for callers without a range.
-        juce::ignoreUnused (bpm);
+        static_cast<void> (bpm);
         const double beatsPerSample = (endBeat - startBeat) / static_cast<double> (numSamples);
         if (! (beatsPerSample > 0.0))
         {
@@ -323,7 +336,7 @@ public:
         const int bankIdx = activeBank;
         const float swingValue = swing[static_cast<std::size_t> (bankIdx)].load (std::memory_order_relaxed);
         const int boost = accentBoost[static_cast<std::size_t> (bankIdx)].load (std::memory_order_relaxed);
-        const double swingOffset = (static_cast<double> (juce::jlimit (0.50f, 0.75f, swingValue)) - 0.5) * 0.25;
+        const double swingOffset = (static_cast<double> (detail::clamp (swingValue, 0.50f, 0.75f)) - 0.5) * 0.25;
 
         playheadStep.store (((static_cast<int> (std::floor (startBeat * 4.0)) % kNumSteps) + kNumSteps) % kNumSteps,
                             std::memory_order_relaxed);
@@ -374,7 +387,7 @@ public:
                         continue;
                 }
 
-                const int velocity = juce::jlimit (1, 127, static_cast<int> (s.velocity) + (s.accent ? boost : 0));
+                const int velocity = detail::clamp (static_cast<int> (s.velocity) + (s.accent ? boost : 0), 1, 127);
                 out[static_cast<std::size_t> (numEvents++)] = {
                     offset, kMidiNotes[static_cast<std::size_t> (voice)], static_cast<std::uint8_t> (velocity)
                 };
@@ -394,8 +407,10 @@ public:
     int getPlayheadStep() const noexcept { return playheadStep.load (std::memory_order_relaxed); }
     void resetRandomForTesting (std::uint32_t seed = 0x9e3779b9u) noexcept { randomState = seed != 0u ? seed : 0x9e3779b9u; }
 
+#if ! defined (TCS_MOBILE_CORE_ONLY)
     //==========================================================================
-    // JSON (juce::JSON from juce_core; no GUI dependency).
+    // JSON (juce::JSON from juce_core; no GUI dependency). The Android native
+    // build keeps JUCE out entirely, so it gets no JSON layer.
     //==========================================================================
     juce::String toJsonString() const
     {
@@ -532,6 +547,8 @@ public:
         return true;
     }
 
+#endif // ! TCS_MOBILE_CORE_ONLY
+
     bool isStepActive (int bank, int voice, int step) const noexcept
     {
         return getStep (bank, voice, step).active;
@@ -576,7 +593,12 @@ private:
     std::atomic<int> playheadStep { -1 };
     std::uint32_t randomState = 0x9e3779b9u; // audio-thread only
 
+#if defined (TCS_MOBILE_CORE_ONLY)
+    Tr808SequencerState (const Tr808SequencerState&) = delete;
+    Tr808SequencerState& operator= (const Tr808SequencerState&) = delete;
+#else
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Tr808SequencerState)
+#endif
 };
 
 } // namespace tcs
