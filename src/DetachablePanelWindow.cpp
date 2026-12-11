@@ -67,6 +67,7 @@ DetachablePanelWindow::DetachablePanelWindow (const juce::String& title,
 
 DetachablePanelWindow::~DetachablePanelWindow()
 {
+    onGlobalKeyPressed = nullptr;
     redockCallback = nullptr;
     // Owned Host is destroyed with the window; its destructor removes (never
     // deletes) the hosted panel, which MainComponent has already re-parented.
@@ -81,6 +82,25 @@ bool DetachablePanelWindow::isHostingPanel() const noexcept
 {
     auto* content = getContentComponent();
     return content != nullptr && panel.getParentComponent() == content;
+}
+
+bool DetachablePanelWindow::keyPressed (const juce::KeyPress& key)
+{
+    // Typing in a track name, teleprompter or AI prompt must never be
+    // intercepted by the transport shortcuts.
+    if (dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
+
+    if (key == juce::KeyPress::escapeKey)
+    {
+        requestRedock();
+        return true;
+    }
+
+    if (onGlobalKeyPressed != nullptr && onGlobalKeyPressed (key))
+        return true;
+
+    return false;
 }
 
 void DetachablePanelWindow::requestRedock()

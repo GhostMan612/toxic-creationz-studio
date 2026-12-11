@@ -1,5 +1,8 @@
 ## Pipeline State
 
+- WO-043 / Phase 26 (detachable-workspace hardening and regression sweep) is
+  under implementation on `dev/v2.7-v23-polish` in the dedicated worktree
+  `C:\tcs-worktrees\v2.7-v23-polish`, cut from `origin/main` `b08a1dc`.
 - WO-042 / Phase 25 (Android/Oboe APK shell) is implemented and locally verified
   on `dev/v2.6-android-oboe-shell` in the dedicated worktree
   `C:\tcs-worktrees\v2.6-android-oboe-shell`. All Android-specific code lives
@@ -400,6 +403,25 @@ No Android device was attached (`adb devices` was empty), so the optional
 on-device launch smoke was not run. The Android UI is Kotlin/Compose over the
 Oboe engine; `Tr808SequencerState` compiles without JUCE under
 `TCS_MOBILE_CORE_ONLY`. CI results on the PR head must be checked separately.
+
+### WO-043 verification
+
+Feature source: `dev/v2.7-v23-polish` (PR pending). Local gates:
+
+| Gate | Result |
+| --- | --- |
+| Release `tcs_core_isolation` + `AIDAW` | PASS; zero compiler warnings |
+| Python unittest | PASS; 341 tests OK (5 skipped) |
+| Release `--smoke-test` | PASS; 5/5 consecutive runs, including the WO-043 block |
+| Isolated RelWithDebInfo ASAN smoke | PASS; 1/1, exit 0, no sanitizer errors or compiler/linker warnings; owned `out/asan` removed |
+| Portable ZIP | PASS; 15 files, forward-slash names, CRC, x64 PE and source hashes; pre-tag SHA-256 `f91e5dd087e253e68f94db7449aad5c1c68c4aa21a5b828f7e7ae418d6e533b3` (rebuilt after `v2.7.0`) |
+
+WO-043 adds the pure `clampWindowBoundsToDisplays()` restore clamp, the Reset
+Layout command, detached-window shortcut forwarding, and NaN/wrong-type guards
+in the sequencer config loader. The headless regression block exercises
+off-screen and oversized restore, corrupt layout/sequencer configs, a
+detach-reload-redock stress cycle and shortcut forwarding. Device/touch and
+multi-monitor physical QA remain manual gates.
 
 ---
 

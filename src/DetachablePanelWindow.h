@@ -30,6 +30,12 @@ public:
     /** Posts the re-dock request asynchronously (safe to call from inside this window's own buttons). */
     void requestRedock();
 
+    /** WO-043: forwards unhandled DAW shortcuts (space, R, undo/redo/save) to the
+        main window. Never called while a TextEditor has focus. */
+    std::function<bool (const juce::KeyPress&)> onGlobalKeyPressed;
+
+    bool keyPressed (const juce::KeyPress& key) override;
+
 private:
     class Host;
 

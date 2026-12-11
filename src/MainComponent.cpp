@@ -1364,6 +1364,9 @@ MainComponent::MainComponent()
         opts.launchAsync();
     };
 
+    addAndMakeVisible (resetLayoutButton);
+    resetLayoutButton.onClick = [this] { resetWindowLayout(); };
+
     bpmSlider.onValueChange = [this]
     {
         if (edit != nullptr)
@@ -1708,6 +1711,30 @@ void MainComponent::handleSplitterMoved()
     saveLayoutState();
 }
 
+void MainComponent::resetWindowLayout()
+{
+    {
+        // Suppress per-action saves while the panels come home.
+        const juce::ScopedValueSetter<bool> guard (suppressLayoutSaves, true);
+
+        for (int i = 0; i < tcs::ui::LayoutState::numPanels; ++i)
+        {
+            const auto panel = static_cast<DetachablePanel> (i);
+            if (isPanelDetached (panel))
+                redockPanel (panel);
+            setPanelPopOutVisible (panel, true);
+        }
+
+        splitUserAdjusted = false;
+        splitWeights = { 0.30, 0.32, 0.19, 0.19 };
+        persistedWindowMaximized = false;
+    }
+
+    getLayoutFile().deleteFile();
+    resized();
+    saveLayoutState(); // rewrite a clean default layout
+}
+
 bool MainComponent::detachPanel (DetachablePanel panel, juce::Rectangle<int> bounds)
 {
     const auto idx = static_cast<size_t> (panel);
@@ -1724,8 +1751,23 @@ bool MainComponent::detachPanel (DetachablePanel panel, juce::Rectangle<int> bou
     if (initialBounds.isEmpty())
         initialBounds = { 100 + static_cast<int> (idx) * 28, 90 + static_cast<int> (idx) * 24, 920, 420 };
     if (! headlessSmokeTest)
-        initialBounds = tcs::ui::LayoutState::clampToConnectedDisplays (
-            initialBounds, DetachablePanelWindow::minWidth, DetachablePanelWindow::minHeight);
+    {
+        // WO-043: every connected display (not their enclosing rectangle, which
+        // can include dead space), with the primary display as the fallback.
+        const auto& displays = juce::Desktop::getInstance().getDisplays();
+        std::vector<juce::Rectangle<int>> displayAreas;
+
+        for (const auto& display : displays.displays)
+            displayAreas.push_back (display.userBounds.toNearestInt());
+
+        const auto primaryArea = displays.getPrimaryDisplay() != nullptr
+                                     ? displays.getPrimaryDisplay()->userBounds.toNearestInt()
+                                     : juce::Rectangle<int> (0, 0, 1920, 1080);
+
+        initialBounds = tcs::ui::LayoutState::clampWindowBoundsToDisplays (
+            initialBounds, displayAreas, primaryArea,
+            DetachablePanelWindow::minWidth, DetachablePanelWindow::minHeight);
+    }
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
     detachedWindows[idx] = std::make_unique<DetachablePanelWindow> (
@@ -1738,6 +1780,13 @@ bool MainComponent::detachPanel (DetachablePanel panel, juce::Rectangle<int> bou
         },
         ! headlessSmokeTest,
         initialBounds);
+
+    // WO-043: DAW shortcuts still work when a detached panel has focus.
+    detachedWindows[idx]->onGlobalKeyPressed = [safeThis] (const juce::KeyPress& key)
+    {
+        return safeThis != nullptr && safeThis->keyPressed (key);
+    };
+
     setPanelVisible (panel, wasVisible);
 
     resized();
@@ -1861,6 +1910,7 @@ MainComponent::~MainComponent()
     voWorkspaceButton.onClick = nullptr;
     audioSettingsButton.onClick = nullptr;
     lanCompanionButton.onClick = nullptr;
+    resetLayoutButton.onClick = nullptr;
     bpmSlider.onValueChange = nullptr;
     onFullScreenChange = nullptr;
 
@@ -3115,6 +3165,17 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (! key.getModifiers().isCommandDown()
+        && (key.getTextCharacter() == 'r' || key.getTextCharacter() == 'R'))
+    {
+        if (juce::Component::getCurrentlyFocusedComponent() == nullptr
+            || dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) == nullptr)
+        {
+            recordButton.triggerClick();
+            return true;
+        }
+    }
+
     if (key.getModifiers().isCommandDown())
     {
         const int code = juce::CharacterFunctions::toLowerCase (static_cast<juce::juce_wchar> (key.getKeyCode()));
@@ -3230,6 +3291,7 @@ void MainComponent::resized()
         addRowItem (workspaceRow, mixCdToggleButton, 62);
         addRowItem (workspaceRow, stepsToggleButton, 58);
         addRowItem (workspaceRow, lanCompanionButton, 96);
+        addRowItem (workspaceRow, resetLayoutButton, 92);
 
         // Row 2: Transport, Record, Loop/Click/Count-In, Edit actions, BPM, Bar:Beat & Status
         addRowItem (row2, rtzButton, 28);
@@ -3324,7 +3386,7 @@ void MainComponent::resized()
             { &studioWorkspaceButton, 70 }, { &rackWorkspaceButton, 104 }, { &voWorkspaceButton, 112 },
             { &gameForgeToggleButton, 118 }, { &rpgBoardToggleButton, 104 }, { &ghostToggleButton, 52 },
             { &guitarTabToggleButton, 86 }, { &mixCdToggleButton, 62 }, { &stepsToggleButton, 58 },
-            { &lanCompanionButton, 96 }
+            { &lanCompanionButton, 96 }, { &resetLayoutButton, 92 }
         });
         workspaceSwipeBar.setBounds (wsBounds);
     }

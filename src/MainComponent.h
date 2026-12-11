@@ -131,6 +131,7 @@ private:
     void setPanelPopOutVisible (DetachablePanel panel, bool visible);
     void setPanelVisible (DetachablePanel panel, bool visible);
     void handleSplitterMoved();
+    void resetWindowLayout();
 
     // juce::ValueTree::Listener
     void valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasChanged,
@@ -349,6 +350,7 @@ private:
     juce::TextButton mixCdToggleButton     { "MixCD" };
     juce::TextButton stepsToggleButton     { "Steps" };
     juce::TextButton lanCompanionButton     { "LAN Companion" };
+    juce::TextButton resetLayoutButton      { "Reset Layout" };
     juce::TextButton captureMidiButton     { "Cap MIDI" };
     WorkspaceMode workspaceMode = WorkspaceMode::studio;
     juce::TextButton audioSettingsButton { "Audio Settings" };
