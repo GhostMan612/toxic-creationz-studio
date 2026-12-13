@@ -6,6 +6,7 @@ Generated from **live** GitHub state on 9 Dec 2026 (`gh api`), not from memory. 
 > - **D7 licence:** TCS's own code is DECIDED (private, personal use; root `LICENSE`). Only the upstream JUCE/Tracktion elections remain open. Any "TCS has NO license" line is stale.
 > - **WO-040+ candidate pick:** OBSOLETE. All three candidates shipped under Glenn's explicit override: 808 sequencer `v2.4.0`, LAN companion `v2.5.0`, Android/Oboe shell `v2.6.0`. The RECON-GOD campaign (`docs/blueprints/WO-MASTER-2026-12-13-R2.md`) supersedes it.
 > - Still open: `/MT` vs `/MD`, signing route, Inno Setup + `release.yml`, default LUFS target, consent-gate rollout, upstream JUCE/Tracktion commercial elections.
+> - Every flagged item now has a recorded status in `docs/decisions/README.md` (WP-07); the consolidated licence statement is `docs/LICENSE-STATUS.md` (WP-06).
 
 ## Head
 

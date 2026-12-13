@@ -1,5 +1,7 @@
 # Licence Election — Toxic Creationz Studio
 
+> Current consolidated statement: `docs/LICENSE-STATUS.md` (WP-06).
+
 > Status: **TCS's own licence DECIDED 8 Dec 2026 (Glenn, main chat
 > ~18:50 CST): private, personal use — see `LICENSE` at the repo
 > root.** TCS is not open source; the repo stays public on GitHub.
