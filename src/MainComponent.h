@@ -29,6 +29,7 @@
 #include "AdrCueGenerator.h"
 #include "StudioLookAndFeel.h"
 #include "StudioPluginWindow.h"
+#include "CommandRegistry.h"
 #include "StudioEngineBehaviour.h"
 #include "LayoutState.h"
 #include "DetachablePanelWindow.h"
@@ -42,6 +43,7 @@
 namespace te = tracktion::engine;
 
 class LanCompanionController;
+class CommandPaletteComponent;
 
 class MainComponent : public juce::Component,
                       private juce::Timer,
@@ -132,6 +134,15 @@ private:
     void setPanelVisible (DetachablePanel panel, bool visible);
     void handleSplitterMoved();
     void resetWindowLayout();
+
+    // WP-01: command palette + reduced information architecture.
+    void openCommandPalette();
+    void registerCommands();
+    void showFileMenu();
+    void showWorkspaceMenu();
+
+    tcs::ui::CommandRegistry commandRegistry;
+    std::unique_ptr<CommandPaletteComponent> commandPalette;
 
     // juce::ValueTree::Listener
     void valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasChanged,
@@ -351,6 +362,9 @@ private:
     juce::TextButton stepsToggleButton     { "Steps" };
     juce::TextButton lanCompanionButton     { "LAN Companion" };
     juce::TextButton resetLayoutButton      { "Reset Layout" };
+    juce::TextButton fileButton             { "File" };
+    juce::TextButton commandButton          { "Command" };
+    juce::TextButton workspaceMenuButton    { "Workspace" };
     juce::TextButton captureMidiButton     { "Cap MIDI" };
     WorkspaceMode workspaceMode = WorkspaceMode::studio;
     juce::TextButton audioSettingsButton { "Audio Settings" };

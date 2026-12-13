@@ -6,6 +6,7 @@
 #include "SidechainCompressorPlugin.h"
 #include "VocalPitchTunerPlugins.h"
 #include "LanCompanionController.h"
+#include "CommandPaletteComponent.h"
 
 // B-M1: the CustomScanner type is not in the tracktion_engine umbrella
 // header — it lives in plugins/tracktion_PluginScanHelpers.h (included by
@@ -1367,6 +1368,33 @@ MainComponent::MainComponent()
     addAndMakeVisible (resetLayoutButton);
     resetLayoutButton.onClick = [this] { resetWindowLayout(); };
 
+    // WP-01: reduced header. File / Command / Workspace plus the transport
+    // cluster are the only persistent controls; every other action stays alive
+    // as a button (same handlers, same smoke seams) but is reachable through
+    // the command palette.
+    for (auto* button : { &newButton, &openButton, &saveButton, &saveAsButton, &exportWavButton,
+                          &addTrackButton, &undoButton, &redoButton, &clickToggleButton,
+                          &countInButton, &autoToggleButton, &scanPluginsButton, &getMorePluginsButton,
+                          &aiBrainButton, &guitarTabToggleButton, &mixerToggleButton, &rackToggleButton,
+                          &keysToggleButton, &bgmToggleButton, &waveEditorToggleButton,
+                          &voBoothToggleButton, &studioWorkspaceButton, &rackWorkspaceButton,
+                          &voWorkspaceButton, &gameForgeToggleButton, &rpgBoardToggleButton,
+                          &ghostToggleButton, &mixCdToggleButton, &stepsToggleButton,
+                          &captureMidiButton, &audioSettingsButton, &fullscreenButton,
+                          &lanCompanionButton, &resetLayoutButton })
+        button->setVisible (false);
+
+    addAndMakeVisible (fileButton);
+    fileButton.onClick = [this] { showFileMenu(); };
+    addAndMakeVisible (commandButton);
+    commandButton.onClick = [this] { openCommandPalette(); };
+    addAndMakeVisible (workspaceMenuButton);
+    workspaceMenuButton.onClick = [this] { showWorkspaceMenu(); };
+
+    commandPalette = std::make_unique<CommandPaletteComponent> (commandRegistry);
+    addChildComponent (*commandPalette);
+    registerCommands();
+
     bpmSlider.onValueChange = [this]
     {
         if (edit != nullptr)
@@ -1735,6 +1763,153 @@ void MainComponent::resetWindowLayout()
     saveLayoutState(); // rewrite a clean default layout
 }
 
+void MainComponent::openCommandPalette()
+{
+    if (commandPalette == nullptr)
+        return;
+
+    const auto workspace = workspaceMode == WorkspaceMode::modularRack
+                               ? tcs::ui::CommandWorkspace::modularRack
+                               : (workspaceMode == WorkspaceMode::voBooth
+                                      ? tcs::ui::CommandWorkspace::voBooth
+                                      : tcs::ui::CommandWorkspace::studio);
+
+    commandPalette->setCurrentWorkspace (workspace);
+    commandPalette->setBounds (getLocalBounds());
+    commandPalette->open();
+}
+
+void MainComponent::showFileMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "New Session");
+    menu.addItem (2, "Open...");
+    menu.addItem (3, "Save", edit != nullptr);
+    menu.addItem (4, "Save As...", edit != nullptr);
+    menu.addSeparator();
+    menu.addItem (5, "Export WAV...", edit != nullptr);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (fileButton),
+                        [safeThis = juce::Component::SafePointer<MainComponent> (this)] (int result)
+                        {
+                            if (safeThis == nullptr || result == 0)
+                                return;
+
+                            switch (result)
+                            {
+                                case 1: safeThis->newButton.triggerClick(); break;
+                                case 2: safeThis->openButton.triggerClick(); break;
+                                case 3: safeThis->saveButton.triggerClick(); break;
+                                case 4: safeThis->saveAsButton.triggerClick(); break;
+                                case 5: safeThis->exportWavButton.triggerClick(); break;
+                                default: break;
+                            }
+                        });
+}
+
+void MainComponent::showWorkspaceMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "Studio", true, workspaceMode == WorkspaceMode::studio);
+    menu.addItem (2, "Modular Rack", true, workspaceMode == WorkspaceMode::modularRack);
+    menu.addItem (3, "VO Booth", true, workspaceMode == WorkspaceMode::voBooth);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (workspaceMenuButton),
+                        [safeThis = juce::Component::SafePointer<MainComponent> (this)] (int result)
+                        {
+                            if (safeThis == nullptr || result == 0)
+                                return;
+
+                            safeThis->setWorkspaceMode (result == 2 ? WorkspaceMode::modularRack
+                                                     : result == 3 ? WorkspaceMode::voBooth
+                                                                   : WorkspaceMode::studio);
+                        });
+}
+
+void MainComponent::registerCommands()
+{
+    auto add = [this] (juce::String id, juce::String name, juce::String category,
+                       juce::StringArray keywords, std::function<void()> execute,
+                       tcs::ui::CommandWorkspace affinity = tcs::ui::CommandWorkspace::any,
+                       std::function<bool()> enabled = {},
+                       std::optional<juce::KeyPress> shortcut = std::nullopt)
+    {
+        tcs::ui::Command command;
+        command.id = std::move (id);
+        command.name = std::move (name);
+        command.category = std::move (category);
+        command.keywords = std::move (keywords);
+        command.shortcut = shortcut;
+        command.execute = std::move (execute);
+        command.affinity = affinity;
+        command.isEnabled = std::move (enabled);
+        commandRegistry.add (std::move (command));
+    };
+
+    const auto hasEdit = [this] { return edit != nullptr; };
+
+    // Session
+    add ("session.new", "New Session", "Session", { "new", "create" }, [this] { newButton.triggerClick(); });
+    add ("session.open", "Open Session", "Session", { "open", "load" }, [this] { openButton.triggerClick(); });
+    add ("session.save", "Save Session", "Session", { "save", "write" }, [this] { saveButton.triggerClick(); },
+         tcs::ui::CommandWorkspace::any, hasEdit, juce::KeyPress ('s', juce::ModifierKeys::commandModifier, 0));
+    add ("session.saveAs", "Save Session As", "Session", { "save", "as", "export" }, [this] { saveAsButton.triggerClick(); },
+         tcs::ui::CommandWorkspace::any, hasEdit);
+    add ("session.exportWav", "Export WAV", "Session", { "export", "wav", "render", "mixdown" },
+         [this] { exportWavButton.triggerClick(); }, tcs::ui::CommandWorkspace::any, hasEdit);
+
+    // Transport
+    add ("transport.play", "Play", "Transport", { "start", "transport" }, [this] { playButton.triggerClick(); },
+         tcs::ui::CommandWorkspace::any, {}, juce::KeyPress (juce::KeyPress::spaceKey));
+    add ("transport.stop", "Stop", "Transport", { "halt", "transport" }, [this] { stopButton.triggerClick(); });
+    add ("transport.record", "Toggle Record", "Transport", { "record", "capture" }, [this] { recordButton.triggerClick(); },
+         tcs::ui::CommandWorkspace::any, {}, juce::KeyPress ('r'));
+    add ("transport.rtz", "Return to Zero", "Transport", { "home", "start", "rewind" }, [this] { rtzButton.triggerClick(); });
+    add ("transport.loop", "Toggle Loop", "Transport", { "loop", "cycle" }, [this] { loopToggleButton.triggerClick(); });
+    add ("transport.click", "Toggle Metronome", "Transport", { "click", "metronome" }, [this] { clickToggleButton.triggerClick(); });
+    add ("transport.countIn", "Toggle Count-In", "Transport", { "count", "in", "precount" }, [this] { countInButton.triggerClick(); });
+    add ("transport.auto", "Toggle Automation", "Transport", { "automation", "auto" }, [this] { autoToggleButton.triggerClick(); });
+    add ("transport.captureMidi", "Capture Retrospective MIDI", "Transport", { "midi", "capture", "retro" },
+         [this] { captureMidiButton.triggerClick(); });
+    add ("edit.addTrack", "Add Track", "Session", { "track", "add", "new" }, [this] { addTrackButton.triggerClick(); });
+    add ("edit.undo", "Undo", "Session", { "undo", "back" }, [this] { undoButton.triggerClick(); },
+         tcs::ui::CommandWorkspace::any, hasEdit, juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0));
+    add ("edit.redo", "Redo", "Session", { "redo", "forward" }, [this] { redoButton.triggerClick(); },
+         tcs::ui::CommandWorkspace::any, hasEdit, juce::KeyPress ('y', juce::ModifierKeys::commandModifier, 0));
+
+    // Panels
+    add ("panel.mixer", "Toggle Mixer", "Panels", { "mixer", "mixing" }, [this] { mixerToggleButton.triggerClick(); });
+    add ("panel.rack", "Toggle Modular Rack", "Panels", { "rack", "modular", "cv" }, [this] { rackToggleButton.triggerClick(); });
+    add ("panel.keys", "Toggle Keys", "Panels", { "keyboard", "keys", "midi" }, [this] { keysToggleButton.triggerClick(); });
+    add ("panel.bgm", "Toggle BGM Generator", "Panels", { "bgm", "generator", "riffs" }, [this] { bgmToggleButton.triggerClick(); });
+    add ("panel.waveEditor", "Toggle Waveform Editor", "Panels", { "wave", "editor", "audio" }, [this] { waveEditorToggleButton.triggerClick(); });
+    add ("panel.voBooth", "Toggle VO Booth", "Panels", { "voice", "booth", "vo", "acting" }, [this] { voBoothToggleButton.triggerClick(); });
+    add ("panel.guitarTab", "Toggle Guitar Tab", "Panels", { "guitar", "tab", "pedals" }, [this] { guitarTabToggleButton.triggerClick(); });
+    add ("panel.mixCd", "Toggle Mix-CD Blender", "Panels", { "mixcd", "blend", "cd" }, [this] { mixCdToggleButton.triggerClick(); });
+    add ("panel.steps", "Toggle Step Sequencer", "Panels", { "steps", "sequencer", "drums" }, [this] { stepsToggleButton.triggerClick(); });
+    add ("panel.ghost", "Toggle Ghost Tutor", "Panels", { "ghost", "tutor", "help" }, [this] { ghostToggleButton.triggerClick(); });
+    add ("panel.gameForge", "Toggle Game Forge", "Panels", { "game", "forge", "sfx" }, [this] { gameForgeToggleButton.triggerClick(); });
+    add ("panel.rpgBoard", "Toggle RPG Board", "Panels", { "rpg", "soundboard", "tabletop" }, [this] { rpgBoardToggleButton.triggerClick(); });
+    add ("panel.lanCompanion", "LAN Companion...", "Settings", { "lan", "companion", "remote", "phone" }, [this] { lanCompanionButton.triggerClick(); });
+    add ("layout.reset", "Reset Window Layout", "Settings", { "reset", "layout", "windows", "workspace" }, [this] { resetLayoutButton.triggerClick(); });
+
+    // Workspace
+    add ("workspace.studio", "Switch to Studio Workspace", "Workspace", { "studio", "workspace" }, [this] { studioWorkspaceButton.triggerClick(); });
+    add ("workspace.modularRack", "Switch to Modular Rack Workspace", "Workspace", { "rack", "modular", "workspace" }, [this] { rackWorkspaceButton.triggerClick(); });
+    add ("workspace.voBooth", "Switch to VO Booth Workspace", "Workspace", { "voice", "booth", "workspace" }, [this] { voWorkspaceButton.triggerClick(); });
+
+    // Settings & tools
+    add ("settings.audio", "Audio & MIDI Settings...", "Settings", { "audio", "device", "midi", "settings" }, [this] { audioSettingsButton.triggerClick(); });
+    add ("settings.fullscreen", "Toggle Fullscreen", "Settings", { "fullscreen", "maximize", "screen" }, [this] { fullscreenButton.triggerClick(); },
+         tcs::ui::CommandWorkspace::any, {}, juce::KeyPress (juce::KeyPress::F11Key));
+    add ("settings.scanPlugins", "Scan VST3 Plugins", "Settings", { "scan", "vst", "plugin" }, [this] { scanPluginsButton.triggerClick(); });
+    add ("settings.getMorePlugins", "Get More Plugins", "Settings", { "plugins", "free", "download" }, [this] { getMorePluginsButton.triggerClick(); });
+    add ("settings.aiBrain", "AI Brain Settings...", "Settings", { "ai", "brain", "llm", "model" }, [this] { aiBrainButton.triggerClick(); });
+
+    add ("tools.commandPalette", "Show Command Palette", "Tools", { "command", "palette", "search" }, [this] { openCommandPalette(); },
+         tcs::ui::CommandWorkspace::any, {}, juce::KeyPress ('k', juce::ModifierKeys::commandModifier, 0));
+}
+
 bool MainComponent::detachPanel (DetachablePanel panel, juce::Rectangle<int> bounds)
 {
     const auto idx = static_cast<size_t> (panel);
@@ -1919,6 +2094,11 @@ MainComponent::~MainComponent()
         lanCompanion->stop();
         lanCompanion.reset();
     }
+
+    fileButton.onClick = nullptr;
+    commandButton.onClick = nullptr;
+    workspaceMenuButton.onClick = nullptr;
+    commandPalette.reset();
 
     arrangementView.onPopOut = nullptr;
     pianoRoll.onPopOut = nullptr;
@@ -3125,6 +3305,12 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (key == juce::KeyPress::escapeKey && commandPalette != nullptr && commandPalette->isOpen())
+    {
+        commandPalette->close();
+        return true;
+    }
+
     if (key == juce::KeyPress::escapeKey && fullScreenActive)
     {
         setFullScreenMode (false);
@@ -3179,6 +3365,12 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key.getModifiers().isCommandDown())
     {
         const int code = juce::CharacterFunctions::toLowerCase (static_cast<juce::juce_wchar> (key.getKeyCode()));
+
+        if (code == 'k')
+        {
+            openCommandPalette();
+            return true;
+        }
 
         if (code == '1')
         {
@@ -3235,6 +3427,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 void MainComponent::resized()
 {
+    if (commandPalette != nullptr)
+        commandPalette->setBounds (getLocalBounds());
+
     auto area = getLocalBounds().reduced (12);
     const bool useDefaultFixedHeader = (uiScalePercent == 100 && ! touchModeEnabled && area.getWidth() >= 1240);
 
@@ -3242,8 +3437,6 @@ void MainComponent::resized()
     {
         auto row1 = area.removeFromTop (30);
         area.removeFromTop (4);
-        auto row2 = area.removeFromTop (30);
-        area.removeFromTop (6);
 
         auto addRowItem = [] (juce::Rectangle<int>& row, juce::Component& comp, int width, int gap = 4)
         {
@@ -3251,68 +3444,28 @@ void MainComponent::resized()
             row.removeFromLeft (gap);
         };
 
-        // Row 1 Left: Session, Export, Scanner, Device Settings & Fullscreen
-        addRowItem (row1, newButton, 52);
-        addRowItem (row1, openButton, 64);
-        addRowItem (row1, saveButton, 54);
-        addRowItem (row1, saveAsButton, 74);
-        addRowItem (row1, exportWavButton, 84);
-        row1.removeFromLeft (8);
-        addRowItem (row1, scanPluginsButton, 84);
-        addRowItem (row1, getMorePluginsButton, 118);
-        addRowItem (row1, aiBrainButton, 70);
-        addRowItem (row1, audioSettingsButton, 106);
-        addRowItem (row1, fullscreenButton, 78);
+        // WP-01: exactly eight persistent buttons - transport cluster
+        // (RTZ/play/stop/record/loop) + File + Command + Workspace.
+        addRowItem (row1, rtzButton, 28);
+        addRowItem (row1, playButton, 46);
+        addRowItem (row1, stopButton, 46);
+        addRowItem (row1, recordButton, 44);
+        addRowItem (row1, loopToggleButton, 46);
+        row1.removeFromLeft (6);
+        bpmSlider.setBounds (row1.removeFromLeft (120));
+        row1.removeFromLeft (4);
+        transportPosLabel.setBounds (row1.removeFromLeft (78));
+        row1.removeFromLeft (6);
+        addRowItem (row1, fileButton, 56);
+        addRowItem (row1, commandButton, 84);
+        statusLabel.setBounds (row1);
 
-        // Row 1 Right (left-to-right visual order: VO Booth, BGM Gen, Wave Edit, Keys, Rack, Mixer)
-        mixerToggleButton.setBounds (row1.removeFromRight (56));
-        row1.removeFromRight (4);
-        rackToggleButton.setBounds (row1.removeFromRight (52));
-        row1.removeFromRight (4);
-        keysToggleButton.setBounds (row1.removeFromRight (52));
-        row1.removeFromRight (4);
-        waveEditorToggleButton.setBounds (row1.removeFromRight (78));
-        row1.removeFromRight (4);
-        bgmToggleButton.setBounds (row1.removeFromRight (74));
-        row1.removeFromRight (4);
-        voBoothToggleButton.setBounds (row1.removeFromRight (70));
-
-        // WO-022B / WO-039: workspace suite switcher bar directly beneath the transport header.
+        // The swipe bar stays full-width; the workspace menu replaces the
+        // three visible workspace tabs.
         auto workspaceRow = area.removeFromTop (28);
         workspaceSwipeBar.setBounds (workspaceRow);
-        area.removeFromTop (4);
-        addRowItem (workspaceRow, studioWorkspaceButton, 70);
-        addRowItem (workspaceRow, rackWorkspaceButton, 104);
-        addRowItem (workspaceRow, voWorkspaceButton, 112);
-        addRowItem (workspaceRow, gameForgeToggleButton, 118);
-        addRowItem (workspaceRow, rpgBoardToggleButton, 104);
-        addRowItem (workspaceRow, ghostToggleButton, 52);
-        addRowItem (workspaceRow, guitarTabToggleButton, 86);
-        addRowItem (workspaceRow, mixCdToggleButton, 62);
-        addRowItem (workspaceRow, stepsToggleButton, 58);
-        addRowItem (workspaceRow, lanCompanionButton, 96);
-        addRowItem (workspaceRow, resetLayoutButton, 92);
-
-        // Row 2: Transport, Record, Loop/Click/Count-In, Edit actions, BPM, Bar:Beat & Status
-        addRowItem (row2, rtzButton, 28);
-        addRowItem (row2, playButton, 46);
-        addRowItem (row2, stopButton, 46);
-        addRowItem (row2, recordButton, 44);
-        addRowItem (row2, loopToggleButton, 46);
-        addRowItem (row2, clickToggleButton, 46);
-        addRowItem (row2, countInButton, 64);
-        addRowItem (row2, autoToggleButton, 44);
-        addRowItem (row2, captureMidiButton, 64);
-        row2.removeFromLeft (4);
-        addRowItem (row2, addTrackButton, 58);
-        addRowItem (row2, undoButton, 46);
-        addRowItem (row2, redoButton, 46);
-        row2.removeFromLeft (4);
-        bpmSlider.setBounds (row2.removeFromLeft (120));
-        row2.removeFromLeft (4);
-        transportPosLabel.setBounds (row2.removeFromLeft (78));
-        row2.removeFromLeft (6);
-        statusLabel.setBounds (row2);
+        workspaceMenuButton.setBounds (workspaceRow.removeFromLeft (110));
+        area.removeFromTop (6);
     }
     else
     {
@@ -3367,27 +3520,14 @@ void MainComponent::resized()
             return groupBounds;
         };
 
-        layoutFlowGroup ({
-            { &newButton, 52 }, { &openButton, 64 }, { &saveButton, 54 }, { &saveAsButton, 74 },
-            { &exportWavButton, 84 }, { &scanPluginsButton, 84 }, { &getMorePluginsButton, 118 },
-            { &aiBrainButton, 70 }, { &audioSettingsButton, 106 }, { &fullscreenButton, 78 },
-            { &voBoothToggleButton, 70 }, { &bgmToggleButton, 74 }, { &waveEditorToggleButton, 78 },
-            { &keysToggleButton, 52 }, { &rackToggleButton, 52 }, { &mixerToggleButton, 56 }
-        });
-
+        // WP-01: same eight persistent controls, wrapped when narrow.
         layoutFlowGroup ({
             { &rtzButton, 32 }, { &playButton, 46 }, { &stopButton, 46 }, { &recordButton, 44 },
-            { &loopToggleButton, 46 }, { &clickToggleButton, 46 }, { &countInButton, 64 },
-            { &autoToggleButton, 44 }, { &captureMidiButton, 64 }, { &addTrackButton, 58 },
-            { &undoButton, 46 }, { &redoButton, 46 }, { &bpmSlider, 120 }, { &transportPosLabel, 78 }
+            { &loopToggleButton, 46 }, { &bpmSlider, 120 }, { &transportPosLabel, 78 },
+            { &fileButton, 56 }, { &commandButton, 84 }
         }, &statusLabel);
 
-        const auto wsBounds = layoutFlowGroup ({
-            { &studioWorkspaceButton, 70 }, { &rackWorkspaceButton, 104 }, { &voWorkspaceButton, 112 },
-            { &gameForgeToggleButton, 118 }, { &rpgBoardToggleButton, 104 }, { &ghostToggleButton, 52 },
-            { &guitarTabToggleButton, 86 }, { &mixCdToggleButton, 62 }, { &stepsToggleButton, 58 },
-            { &lanCompanionButton, 96 }, { &resetLayoutButton, 92 }
-        });
+        const auto wsBounds = layoutFlowGroup ({ { &workspaceMenuButton, 110 } });
         workspaceSwipeBar.setBounds (wsBounds);
     }
 
