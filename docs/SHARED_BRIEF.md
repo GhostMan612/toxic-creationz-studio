@@ -459,6 +459,20 @@ Docs-only track (`wo/god-master/wp05-docs-reconciliation`); no build required.
   known-incorrect handbook statement and its verified correction.
 - CI (Windows/macOS/Linux) validates the branch like any other PR.
 
+### WP-06 / WP-07 verification (license surface & decision closure)
+
+Docs-only track (`wo/god-master/wp06-07-license-decisions`); no build required.
+
+- `docs/LICENSE-STATUS.md`: TCS = Personal Use; JUCE = AGPL-3.0-only or commercial;
+  Tracktion = GPL-3.0-or-later or commercial; no commercial licence recorded; the
+  AGPL §13 loopback/LAN question is recorded as open, not settled.
+- `docs/decisions/README.md`: one register row for every flagged item with a
+  DECIDED / OPEN / PROVISIONAL / OBSOLETE status and the pinned default. The
+  obsolete WO-040+ pick is closed; nothing is silently settled.
+- `docs/LICENSE-ELECTION.md` now points at the consolidated statement.
+- Enforcement unchanged: DAW IPC token + scope, bridge token handling, and the
+  opt-in consent gate.
+
 ---
 
 \### Multi-Agent Execution Contract (`Toxic Creationz Studio`)
