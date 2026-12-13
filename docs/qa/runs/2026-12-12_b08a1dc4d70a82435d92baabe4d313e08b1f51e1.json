@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-12T18:43:55Z",
+  "suite_name": "android-apk-device-smoke",
+  "git_sha": "b08a1dc4d70a82435d92baabe4d313e08b1f51e1",
+  "status": "pass",
+  "runs": 2,
+  "runs_passed": 2,
+  "runner": "Moto G 2025 (ZT4222BMWN); Blu B160V (7040016025040287)",
+  "cold_start_ms": null,
+  "peak_rss_mb": null,
+  "log_artifact": "adb logcat (not retained); screenshot evidence in the 2026-12-12 session notes"
+}

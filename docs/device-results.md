@@ -16,6 +16,9 @@ download).
 
 ## Android APK device launch smoke (WO-042)
 
+Reusable checklist: [docs/qa/ANDROID_DEVICE_CHECKLIST.md](qa/ANDROID_DEVICE_CHECKLIST.md).
+D15 record: [docs/qa/runs/2026-12-12_b08a1dc4d70a82435d92baabe4d313e08b1f51e1.json](qa/runs/2026-12-12_b08a1dc4d70a82435d92baabe4d313e08b1f51e1.json).
+
 Separate from the desktop C-10 log above: the published `v2.6.0`
 `app-debug.apk` (not the desktop ZIP) installed over ADB on real hardware
 and launched. It verifies install, startup, UI rendering and the Oboe/AAudio
