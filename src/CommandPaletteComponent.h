@@ -30,6 +30,10 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent& e) override;
 
+    // Un-hide Component::keyPressed(KeyPress) (the KeyListener overload below
+    // would otherwise trip -Woverloaded-virtual on Clang/GCC).
+    using juce::Component::keyPressed;
+
     // Seams for the headless smoke test (no window/focus needed).
     int getNumResults() const noexcept { return static_cast<int> (matches.size()); }
     juce::String getSelectedCommandId() const;
