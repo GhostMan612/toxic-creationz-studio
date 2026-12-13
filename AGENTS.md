@@ -16,10 +16,14 @@
 
 Windows desktop AI DAW. C++ core (JUCE 9.0.5 AGPL-3.0-only pin
 `d60b7a7` + Tracktion Engine GPL-3.0-or-later pin `c629312`,
-`src/`) + Python FastMCP bridge (75 tools, `mcp/`) + local
-Ollama brain (`127.0.0.1:11450`). WO-001–WO-039 merged
-(tag `v2.3.0`). **TCS has NO license** (D7, Glenn's call) — no
-code from any other project is copied in until he names one.
+`src/`) + Python FastMCP bridge (89 tools, `mcp/`) + local
+Ollama brain (`127.0.0.1:11450`). WO-001–WO-043 merged
+(latest release tag `v2.7.0`), plus the RECON-GOD campaign.
+**TCS is licensed for private, personal use** (`LICENSE` at the
+repo root; Glenn, 8 Dec 2026). The upstream JUCE and Tracktion
+commercial-vs-open elections remain open and no commercial
+licence is recorded in the repo. No code from another project is
+copied in without an explicit decision.
 
 ## Working rules (the short form; the files above are authoritative)
 

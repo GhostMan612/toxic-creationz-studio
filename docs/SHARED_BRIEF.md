@@ -444,6 +444,21 @@ commands, so existing behaviour and smoke seams are unchanged. `Ctrl+K` opens
 the palette; `Esc` closes it; `File` and `Workspace` are popup menus; legacy
 `layout.xml` files still load.
 
+### WP-05 verification (documentation reconciliation)
+
+Docs-only track (`wo/god-master/wp05-docs-reconciliation`); no build required.
+
+- `AGENTS.md` now matches the root `LICENSE`: TCS code is Personal Use; the
+  upstream JUCE/Tracktion elections are open and no commercial licence is recorded.
+- `docs/ANDROID_OBOE_PORT.md` opens with the authoritative Android surface:
+  the Oboe/Compose APK shell shipped in `v2.6.0`, the storage root is injectable
+  but not wired from Android, and SAF open/save is not implemented yet.
+- `docs/REPO_STATE.md` carries a 13 Dec delta with the current HEAD and the
+  corrected decision status (licence split; obsolete WO-040+ pick).
+- `docs/handbooks/README.md` carries one consolidated errata table naming every
+  known-incorrect handbook statement and its verified correction.
+- CI (Windows/macOS/Linux) validates the branch like any other PR.
+
 ---
 
 \### Multi-Agent Execution Contract (`Toxic Creationz Studio`)

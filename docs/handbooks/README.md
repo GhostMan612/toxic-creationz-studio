@@ -1,3 +1,19 @@
+## Errata (13 Dec 2026)
+
+The handbook PDFs are read-only references; explicit corrections live here. Each row
+names a known-incorrect statement and the verified current fact.
+
+| Where | Known-incorrect statement | Verified correction |
+| --- | --- | --- |
+| OSS Licensing book v1.2 (C1/C3) and this index's OSS section | "TCS has NO root LICENSE file"; JUCE/Tracktion labels conflated | Root `LICENSE` exists (Personal Use License, 8 Dec 2026). JUCE 9.0.5 is AGPL-3.0-only **or** commercial; Tracktion Engine is GPL-3.0-or-later **or** commercial. Upstream elections remain open; no commercial licence is recorded. |
+| MCP Servers book, fit note | "TCS itself is C++ JUCE 9 with no MCP server inside the DAW" | `mcp/daw_mcp_server.py` is a real FastMCP server (stdio) bridging to the DAW over loopback JSON-RPC. |
+| TCS Tracktion book, fit note | "the sequencer UI does not [exist]" | The 16-step TR-808 sequencer UI shipped in `v2.4.0` (WO-040). |
+| Android Audio/Oboe book, fit note | "no first-party Android application sources exist yet" | `android/` is a runnable Oboe/Compose APK shell since `v2.6.0` (WO-042); storage-root/SAF work remains. |
+| C++/JUCE Audio book | "Oboe boundary exists, APK shell doesn't" | The APK shell exists since `v2.6.0`; the pluggable JUCE host boundary is unchanged. |
+| Git/CI-CD book / brain notes (#42) | killpg handling treated as "new ground" | M-B3 landed in PR #47; do not re-implement. |
+| Media/FFmpeg book vs Tracktion book | −1.5 dBTP (FFmpeg) vs −1.0 dBTP (Tracktion) | Unresolved tension, Glenn's call. Coded default is −14 LUFS; the −16 LUFS SFX/VO split is open. |
+| Windows packaging book, fit note | "CMake says 0.1.0, the tag says v2.3.0" | Latest tag is `v2.7.0`; CMake/JUCE binary version metadata is still 0.1.0 (known debt, not silently bumped). |
+
 # Windows Desktop Packaging Complete 10-Pack Masterbook (Dec 2026)
 
 Reference set handed over by Glenn, 4 Dec 2026. Keep in repo so any agent working the DAW can read the same source.
