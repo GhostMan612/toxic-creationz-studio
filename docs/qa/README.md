@@ -78,5 +78,6 @@ for a `pass`/`fail` record — append a new file only by re-running.
 ## Device runs
 
 A device-side run writes the same shape at the same path, with `runner`
-set to the device model and `suite_name` set to the suite run. The W2-7
+set to the device model and `suite_name` set to the suite run (the schema
+test accepts `windows-smoke` and `android-apk-device-smoke`). The W2-7
 commit-back covers CI runs only; a device run's author commits its record.
