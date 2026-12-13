@@ -2,6 +2,11 @@
 
 Generated from **live** GitHub state on 9 Dec 2026 (`gh api`), not from memory. Main SHA, PR list, and commit chain were read live at snapshot time; audit/decisions lines cite the audit reports on file in `~/workspace/` and the tracking log.
 
+> **13 Dec 2026 delta (current).** `main` is `f87d92f` (WP-01 command palette, PR #95), on top of `v2.7.0` (`0446658`, WO-043). The 9 Dec snapshot below is kept as history. Decision-status corrections:
+> - **D7 licence:** TCS's own code is DECIDED (private, personal use; root `LICENSE`). Only the upstream JUCE/Tracktion elections remain open. Any "TCS has NO license" line is stale.
+> - **WO-040+ candidate pick:** OBSOLETE. All three candidates shipped under Glenn's explicit override: 808 sequencer `v2.4.0`, LAN companion `v2.5.0`, Android/Oboe shell `v2.6.0`. The RECON-GOD campaign (`docs/blueprints/WO-MASTER-2026-12-13-R2.md`) supersedes it.
+> - Still open: `/MT` vs `/MD`, signing route, Inno Setup + `release.yml`, default LUFS target, consent-gate rollout, upstream JUCE/Tracktion commercial elections.
+
 ## Head
 
 - **Repo:** `GhostMan612/toxic-creationz-studio` (public)

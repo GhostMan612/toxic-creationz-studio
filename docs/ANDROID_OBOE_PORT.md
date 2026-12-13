@@ -1,6 +1,21 @@
-# Android / Oboe Port Guide (WO-020)
+# Android / Oboe Port Guide (WO-020, updated 13 Dec 2026)
 
-This repository now separates the platform-neutral DSP/engine layer from the
+## Current Android surface (authoritative, 13 Dec 2026)
+
+- A runnable Android/Oboe APK shell exists at `android/` (WO-042, released in
+  `v2.6.0`): Kotlin/Compose UI, a JNI bridge (`AudioBridge.kt` /
+  `jni_bridge.cpp`) and an allocation-free Oboe engine (`TcsOboeEngine`).
+  `scripts/build-android.ps1` builds `:app:assembleDebug` and verifies every
+  ELF `LOAD` segment is 16 KB (`0x4000`) aligned. The APK was smoke-tested on
+  a Moto G 2025 and a Blu B160V (`docs/device-results.md`).
+- The storage root is injectable (`tcs::setStudioRoot`, `src/TcsStorageRoot.h`)
+  but the Android shell does **not** call it yet, and SAF open/save is **not**
+  implemented yet. Those are WO-042 follow-ups tracked by the campaign
+  (`docs/blueprints/WO-MASTER-2026-12-13-R2.md`, WP-03).
+- Earlier revisions of this guide said "no first-party Android application
+  sources exist yet"; that is no longer true (see `android/`).
+
+This repository separates the platform-neutral DSP/engine layer from the
 desktop GUI layer so an Android client can link the same core without VST3 or
 desktop window headers.
 
@@ -81,10 +96,10 @@ because the desktop app is disabled on Android. `PlatformConfig.h` resolves
 `TCS_AUDIO_BACKEND_NAME` to `"Oboe"`, `TCS_HAS_DESKTOP_VST3` to `0` and
 `TCS_HAS_DESKTOP_UI` to `0` on Android.
 
-This repository provides the **core boundary only**. A runnable Android client
+The core boundary below remains accurate. Since WO-042 a runnable Android client
 (JNI bridge, AndroidManifest/Gradle project, Oboe callback wiring and touch UI)
-is the separate next-phase work described in the checklist below; no first-party
-Android application sources exist yet.
+also exists under `android/`; the remaining storage/session work is the
+checklist below (see "Current Android surface" at the top).
 
 ## Excluded from Android builds
 
