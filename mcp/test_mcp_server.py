@@ -2975,11 +2975,11 @@ class Recon6AuthTests(unittest.TestCase):
         self.assertEqual(res, {"removed": 1})
         mock_forget.assert_called_once_with(None, True)
 
-    def test_scope_table_covers_all_89_tools(self) -> None:
+    def test_scope_table_covers_all_90_tools(self) -> None:
         srv = _load_daw_mcp_server()
         tools = {name for name, fn in vars(srv).items() if getattr(fn, "_tcs_tool", False)}
 
-        self.assertEqual(len(tools), 89)
+        self.assertEqual(len(tools), 90)
         self.assertEqual(set(srv.TOOL_SCOPES), tools)
         for name, scope in srv.TOOL_SCOPES.items():
             self.assertIsInstance(scope, srv.IpcScope)
@@ -4815,7 +4815,7 @@ class TestW2_15(unittest.TestCase):
         table = self._tool_table()
         # Tool count moved since the spec's "75" — the live count is pinned
         # here and in the M-B5 snapshot, never hard-coded from the spec.
-        self.assertEqual(len(table), 89)
+        self.assertEqual(len(table), 90)
         for (tool, param), (_filename, _func, _mode, values) in self.ENUM_PARAMS.items():
             doc, _params = table[tool]
             self.assertIn(param, doc, f"{tool} docstring must name its {param} parameter")
@@ -5540,6 +5540,42 @@ class MagentaWorkerTests(unittest.TestCase):
                         output_dir=tmp)
         self.assertIn("longer than the total number of steps",
                       str(ctx.exception))
+
+
+class GenerationImportTests(unittest.TestCase):
+    """WP-04: generated files land in the arrangement through real RPCs."""
+
+    def test_import_generated_to_arrangement_forwards_audio_and_midi(self) -> None:
+        srv = _load_daw_mcp_server()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "gen.wav"
+            mid = Path(tmp) / "gen.mid"
+            wav.write_bytes(b"RIFF")
+            mid.write_bytes(b"MThd")
+
+            mock_rpc = AsyncMock(side_effect=[
+                {"track_index": 7}, {"clip_name": "generated_1"},
+                {"track_index": 8}, {"clip_name": "generated_2"},
+            ])
+            with patch.object(srv, "send_daw_rpc", mock_rpc):
+                result = asyncio.run(srv.import_generated_to_arrangement(
+                    file_paths=[str(wav), str(mid)], start_beat=-3.0))
+
+        self.assertEqual(result["count"], 2)
+        calls = [call.args for call in mock_rpc.await_args_list]
+        self.assertEqual(calls[0], ("track.create", {"name": "Generated 1", "plugin_type": "none"}))
+        self.assertEqual(calls[1][0], "audio.import_file")
+        self.assertEqual(calls[1][1]["track_index"], 7)
+        self.assertEqual(calls[1][1]["start_beat"], 0.0)
+        self.assertEqual(calls[2], ("track.create", {"name": "Generated 2", "plugin_type": "none"}))
+        self.assertEqual(calls[3][0], "midi.import_clip")
+        self.assertEqual(calls[3][1]["track_index"], 8)
+
+    def test_import_generated_to_arrangement_rejects_unknown_kind(self) -> None:
+        srv = _load_daw_mcp_server()
+        with self.assertRaises(ValueError):
+            asyncio.run(srv.import_generated_to_arrangement(file_paths=["x.wav"], kind="video"))
 
 
 if __name__ == "__main__":

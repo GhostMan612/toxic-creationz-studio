@@ -17,7 +17,7 @@ pre-share one by setting TCS_DAW_IPC_TOKEN in the environment before
 launching both processes (the reliable path for a GUI double-click launch).
 
 The token carries a scope (TCS_DAW_IPC_SCOPE, default "read_only"): every
-one of the 89 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
+one of the 90 tools is mapped in TOOL_SCOPES to READ_ONLY / MUTATE /
 DESTRUCTIVE, and require_scope enforces the mapping before dispatch — a
 tool called without its required scope fails with a clear error instead of
 silently succeeding. The DAW enforces the same read-only line on its side,
@@ -386,6 +386,28 @@ def get_generated_stems_dir() -> Path:
     return Path.home() / "Documents" / "Toxic Creationz Studio" / "GeneratedStems"
 
 
+_GENERATED_IMPORT_SUFFIXES = {".wav", ".flac", ".ogg", ".opus", ".mid", ".midi"}
+
+
+def _newest_generated_file() -> Path | None:
+    """Newest importable file under GeneratedStems (WP-04 closed loop)."""
+    root = get_generated_stems_dir()
+    if not root.is_dir():
+        return None
+
+    newest: Path | None = None
+    newest_mtime = -1.0
+    try:
+        for path in root.rglob("*"):
+            if path.is_file() and path.suffix.lower() in _GENERATED_IMPORT_SUFFIXES:
+                mtime = path.stat().st_mtime
+                if mtime > newest_mtime:
+                    newest, newest_mtime = path, mtime
+    except OSError:
+        return newest
+    return newest
+
+
 def get_separated_stems_dir() -> Path:
     """Directory where out-of-process separated stems are stored."""
     return Path.home() / "Documents" / "Toxic Creationz Studio" / "SeparatedStems"
@@ -636,7 +658,7 @@ async def send_daw_rpc(
 # P-01: per-tool authorization. Every @mcp.tool() in this module MUST have
 # exactly one entry here, keyed by the tool function's name; require_scope
 # raises at import time for a tool with no entry, so an unmapped tool can
-# never run (fail closed). The count stays 89 — tools are not consolidated
+# never run (fail closed). The count stays 90 — tools are not consolidated
 # (M-D4 is Glenn's call).
 #
 #   READ_ONLY   — pure reads / local computation; no DAW, file, or settings
@@ -682,7 +704,7 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     # DESTRUCTIVE (2)
     "forget_voice": IpcScope.DESTRUCTIVE,
     "ask_hybrid_brain": IpcScope.DESTRUCTIVE,
-    # MUTATE (64)
+    # MUTATE (65)
     "create_instrument_track": IpcScope.MUTATE,
     "write_piano_roll_notes": IpcScope.MUTATE,
     "set_mixer_channel": IpcScope.MUTATE,
@@ -748,6 +770,7 @@ TOOL_SCOPES: dict[str, IpcScope] = {
     "drum808_bake_to_midi": IpcScope.MUTATE,
     "companion_status": IpcScope.READ_ONLY,
     "companion_generate_pin": IpcScope.MUTATE,
+    "import_generated_to_arrangement": IpcScope.MUTATE,
 }
 
 
@@ -1238,6 +1261,50 @@ async def set_track_eq(
     if high_db is not None:
         params["high_db"] = max(-18.0, min(18.0, high_db))
     return await send_daw_rpc("mixer.set_eq", params)
+
+
+@mcp.tool()
+@require_scope
+async def import_generated_to_arrangement(
+    file_paths: list[str] | None = None,
+    track_index: int = -1,
+    start_beat: float = 0.0,
+    kind: str = "auto",
+) -> dict[str, Any]:
+    """Import the latest (or named) generated files into the arrangement in one action.
+
+    Params:
+      file_paths: Files to import, in order; None (default) picks the newest supported file under GeneratedStems.
+      track_index: Target track; -1 (default) creates one track per file.
+      start_beat: Import position in beats, floored at 0 (default 0.0).
+      kind: "auto" (default; decided by file extension) | "audio" | "midi".
+
+    This is the closed-loop path for generators that write into GeneratedStems
+    (Magenta, AI audio, SFX batches, seamless loops, ...): the generated files
+    stay in the scratch directory and remain subject to the existing prune
+    policy. Each import is a normal undoable DAW RPC.
+    """
+    selected = [str(path) for path in (file_paths or [])]
+
+    if not selected:
+        newest = _newest_generated_file()
+        if newest is None:
+            return {"imported": [], "count": 0, "error": "No generated files found under GeneratedStems"}
+        selected = [str(newest)]
+
+    normalised_kind = str(kind).strip().lower()
+    if normalised_kind not in ("auto", "audio", "midi"):
+        raise ValueError('kind must be "auto", "audio" or "midi"')
+
+    imported = await _import_generated_files(
+        selected,
+        kind=normalised_kind,
+        track_index=int(track_index),
+        start_beat=float(start_beat),
+        name_prefix="Generated",
+        clip_prefix="generated",
+    )
+    return {"imported": imported, "count": len(imported)}
 
 
 @mcp.tool()
@@ -1783,6 +1850,58 @@ async def _import_separated_stems(
         imported.append(imp_res)
         if completed is not None:
             completed.append(f"imported:{stem_name}")
+    return imported
+
+
+async def _import_generated_files(
+    files: Any,
+    *,
+    kind: str,
+    track_index: int = -1,
+    start_beat: float = 0.0,
+    name_prefix: str = "Generated",
+    clip_prefix: str = "generated",
+) -> list[dict[str, Any]]:
+    """Import generated files into the arrangement (WP-04).
+
+    Mirror of _import_separated_stems: one track per file when track_index < 0,
+    then a real, undoable DAW import RPC (audio.import_file / midi.import_clip)
+    at the requested beat. Returns one entry per imported file; a missing file
+    is skipped rather than imported as an empty clip.
+    """
+    imported: list[dict[str, Any]] = []
+    clamped_start = max(0.0, float(start_beat))
+
+    for index, raw in enumerate(files or []):
+        path = str(raw)
+        if not Path(path).is_file():
+            continue
+
+        idx = int(track_index)
+        if idx < 0:
+            track_res = await send_daw_rpc(
+                "track.create", {"name": f"{name_prefix} {index + 1}", "plugin_type": "none"})
+            idx = int(track_res["track_index"])
+
+        suffix = Path(path).suffix.lower()
+        is_midi = kind == "midi" or (kind == "auto" and suffix in (".mid", ".midi"))
+        if is_midi:
+            imp_res = await send_daw_rpc("midi.import_clip", {
+                "track_index": idx,
+                "file_path": path,
+                "start_beat": clamped_start,
+                "clip_name": f"{clip_prefix}_{index + 1}",
+            })
+        else:
+            imp_res = await send_daw_rpc("audio.import_file", {
+                "track_index": idx,
+                "file_path": path,
+                "start_beat": clamped_start,
+                "clip_name": f"{clip_prefix}_{index + 1}",
+            })
+
+        imported.append({"file": path, "track_index": idx, "result": imp_res})
+
     return imported
 
 

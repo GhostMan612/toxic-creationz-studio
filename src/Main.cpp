@@ -7786,6 +7786,74 @@ int MainComponent::runHeadlessSmokeTest()
         std::cout << "[SMOKE_TEST] WP-01 command palette registration, filtering, execution & legacy layout PASS" << std::endl;
     }
 
+    //--- WP-04: generation -> arrangement closed loop -------------------------
+    {
+        const auto wp04GeneratedRoot = app.getStudioRootDir().getChildFile ("GeneratedStems");
+        wp04GeneratedRoot.createDirectory();
+        const auto wp04TestWav = wp04GeneratedRoot.getChildFile ("wp04_smoke_generated.wav");
+        wp04TestWav.deleteFile();
+
+        {
+            constexpr int wp04SampleRate = 44100;
+            juce::AudioBuffer<float> wp04Tone (2, wp04SampleRate / 2);
+            for (int i = 0; i < wp04Tone.getNumSamples(); ++i)
+            {
+                const float sample = 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi
+                                                      * 220.0f * static_cast<float> (i)
+                                                      / static_cast<float> (wp04SampleRate));
+                wp04Tone.setSample (0, i, sample);
+                wp04Tone.setSample (1, i, sample);
+            }
+
+            auto wp04FileStream = std::make_unique<juce::FileOutputStream> (wp04TestWav);
+            wp04FileStream->setPosition (0);
+            wp04FileStream->truncate();
+            std::unique_ptr<juce::OutputStream> wp04Output (wp04FileStream.release());
+            juce::WavAudioFormat wp04Format;
+            std::unique_ptr<juce::AudioFormatWriter> wp04Writer (
+                wp04Format.createWriterFor (wp04Output, juce::AudioFormatWriterOptions{}
+                                                             .withSampleRate (wp04SampleRate)
+                                                             .withNumChannels (2)
+                                                             .withBitsPerSample (16)));
+
+            if (wp04Writer == nullptr
+                || ! wp04Writer->writeFromAudioSampleBuffer (wp04Tone, 0, wp04Tone.getNumSamples()))
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WP-04 could not write the generated WAV" << std::endl;
+                return 1;
+            }
+        }
+
+        const int wp04TracksBefore = te::getAudioTracks (*app.edit).size();
+        app.importLatestGeneratedToArrangement();
+        int wp04TracksAfter = te::getAudioTracks (*app.edit).size();
+        bool wp04FoundClip = false;
+        for (auto* track : te::getAudioTracks (*app.edit))
+            for (auto* clip : track->getClips())
+                if (clip->getName() == "wp04_smoke_generated")
+                    wp04FoundClip = true;
+
+        if (wp04TracksAfter != wp04TracksBefore + 1 || ! wp04FoundClip)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-04 generated import did not land" << std::endl;
+            return 1;
+        }
+
+        // The import and the track creation are separate undoable RPCs.
+        app.edit->getUndoManager().undo();
+        app.edit->getUndoManager().undo();
+        wp04TracksAfter = te::getAudioTracks (*app.edit).size();
+
+        if (wp04TracksAfter != wp04TracksBefore)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-04 generated import was not undoable" << std::endl;
+            return 1;
+        }
+
+        wp04TestWav.deleteFile();
+        std::cout << "[SMOKE_TEST] WP-04 generated-file import to arrangement & undo PASS" << std::endl;
+    }
+
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
     app.startVst3Scan();
     app.stopVst3Scan (10000);
