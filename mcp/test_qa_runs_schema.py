@@ -27,6 +27,9 @@ _RUNS_DIR = _REPO_ROOT / "docs" / "qa" / "runs"
 _FILENAME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_([0-9a-f]{40})\.json$")
 _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _STATUSES = {"pass", "fail", "flaky", "quarantined"}
+# docs/qa/README.md: desktop CI writes windows-smoke; a device run uses the
+# suite it ran (the first is the WO-042 Android APK launch smoke).
+_SUITE_NAMES = {"windows-smoke", "android-apk-device-smoke"}
 
 # The exact shape scripts/test-windows-smoke.ps1 writes (PR #69, v1.2 QA-M15
 # fields verbatim + schema_version). cold_start_ms / peak_rss_mb are null
@@ -62,7 +65,9 @@ def validate_record(record: dict, *, source: str) -> None:
         datetime.fromisoformat(normalized)
     except ValueError:
         raise AssertionError(f"{source}: timestamp_utc is not valid ISO-8601 UTC") from None
-    assert record.get("suite_name") == "windows-smoke", f"{source}: suite_name must be windows-smoke"
+    assert record.get("suite_name") in _SUITE_NAMES, (
+        f"{source}: suite_name must be one of {sorted(_SUITE_NAMES)}"
+    )
     git_sha = record.get("git_sha")
     assert isinstance(git_sha, str) and _GIT_SHA_RE.match(git_sha), (
         f"{source}: git_sha must be a 40-char lowercase hex SHA"

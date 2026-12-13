@@ -473,6 +473,23 @@ Docs-only track (`wo/god-master/wp06-07-license-decisions`); no build required.
 - Enforcement unchanged: DAW IPC token + scope, bridge token handling, and the
   opt-in consent gate.
 
+### WP-08 verification (E2E and test expansion)
+
+Track `wo/god-master/wp08-test-expansion` (docs-only; the code half landed earlier).
+
+- Command Palette registration + an end-to-end execute path: in the headless
+  smoke block from WP-01 (`WP-01 command palette registration, filtering,
+  execution & legacy layout PASS`).
+- Legacy `layout.xml` migration without a crash: same WP-01 smoke block.
+- Catch2 suite green: 43 cases, 41 passed, 2 expected-failure canaries.
+- Python MCP suite green: 341 tests, 5 skipped.
+- Android manual gate: `docs/qa/ANDROID_DEVICE_CHECKLIST.md` plus the D15 record
+  `docs/qa/runs/2026-12-12_b08a1dc4d70a82435d92baabe4d313e08b1f51e1.json`
+  (Moto G 2025 + Blu B160V; install/launch/stream/UI verified, audible and LAN
+  WebView checks remain manual).
+- `tools/leak_scan.py` still gates secrets on staged content (it blocks this
+  repo's own commits on hits).
+
 ---
 
 \### Multi-Agent Execution Contract (`Toxic Creationz Studio`)
