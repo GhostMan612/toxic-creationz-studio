@@ -1908,6 +1908,92 @@ void MainComponent::registerCommands()
 
     add ("tools.commandPalette", "Show Command Palette", "Tools", { "command", "palette", "search" }, [this] { openCommandPalette(); },
          tcs::ui::CommandWorkspace::any, {}, juce::KeyPress ('k', juce::ModifierKeys::commandModifier, 0));
+
+    add ("tools.importLatestGenerated", "Import Latest Generated to Arrangement", "Tools",
+         { "import", "generated", "magenta", "stems", "sfx", "loop", "arrangement" },
+         [this] { importLatestGeneratedToArrangement(); },
+         tcs::ui::CommandWorkspace::any, [this] { return edit != nullptr; });
+}
+
+void MainComponent::importLatestGeneratedToArrangement()
+{
+    if (edit == nullptr)
+        return;
+
+    // WP-04: the newest generated artifact under the studio root's
+    // GeneratedStems directory. Importing never moves or deletes it; the
+    // existing scratch prune policy still owns the file.
+    const auto generatedRoot = getStudioRootDir().getChildFile ("GeneratedStems");
+    juce::Array<juce::File> files;
+
+    if (generatedRoot.isDirectory())
+    {
+        for (const auto& entry : juce::RangedDirectoryIterator (
+                 generatedRoot, true, "*", juce::File::findFiles))
+        {
+            const auto extension = entry.getFile().getFileExtension().toLowerCase();
+
+            if (extension == ".wav" || extension == ".flac" || extension == ".ogg"
+                || extension == ".opus" || extension == ".mid" || extension == ".midi")
+                files.add (entry.getFile());
+        }
+    }
+
+    if (files.isEmpty())
+    {
+        statusLabel.setText ("No generated files to import", juce::dontSendNotification);
+        return;
+    }
+
+    juce::File file;
+    for (const auto& candidate : files)
+        if (file == juce::File()
+            || candidate.getLastModificationTime() > file.getLastModificationTime())
+            file = candidate;
+    const auto extension = file.getFileExtension().toLowerCase();
+    const bool isMidi = extension == ".mid" || extension == ".midi";
+    const double startBeat = edit->tempoSequence.toBeats (edit->getTransport().getPosition()).inBeats();
+
+    auto callRpc = [this] (const juce::String& method, const juce::var& params) -> juce::var
+    {
+        auto* request = new juce::DynamicObject();
+        request->setProperty ("jsonrpc", "2.0");
+        request->setProperty ("id", 9200);
+        request->setProperty ("method", method);
+        request->setProperty ("params", params);
+        return juce::JSON::parse (ipcServer.executeJsonRpcOnMessageThread (
+            juce::JSON::toString (juce::var (request), true)));
+    };
+
+    auto* createParams = new juce::DynamicObject();
+    createParams->setProperty ("name", file.getFileNameWithoutExtension());
+    createParams->setProperty ("plugin_type", "none");
+    const auto createResult = callRpc ("track.create", juce::var (createParams));
+    const int trackIndex = static_cast<int> (createResult["result"]["track_index"]);
+
+    if (trackIndex < 0)
+    {
+        statusLabel.setText ("Import failed: could not create a track", juce::dontSendNotification);
+        return;
+    }
+
+    auto* importParams = new juce::DynamicObject();
+    importParams->setProperty ("track_index", trackIndex);
+    importParams->setProperty ("file_path", file.getFullPathName());
+    importParams->setProperty ("start_beat", startBeat);
+    importParams->setProperty ("clip_name", file.getFileNameWithoutExtension());
+    const auto importResult = callRpc (isMidi ? "midi.import_clip" : "audio.import_file",
+                                       juce::var (importParams));
+
+    if (importResult.hasProperty ("error"))
+        statusLabel.setText ("Import failed: " + importResult["error"]["message"].toString(),
+                             juce::dontSendNotification);
+    else
+        statusLabel.setText ("Imported " + file.getFileName() + " at beat "
+                                 + juce::String (startBeat, 1),
+                             juce::dontSendNotification);
+
+    resized();
 }
 
 bool MainComponent::detachPanel (DetachablePanel panel, juce::Rectangle<int> bounds)

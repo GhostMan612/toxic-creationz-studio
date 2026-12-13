@@ -1,6 +1,6 @@
 {
-  "tool_count": 89,
-  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 89 (WO-041 added two companion tools) (WO-040 added four drum808 tools) (re-recorded 2026-12-09 against main 4efa9722 (post-#81) after the Magenta sidecar wiring: 78 -> 83).",
+  "tool_count": 90,
+  "source": "AST extraction from mcp/daw_mcp_server.py @mcp.tool() decorators. Until D6 lands the real MCP SDK in CI, this is an AST-extracted snapshot, NOT a live-server snapshot; the live-server snapshot replaces it once the SDK runs in CI. Verified-live count at authoring: 90 (WP-04 added the generation import tool) (WO-041 added two companion tools) (WO-040 added four drum808 tools) (re-recorded 2026-12-09 against main 4efa9722 (post-#81) after the Magenta sidecar wiring: 78 -> 83).",
   "tools": [
     {
       "name": "get_session_state",
@@ -143,6 +143,16 @@
         "low_db",
         "mid_db",
         "high_db"
+      ]
+    },
+    {
+      "name": "import_generated_to_arrangement",
+      "description": "Import the latest (or named) generated files into the arrangement in one action.\n\nParams:\n  file_paths: Files to import, in order; None (default) picks the newest supported file under GeneratedStems.\n  track_index: Target track; -1 (default) creates one track per file.\n  start_beat: Import position in beats, floored at 0 (default 0.0).\n  kind: \"auto\" (default; decided by file extension) | \"audio\" | \"midi\".\n\nThis is the closed-loop path for generators that write into GeneratedStems\n(Magenta, AI audio, SFX batches, seamless loops, ...): the generated files\nstay in the scratch directory and remain subject to the existing prune\npolicy. Each import is a normal undoable DAW RPC.",
+      "parameters": [
+        "file_paths",
+        "track_index",
+        "start_beat",
+        "kind"
       ]
     },
     {

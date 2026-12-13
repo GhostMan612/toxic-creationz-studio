@@ -490,6 +490,25 @@ Track `wo/god-master/wp08-test-expansion` (docs-only; the code half landed earli
 - `tools/leak_scan.py` still gates secrets on staged content (it blocks this
   repo's own commits on hits).
 
+### WP-04 verification (generation -> arrangement closed loop)
+
+Track `wo/god-master/wp04-generation-loop`. Local gates:
+
+| Gate | Result |
+| --- | --- |
+| Release `tcs_core_isolation` + `AIDAW` | PASS; zero compiler warnings |
+| Python unittest | PASS; 343 tests OK (3 skipped) |
+| Release `--smoke-test` | PASS; 5/5 consecutive runs including the WP-04 block |
+| Isolated RelWithDebInfo ASAN smoke | PASS; 1/1, exit 0, no sanitizer errors or compiler/linker warnings; owned `out/asan` removed |
+| Portable ZIP | PASS; 15 files, forward-slash names, CRC, x64 PE and source hashes; pre-merge SHA-256 `9d9d5aba2121e4363459cbd5962ecd7cf7ac7b55ff721766df42dcac13e23fa7` (rebuilt after merge) |
+
+The new MCP tool `import_generated_to_arrangement` imports the newest (or named)
+file from `GeneratedStems` through the existing undoable DAW RPCs
+(`track.create` + `audio.import_file` / `midi.import_clip`). The desktop palette
+command "Import Latest Generated to Arrangement" uses the same path. Stems, AI
+audio, song arrangements and SfxForge already had import paths; this closes the
+gap for Magenta and seamless-loop output without moving files out of scratch.
+
 ---
 
 \### Multi-Agent Execution Contract (`Toxic Creationz Studio`)

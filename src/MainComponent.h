@@ -138,6 +138,7 @@ private:
     // WP-01: command palette + reduced information architecture.
     void openCommandPalette();
     void registerCommands();
+    void importLatestGeneratedToArrangement();
     void showFileMenu();
     void showWorkspaceMenu();
 
