@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "LanCompanionController.h"
+#include "CommandPaletteComponent.h"
 #include "AudioToMidiTranscriber.h"
 #include "CoreIsolationCheck.h"
 #include "AdrCueGenerator.h"
@@ -2032,22 +2033,29 @@ int MainComponent::runHeadlessSmokeTest()
                 return true;
             };
 
+            // WP-01: the header keeps exactly eight buttons; everything else
+            // is palette-only and must not be visible.
             const std::vector<juce::Component*> row1Items {
-                &app.newButton, &app.openButton, &app.saveButton, &app.saveAsButton,
-                &app.exportWavButton, &app.scanPluginsButton, &app.audioSettingsButton,
-                &app.bgmToggleButton, &app.waveEditorToggleButton, &app.keysToggleButton,
-                &app.rackToggleButton, &app.mixerToggleButton
+                &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
+                &app.loopToggleButton, &app.bpmSlider, &app.transportPosLabel,
+                &app.statusLabel, &app.fileButton, &app.commandButton
             };
 
             const std::vector<juce::Component*> row2Items {
-                &app.playButton, &app.stopButton, &app.recordButton,
-                &app.loopToggleButton, &app.clickToggleButton, &app.countInButton,
-                &app.autoToggleButton, &app.addTrackButton, &app.undoButton, &app.redoButton,
-                &app.bpmSlider, &app.transportPosLabel, &app.statusLabel
+                &app.workspaceMenuButton
             };
 
-            if (! assertNoOverlap (row1Items, "Row 1") || ! assertNoOverlap (row2Items, "Row 2"))
+            if (! assertNoOverlap (row1Items, "Row 1") || ! assertNoOverlap (row2Items, "Workspace"))
                 return 1;
+
+            for (auto* paletteOnly : { &app.newButton, &app.openButton, &app.mixerToggleButton,
+                                       &app.audioSettingsButton, &app.lanCompanionButton,
+                                       &app.studioWorkspaceButton })
+                if (paletteOnly->isVisible())
+                {
+                    std::cerr << "[SMOKE_TEST] FAIL: WO-010 palette-only control still visible in the reduced header" << std::endl;
+                    return 1;
+                }
 
             app.midiKeyboardDock.setVisible (true);
             app.resized();
@@ -6760,21 +6768,21 @@ int MainComponent::runHeadlessSmokeTest()
         app.setWorkspaceMode (MainComponent::WorkspaceMode::studio);
 
         // 6. UI scale 125% / 150% / 200% header non-overlap & positive sizes at 1920x1080
+        // WP-01: only the eight persistent controls are laid out.
         const std::vector<juce::Component*> allHeaderItems {
-            &app.newButton, &app.openButton, &app.saveButton, &app.saveAsButton,
-            &app.exportWavButton, &app.scanPluginsButton, &app.getMorePluginsButton,
-            &app.aiBrainButton, &app.audioSettingsButton, &app.fullscreenButton,
-            &app.voBoothToggleButton, &app.bgmToggleButton, &app.waveEditorToggleButton,
-            &app.keysToggleButton, &app.rackToggleButton, &app.mixerToggleButton,
-            &app.studioWorkspaceButton, &app.rackWorkspaceButton, &app.voWorkspaceButton,
-            &app.gameForgeToggleButton, &app.rpgBoardToggleButton, &app.ghostToggleButton,
-            &app.guitarTabToggleButton, &app.mixCdToggleButton, &app.stepsToggleButton,
             &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
-            &app.loopToggleButton, &app.clickToggleButton, &app.countInButton,
-            &app.autoToggleButton, &app.captureMidiButton, &app.addTrackButton,
-            &app.undoButton, &app.redoButton, &app.bpmSlider,
-            &app.transportPosLabel, &app.statusLabel
+            &app.loopToggleButton, &app.bpmSlider, &app.transportPosLabel,
+            &app.statusLabel, &app.fileButton, &app.commandButton,
+            &app.workspaceMenuButton
         };
+
+        for (auto* paletteOnly : { &app.newButton, &app.openButton, &app.audioSettingsButton,
+                                   &app.mixerToggleButton, &app.studioWorkspaceButton })
+            if (paletteOnly->isVisible())
+            {
+                std::cerr << "[SMOKE_TEST] FAIL: WO-039 palette-only control visible in the reduced header" << std::endl;
+                return 1;
+            }
 
         for (const int scalePct : { 100, 125, 150, 175, 200 })
         {
@@ -6853,8 +6861,10 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
         app.setTouchModeEnabled (true);
+        // WP-01: the persistent header set. Workspace tabs are palette-only now.
         for (const auto* target : { &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
-                                   &app.studioWorkspaceButton, &app.rackWorkspaceButton, &app.voWorkspaceButton })
+                                   &app.loopToggleButton, &app.fileButton, &app.commandButton,
+                                   &app.workspaceMenuButton })
             if (target->getHeight() < 32)
             {
                 std::cerr << "[SMOKE_TEST] FAIL: WO-039 touch target height" << std::endl;
@@ -7696,6 +7706,84 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         std::cout << "[SMOKE_TEST] WO-043 display clamping, corrupt configs, detach/reload stress & shortcut forwarding PASS" << std::endl;
+    }
+
+    //--- WP-01: command registry, palette filtering/execution & legacy layout ---
+    {
+        if (app.commandPalette == nullptr || app.commandRegistry.getCommands().size() < 30)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-01 palette/registry not initialised" << std::endl;
+            return 1;
+        }
+
+        const auto* paletteCommand = app.commandRegistry.find ("tools.commandPalette");
+
+        if (paletteCommand == nullptr || ! paletteCommand->shortcut.has_value())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-01 Ctrl+K command not registered" << std::endl;
+            return 1;
+        }
+
+        if (! app.keyPressed (juce::KeyPress ('k', juce::ModifierKeys::commandModifier, 0))
+            || ! app.commandPalette->isOpen())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-01 Ctrl+K did not open the palette" << std::endl;
+            return 1;
+        }
+
+        app.commandPalette->setSearchText ("mixer");
+
+        if (app.commandPalette->getNumResults() == 0
+            || app.commandPalette->getSelectedCommandId() != "panel.mixer")
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-01 palette filter ranking" << std::endl;
+            return 1;
+        }
+
+        const bool mixerWasVisible = app.mixerComponent.isVisible();
+        const bool executed = app.commandPalette->executeSelected();
+
+        // Button::triggerClick() is asynchronous; pump the queue like the app's
+        // message loop so the command's effect is observable here.
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+
+        if (! executed || app.mixerComponent.isVisible() == mixerWasVisible)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-01 palette command execution" << std::endl;
+            return 1;
+        }
+
+        if (app.mixerComponent.isVisible() != mixerWasVisible)
+        {
+            app.mixerToggleButton.triggerClick(); // restore
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        }
+
+        if (! app.keyPressed (juce::KeyPress ('k', juce::ModifierKeys::commandModifier, 0))
+            || ! app.commandPalette->isOpen()
+            || ! app.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey))
+            || app.commandPalette->isOpen())
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-01 Escape did not close the palette" << std::endl;
+            return 1;
+        }
+
+        // A pre-WP-01 layout.xml without newer attributes must load, not crash.
+        const auto previousLayoutFile = app.getLayoutFile();
+        const auto legacyFile = tempDir.getChildFile ("wp01_legacy_layout.xml");
+        legacyFile.replaceWithText ("<?xml version=\"1.0\"?><LAYOUT mode=\"0\"><WINDOW x=\"10\" y=\"20\" w=\"900\" h=\"600\"/></LAYOUT>");
+        app.setLayoutFileForTesting (legacyFile);
+        const bool legacyLoaded = app.loadLayoutState();
+        app.setLayoutFileForTesting (previousLayoutFile);
+        legacyFile.deleteFile();
+
+        if (! legacyLoaded)
+        {
+            std::cerr << "[SMOKE_TEST] FAIL: WP-01 legacy layout.xml migration" << std::endl;
+            return 1;
+        }
+
+        std::cout << "[SMOKE_TEST] WP-01 command palette registration, filtering, execution & legacy layout PASS" << std::endl;
     }
 
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------

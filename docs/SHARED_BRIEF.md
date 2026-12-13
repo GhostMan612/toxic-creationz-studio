@@ -423,6 +423,27 @@ off-screen and oversized restore, corrupt layout/sequencer configs, a
 detach-reload-redock stress cycle and shortcut forwarding. Device/touch and
 multi-monitor physical QA remain manual gates.
 
+### WP-01 verification (command palette / reduced information architecture)
+
+Campaign plan archived at `docs/blueprints/WO-MASTER-2026-12-13-R2.md`.
+Feature source: `wo/god-master/wp01-command-palette` (PR pending). Local gates:
+
+| Gate | Result |
+| --- | --- |
+| Release `tcs_core_isolation` + `AIDAW` | PASS; zero compiler warnings |
+| Python unittest | PASS; 341 tests OK (5 skipped) |
+| Catch2 `tcs_tests` | PASS; 43 cases (2 expected-failure canaries), including 7 `[command-palette]` cases |
+| Release `--smoke-test` | PASS; 5/5 consecutive runs including the WP-01 block |
+| Isolated RelWithDebInfo ASAN smoke | PASS; 1/1, exit 0, no sanitizer errors or compiler/linker warnings; owned `out/asan` removed |
+| Portable ZIP | PASS; 15 files, forward-slash names, CRC, x64 PE and source hashes; pre-merge SHA-256 `02da3bcffc2dcc0a9477aeb7a68e48edd2ca3e6009b85f100fa8e6380f158bf8` (rebuilt after merge) |
+
+The header now keeps exactly eight persistent buttons (RTZ, Play, Stop, Record,
+Loop, File, Command, Workspace). Every other former header action remains as a
+hidden button with its original handler and is registered as one of 39 palette
+commands, so existing behaviour and smoke seams are unchanged. `Ctrl+K` opens
+the palette; `Esc` closes it; `File` and `Workspace` are popup menus; legacy
+`layout.xml` files still load.
+
 ---
 
 \### Multi-Agent Execution Contract (`Toxic Creationz Studio`)

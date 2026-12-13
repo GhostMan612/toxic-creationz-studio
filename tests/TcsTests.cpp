@@ -82,7 +82,9 @@ TEST_CASE ("RpgSoundboardPlugin::parseBiome maps literal names to indices", "[so
     CHECK (RpgSoundboardPlugin::parseBiome ("ancient_forest") == 4);
     CHECK (RpgSoundboardPlugin::parseBiome ("boss_altar") == 5);
     CHECK (RpgSoundboardPlugin::parseBiome ("Boss_Altar") == 5);
-    CHECK (RpgSoundboardPlugin::parseBiome ("not_a_biome") == 0);
+    // P-20: the boundary returns -1 for an unknown name (callers clamp);
+    // the old silent fallback to 0 is gone. This assertion predated that fix.
+    CHECK (RpgSoundboardPlugin::parseBiome ("not_a_biome") == -1);
 }
 
 TEST_CASE ("SfxForgeEngine::renderSfx is deterministic for the same seed", "[sfx]")

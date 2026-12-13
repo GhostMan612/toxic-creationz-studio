@@ -144,6 +144,7 @@ set(TCS_OWN_CXX_SOURCES
     src/AudioToMidiTranscriber.cpp
     src/AutomationManager.cpp
     src/BgmGeneratorComponent.cpp
+    src/CommandPaletteComponent.cpp
     src/CoreIsolationCheck.cpp
     src/CoreLinkCheck.cpp
     src/DawIpcServer.cpp
@@ -450,6 +451,10 @@ if(TCS_BUILD_DESKTOP_APP)
         src/RecordingManager.cpp
         src/StudioLookAndFeel.h
         src/StudioPluginWindow.h
+        src/FuzzyScorer.h
+        src/CommandRegistry.h
+        src/CommandPaletteComponent.h
+        src/CommandPaletteComponent.cpp
         src/StudioEngineBehaviour.h
         src/LayoutState.h
         src/DetachablePanelWindow.h
@@ -601,6 +606,7 @@ if(TCS_BUILD_TESTS AND NOT ANDROID)
         tests/TcsLoudnessTests.cpp
         tests/TcsVoice808Tests.cpp
         tests/TcsAiBrainSettingsTests.cpp
+        tests/TcsCommandPaletteTests.cpp
         # GhostBrain/GhostKnowledge are desktop-only sources (AIDAW
         # target); compiling them into this target too is intentional —
         # same as CoreIsolationCheck.cpp in tcs_core_isolation and AIDAW.
@@ -645,7 +651,7 @@ if(TCS_BUILD_TESTS AND NOT ANDROID)
     # TCS_PLATFORM_COMPILE_OPTIONS; GCC/Clang get -Werror per file).
     if(NOT MSVC)
         set_source_files_properties(
-            tests/TcsTestMain.cpp tests/TcsTests.cpp tests/TcsDspTests.cpp tests/TcsExportPathGuardTests.cpp tests/TcsLoudnessTests.cpp tests/TcsVoice808Tests.cpp
+            tests/TcsTestMain.cpp tests/TcsTests.cpp tests/TcsDspTests.cpp tests/TcsExportPathGuardTests.cpp tests/TcsLoudnessTests.cpp tests/TcsCommandPaletteTests.cpp tests/TcsVoice808Tests.cpp
             PROPERTIES COMPILE_OPTIONS -Werror)
     endif()
 
