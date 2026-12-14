@@ -8,6 +8,7 @@
 #include "LanCompanionController.h"
 #include "CommandPaletteComponent.h"
 #include "StudioMonitorService.h"
+#include "PluginScanController.h"
 
 // B-M1: the CustomScanner type is not in the tracktion_engine umbrella
 // header — it lives in plugins/tracktion_PluginScanHelpers.h (included by
@@ -52,132 +53,6 @@
 // installed CustomScanner — and scanning directly into the engine's list
 // from a worker thread would race the message thread. The thread stays;
 // the scanner driving it is Tracktion's.
-class MainComponent::Vst3ScanThread : public juce::Thread
-{
-public:
-    explicit Vst3ScanThread (MainComponent& ownerComponent, int generationToUse,
-                             juce::StringArray blacklistedFilesToInherit,
-                             juce::File pedalFileToUse)
-        : juce::Thread ("Vst3ScanThread"),
-          safeOwner (&ownerComponent),
-          generation (generationToUse),
-          inheritedBlacklist (std::move (blacklistedFilesToInherit)),
-          pedalFile (std::move (pedalFileToUse))
-    {
-    }
-
-    void run() override
-    {
-        struct FinishGuard
-        {
-            explicit FinishGuard (std::atomic<bool>& f) : flag (f) { flag.store (false); }
-            ~FinishGuard() { flag.store (true); }
-            std::atomic<bool>& flag;
-        } finishGuard (scanFinished);
-
-        juce::VST3PluginFormat vst3Format;
-        const juce::FileSearchPath searchPaths = vst3Format.getDefaultLocationsToSearch();
-
-        // The thread is owned by the MainComponent, but the SafePointer
-        // check is free insurance against a use-after-free of the engine.
-        auto safeTarget = safeOwner;
-        if (safeTarget == nullptr)
-            return;
-
-        juce::KnownPluginList threadLocalList;
-
-        // B-M1: the OOP scan driver for this list, plus the leftover-pedal
-        // adoption (a file the app died on is blacklisted before the scan
-        // starts, so it is skipped, not retried).
-        threadLocalList.setCustomScanner (
-            std::make_unique<tracktion::PluginScanHelpers::CustomScanner> (safeTarget->engine));
-        for (const auto& f : inheritedBlacklist)
-            threadLocalList.addToBlacklist (f);
-        juce::PluginDirectoryScanner::applyBlacklistingsFromDeadMansPedal (threadLocalList, pedalFile);
-
-        juce::PluginDirectoryScanner scanner (
-            threadLocalList,
-            vst3Format,
-            searchPaths,
-            true,
-            pedalFile);
-
-        juce::String currentPlugin;
-        int skippedBlacklisted = 0;
-
-        while (! threadShouldExit())
-        {
-            // B-M1: a blacklisted file is skipped without ever handing it
-            // to the scanner (no child process launched for it) and counts
-            // toward the completion status note below.
-            const auto nextFile = scanner.getNextPluginFileThatWillBeScanned();
-            if (nextFile.isNotEmpty() && threadLocalList.getBlacklistedFiles().contains (nextFile))
-            {
-                ++skippedBlacklisted;
-                if (! scanner.skipNextFile())
-                    break;
-                continue;
-            }
-
-            if (! scanner.scanNextFile (true, currentPlugin))
-                break;
-
-            const juce::String pluginNameCopy = currentPlugin;
-
-            juce::MessageManager::callAsync ([safeTarget, pluginNameCopy]
-            {
-                if (safeTarget != nullptr)
-                    safeTarget->statusLabel.setText ("Scanning: " + pluginNameCopy,
-                                                     juce::dontSendNotification);
-            });
-        }
-
-        // Cancelled: never publish a partial list or write the cache file.
-        if (threadShouldExit())
-            return;
-
-        // B-M1: let the CustomScanner finish cleanly (resets its master
-        // process so the child exits, fires scanCompletedCallback if set).
-        threadLocalList.scanFinished();
-
-        auto xmlSnapshot = threadLocalList.createXml();
-
-        // Capture this scan's generation: a publish posted by a superseded scan
-        // must not overwrite a newer scan's results or re-enable its button.
-        juce::MessageManager::callAsync ([safeTarget, xml = std::move (xmlSnapshot), gen = generation,
-                                          skipped = skippedBlacklisted]() mutable
-        {
-            if (safeTarget == nullptr || safeTarget->isScanAbortRequested()
-                || gen != safeTarget->scanGeneration.load())
-                return;
-
-            auto& knownList = safeTarget->engine.getPluginManager().knownPluginList;
-            knownList.clear();
-
-            if (xml != nullptr)
-                knownList.recreateFromXml (*xml);
-
-            safeTarget->saveCachedPlugins();
-            safeTarget->mixerComponent.rebuildStrips();
-            safeTarget->modularRackComponent.refresh();
-
-            safeTarget->scanPluginsButton.setEnabled (true);
-            auto status = "VST3 Scan Complete. Found " + juce::String (knownList.getNumTypes()) + " plugins.";
-            if (skipped > 0)
-                status += " Skipped " + juce::String (skipped) + " blacklisted.";
-            safeTarget->statusLabel.setText (status, juce::dontSendNotification);
-        });
-    }
-
-    bool isFinished() const noexcept { return scanFinished.load(); }
-
-private:
-    juce::Component::SafePointer<MainComponent> safeOwner;
-    const int generation;
-    const juce::StringArray inheritedBlacklist;
-    const juce::File pedalFile;
-    std::atomic<bool> scanFinished { false };
-};
 
 //==============================================================================
 // WO-039: Resizer bar and workspace switcher horizontal swipe detector
@@ -292,6 +167,7 @@ MainComponent::MainComponent()
 {
     setLookAndFeel (&studioLookAndFeel);
     setWantsKeyboardFocus (true);
+    scanController = std::make_unique<PluginScanController> (*this);
 
     if (headlessSmokeTest)
     {
@@ -320,7 +196,7 @@ MainComponent::MainComponent()
     registerDynamicsPlugins (engine);
     registerGuitarPedalPlugins (engine);
     registerVocalPitchTunerPlugins (engine);
-    loadCachedPlugins();
+    scanController->loadCachedPlugins();
 
     // Provision the starter riff pack once for interactive sessions. The
     // headless smoke test provisions its own pack into a temp dir instead, so
@@ -862,11 +738,11 @@ MainComponent::MainComponent()
         statusLabel.setText (on ? "Automation Overlay: ON" : "Automation Overlay: OFF", juce::dontSendNotification);
     };
 
-    scanPluginsButton.onClick = [this] { startVst3Scan(); };
+    scanPluginsButton.onClick = [this] { scanController->startScan(); };
     getMorePluginsButton.onClick = [this]
     {
         auto panel = std::make_unique<PluginLinksComponent>();
-        panel->onRescan = [this] { startVst3Scan(); };
+        panel->onRescan = [this] { scanController->startScan(); };
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned (panel.release());
         options.content->setSize (640, 490);
@@ -2222,21 +2098,13 @@ MainComponent::~MainComponent()
     }
     setLookAndFeel (nullptr);
     stopTimer();
-    stopVst3Scan (3000);
-    reapRetiredScanThreads();
+
+    // The controller's destructor stops the scan and releases any still-hung
+    // vendor DLL thread instead of triggering ~Thread().
+    scanController.reset();
 
     // Stop accepting RPC connections before the Edit (and its listener) goes away.
     ipcServer.stopListening();
-
-    // Release any still-hung vendor DLL thread instead of triggering ~Thread().
-    for (auto& retired : retiredScanThreads)
-    {
-        retired->signalThreadShouldExit();
-
-        if (! retired->stopThread (500))
-            retired.release();
-    }
-    retiredScanThreads.clear();
 
     activeFileChooser.reset();
     alertBox.close();
@@ -2423,131 +2291,21 @@ juce::File MainComponent::getPluginCacheFile() const
 // B-M1: JUCE's dead-man's-pedal file, next to the plugin cache. The
 // PluginDirectoryScanner writes the file currently being scanned into it
 // and removes it on success; a leftover entry means the app died mid-scan.
-juce::File MainComponent::getPluginScanPedalFile() const
-{
-    return getStudioRootDir().getChildFile ("known_vst3_scan_in_progress.txt");
-}
-
-// B-M1: adopt a leftover pedal entry into the engine list's blacklist.
-// A file the previous run died on is blacklisted, not retried: the next
-// scan inherits the engine list's blacklist into its thread-local list
-// (see startVst3Scan) and skips it without launching a child process.
-// The pedal file is deleted after adoption so a stale entry cannot be
-// applied twice. No-op when the pedal file does not exist.
-void MainComponent::adoptLeftoverScanPedal()
-{
-    const auto pedalFile = getPluginScanPedalFile();
-
-    if (! pedalFile.existsAsFile())
-        return;
-
-    juce::PluginDirectoryScanner::applyBlacklistingsFromDeadMansPedal (
-        engine.getPluginManager().knownPluginList, pedalFile);
-    pedalFile.deleteFile();
-}
-
-void MainComponent::loadCachedPlugins()
-{
-    const auto cacheFile = getPluginCacheFile();
-
-    // B-M1: adopt any leftover scan pedal before the cached list is
-    // loaded, so a plugin the previous run died on is blacklisted from
-    // the first scan of this session. (KnownPluginList::clear() below
-    // clears types only, not the blacklist, so the adoption survives.)
-    adoptLeftoverScanPedal();
-
-    if (! cacheFile.existsAsFile())
-        return;
-
-    if (auto xml = juce::XmlDocument::parse (cacheFile))
-    {
-        auto& knownList = engine.getPluginManager().knownPluginList;
-        knownList.clear();
-        knownList.recreateFromXml (*xml);
-
-        statusLabel.setText ("Loaded " + juce::String (knownList.getNumTypes()) + " cached VST3 plugins.",
-                             juce::dontSendNotification);
-    }
-}
-
-void MainComponent::saveCachedPlugins()
-{
-    if (auto xml = engine.getPluginManager().knownPluginList.createXml())
-        xml->writeTo (getPluginCacheFile());
-}
-
-//==============================================================================
-// VST3 scanner lifecycle
-//==============================================================================
-void MainComponent::startVst3Scan()
-{
-    stopVst3Scan();
-
-    scanAbortRequested.store (false);
-    const int generation = ++scanGeneration;
-    scanPluginsButton.setEnabled (false);
-    statusLabel.setText ("Scanning VST3 directories...", juce::dontSendNotification);
-
-    // B-M1: adopt any leftover pedal (a file a previous run died on) and
-    // hand the engine list's blacklist to the scan thread on the message
-    // thread — the worker must not read the engine list itself. The scan
-    // thread inherits the blacklist into its thread-local list, so a
-    // blacklisted plugin is skipped without launching a child process.
-    adoptLeftoverScanPedal();
-    const juce::StringArray blacklistToInherit =
-        engine.getPluginManager().knownPluginList.getBlacklistedFiles();
-
-    scanThread = std::make_unique<Vst3ScanThread> (*this, generation,
-                                                    blacklistToInherit,
-                                                    getPluginScanPedalFile());
-    scanThread->startThread();
-}
-
-void MainComponent::stopVst3Scan (int timeoutMs)
-{
-    if (scanThread == nullptr)
-        return;
-
-    scanAbortRequested.store (true);
-    scanThread->signalThreadShouldExit();
-    const bool joined = scanThread->stopThread (timeoutMs);
-
-    if (joined)
-    {
-        scanThread.reset();
-    }
-    else
-    {
-        // Never destroy a thread that may still be running: quarantine and reap later.
-        retiredScanThreads.push_back (std::move (scanThread));
-    }
-
-    // A-07: cancelling a scan used to leave the Scan button disabled
-    // forever — only the completion publish lambda re-enabled it, and a
-    // cancelled scan never publishes. Re-enable here, on both the joined
-    // and the quarantined paths: a new scan is always startable (its own
-    // startVst3Scan disables the button again), and the superseded
-    // generation's publish lambda still drops itself via the gen check.
-    scanPluginsButton.setEnabled (true);
-}
-
-void MainComponent::reapRetiredScanThreads()
-{
-    for (auto it = retiredScanThreads.begin(); it != retiredScanThreads.end(); )
-    {
-        auto& retired = *it;
-
-        if (retired->isFinished() && retired->stopThread (0))
-            it = retiredScanThreads.erase (it);
-        else
-            ++it;
-    }
-}
-
 bool MainComponent::isVst3ScanRunning() const
 {
-    return scanThread != nullptr || ! retiredScanThreads.empty();
+    return scanController != nullptr && scanController->isRunning();
 }
+
+bool MainComponent::isScanAbortRequested() const noexcept
+{
+    return scanController != nullptr && scanController->isAbortRequested();
+}
+
+int MainComponent::getScanGeneration() const noexcept
+{
+    return scanController != nullptr ? scanController->getGeneration() : 0;
+}
+
 
 //==============================================================================
 // Session management
@@ -3301,7 +3059,8 @@ void MainComponent::updateWindowTitle()
 
 void MainComponent::timerCallback()
 {
-    reapRetiredScanThreads();
+    if (scanController != nullptr)
+        scanController->reapRetiredThreads();
     updateTransportPositionReadout();
     mixerComponent.refreshMeters();
 
