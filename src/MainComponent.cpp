@@ -7,6 +7,7 @@
 #include "VocalPitchTunerPlugins.h"
 #include "LanCompanionController.h"
 #include "CommandPaletteComponent.h"
+#include "TransportController.h"
 #include "StudioMonitorService.h"
 #include "SessionController.h"
 #include "PluginScanController.h"
@@ -134,6 +135,7 @@ MainComponent::MainComponent()
     setWantsKeyboardFocus (true);
     layoutController = std::make_unique<LayoutController> (*this);
     scanController = std::make_unique<PluginScanController> (*this);
+    transportController = std::make_unique<TransportController> (*this);
     session = std::make_unique<SessionController> (*this);
 
     if (headlessSmokeTest)
@@ -187,7 +189,7 @@ MainComponent::MainComponent()
     ipcServer.onEditMutatedByRpc = [this] (const juce::String& summary)
     {
         if (edit != nullptr)
-            bpmSlider.setValue (edit->tempoSequence.getTempo (0)->getBpm(), juce::dontSendNotification);
+            transportController->getBpmSlider().setValue (edit->tempoSequence.getTempo (0)->getBpm(), juce::dontSendNotification);
 
         arrangementView.repaint();
         pianoRoll.repaint();
@@ -196,7 +198,7 @@ MainComponent::MainComponent()
         waveformEditorComponent.syncFromEdit();
         midiKeyboardDock.syncFromEdit();
         scriptPrompter.syncFromEdit();
-        syncTransportControlsFromEdit();
+        transportController->syncFromEdit();
         statusLabel.setText (summary, juce::dontSendNotification);
     };
 
@@ -251,7 +253,7 @@ MainComponent::MainComponent()
         arrangementView.repaint();
         pianoRoll.repaint();
         mixerComponent.rebuildStrips();
-        syncTransportControlsFromEdit();
+        transportController->syncFromEdit();
         statusLabel.setText (status, juce::dontSendNotification);
     };
 
@@ -259,7 +261,7 @@ MainComponent::MainComponent()
     {
         arrangementView.repaint();
         pianoRoll.repaint();
-        updateTransportPositionReadout();
+        transportController->updatePositionReadout();
     };
 
     arrangementView.onClipSelected = [this] (tracktion::EditItemID clipID)
@@ -270,7 +272,7 @@ MainComponent::MainComponent()
 
     arrangementView.onLoopChanged = [this]
     {
-        syncTransportControlsFromEdit();
+        transportController->syncFromEdit();
     };
 
     waveformEditorComponent.getTakesDirectoryCallback = [this]
@@ -454,18 +456,9 @@ MainComponent::MainComponent()
     addAndMakeVisible (bgmToggleButton);
     addAndMakeVisible (waveEditorToggleButton);
     addAndMakeVisible (audioSettingsButton);
-    addAndMakeVisible (bpmSlider);
-    addAndMakeVisible (transportPosLabel);
+    addAndMakeVisible (transportController->getBpmSlider());
+    addAndMakeVisible (transportController->getPositionLabel());
     addAndMakeVisible (statusLabel);
-
-    transportPosLabel.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-    transportPosLabel.setColour (juce::Label::textColourId, juce::Colour (0xff38bdf8));
-    transportPosLabel.setJustificationType (juce::Justification::centred);
-
-    bpmSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 48, 18);
-    bpmSlider.setRange (40.0, 240.0, 1.0);
-    bpmSlider.setValue (124.0, juce::dontSendNotification);
 
     // Session (after the views exist so attachEdit can bind them)
     const auto defaultFile = getDefaultProjectFile();
@@ -569,14 +562,14 @@ MainComponent::MainComponent()
             return;
 
         undoManager.undo();
-        bpmSlider.setValue (edit->tempoSequence.getTempo (0)->getBpm(), juce::dontSendNotification);
+        transportController->getBpmSlider().setValue (edit->tempoSequence.getTempo (0)->getBpm(), juce::dontSendNotification);
         arrangementView.repaint();
         pianoRoll.repaint();
         mixerComponent.rebuildStrips();
         modularRackComponent.syncFromEdit();
         waveformEditorComponent.syncFromEdit();
         midiKeyboardDock.syncFromEdit();
-        syncTransportControlsFromEdit();
+        transportController->syncFromEdit();
         session->refreshDirtyFromSavedState();
     };
 
@@ -593,14 +586,14 @@ MainComponent::MainComponent()
             return;
 
         undoManager.redo();
-        bpmSlider.setValue (edit->tempoSequence.getTempo (0)->getBpm(), juce::dontSendNotification);
+        transportController->getBpmSlider().setValue (edit->tempoSequence.getTempo (0)->getBpm(), juce::dontSendNotification);
         arrangementView.repaint();
         pianoRoll.repaint();
         mixerComponent.rebuildStrips();
         modularRackComponent.syncFromEdit();
         waveformEditorComponent.syncFromEdit();
         midiKeyboardDock.syncFromEdit();
-        syncTransportControlsFromEdit();
+        transportController->syncFromEdit();
         session->refreshDirtyFromSavedState();
     };
 
@@ -1234,12 +1227,6 @@ MainComponent::MainComponent()
     addChildComponent (*commandPalette);
     registerCommands();
 
-    bpmSlider.onValueChange = [this]
-    {
-        if (edit != nullptr)
-            edit->tempoSequence.getTempo (0)->setBpm (bpmSlider.getValue());
-    };
-
     for (auto* panel : std::vector<juce::Component*> {
              &arrangementView, &pianoRoll, &waveformEditorComponent, &mixerComponent,
              &modularRackComponent, &bgmGeneratorComponent, &midiKeyboardDock,
@@ -1615,7 +1602,6 @@ MainComponent::~MainComponent()
     audioSettingsButton.onClick = nullptr;
     lanCompanionButton.onClick = nullptr;
     resetLayoutButton.onClick = nullptr;
-    bpmSlider.onValueChange = nullptr;
     layoutController->onFullScreenChange = nullptr;
 
     if (lanCompanion != nullptr)
@@ -1826,32 +1812,8 @@ void MainComponent::attachEdit (te::Edit& editToAttach)
     scriptPrompter.setEdit (&editToAttach);
     rpgSoundboardComponent.setEdit (&editToAttach);
     ghostTutorComponent.setEdit (&editToAttach);
-    bpmSlider.setValue (editToAttach.tempoSequence.getTempo (0)->getBpm(), juce::dontSendNotification);
-    syncTransportControlsFromEdit();
-}
-
-void MainComponent::syncTransportControlsFromEdit()
-{
-    if (edit == nullptr)
-        return;
-
-    clickToggleButton.setToggleState (edit->clickTrackEnabled.get(), juce::dontSendNotification);
-    loopToggleButton.setToggleState (edit->getTransport().looping.get(), juce::dontSendNotification);
-    countInButton.setToggleState (RecordingManager::getCountInBars (*edit) > 0, juce::dontSendNotification);
-    recordButton.setToggleState (recordingManager.isRecording(), juce::dontSendNotification);
-    updateTransportPositionReadout();
-}
-
-void MainComponent::updateTransportPositionReadout()
-{
-    if (edit == nullptr)
-        return;
-
-    const auto bb = edit->tempoSequence.toBarsAndBeats (edit->getTransport().getPosition());
-    const juce::String posText = "Bar " + juce::String (bb.bars + 1) + "." + juce::String (bb.getWholeBeats() + 1);
-
-    if (transportPosLabel.getText() != posText)
-        transportPosLabel.setText (posText, juce::dontSendNotification);
+    transportController->getBpmSlider().setValue (editToAttach.tempoSequence.getTempo (0)->getBpm(), juce::dontSendNotification);
+    transportController->syncFromEdit();
 }
 
 void MainComponent::guardUnsavedChanges (std::function<void (bool)> onProceed)
@@ -2323,7 +2285,7 @@ void MainComponent::timerCallback()
 {
     if (scanController != nullptr)
         scanController->reapRetiredThreads();
-    updateTransportPositionReadout();
+    transportController->updatePositionReadout();
     mixerComponent.refreshMeters();
 
     if (monitorService != nullptr)
@@ -2545,9 +2507,9 @@ void MainComponent::resized()
         addRowItem (row1, recordButton, 44);
         addRowItem (row1, loopToggleButton, 46);
         row1.removeFromLeft (6);
-        bpmSlider.setBounds (row1.removeFromLeft (120));
+        transportController->getBpmSlider().setBounds (row1.removeFromLeft (120));
         row1.removeFromLeft (4);
-        transportPosLabel.setBounds (row1.removeFromLeft (78));
+        transportController->getPositionLabel().setBounds (row1.removeFromLeft (78));
         row1.removeFromLeft (6);
         addRowItem (row1, fileButton, 56);
         addRowItem (row1, commandButton, 84);
@@ -2616,7 +2578,7 @@ void MainComponent::resized()
         // WP-01: same eight persistent controls, wrapped when narrow.
         layoutFlowGroup ({
             { &rtzButton, 32 }, { &playButton, 46 }, { &stopButton, 46 }, { &recordButton, 44 },
-            { &loopToggleButton, 46 }, { &bpmSlider, 120 }, { &transportPosLabel, 78 },
+            { &loopToggleButton, 46 }, { &transportController->getBpmSlider(), 120 }, { &transportController->getPositionLabel(), 78 },
             { &fileButton, 56 }, { &commandButton, 84 }
         }, &statusLabel);
 
