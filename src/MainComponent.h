@@ -33,6 +33,7 @@
 #include "StudioEngineBehaviour.h"
 #include "LayoutState.h"
 #include "DetachablePanelWindow.h"
+#include "LayoutController.h"
 
 #include <array>
 #include <atomic>
@@ -80,64 +81,27 @@ public:
     void setWorkspaceMode (WorkspaceMode mode);
     WorkspaceMode getWorkspaceMode() const noexcept { return workspaceMode; }
 
+    // Window-level layout host (MainWindow) needs the layout API without
+    // becoming a friend of every controller detail.
+    LayoutController& getLayoutController() noexcept { return *layoutController; }
+
     // WO-039: FL-Studio-style interface (fullscreen, layout persistence, splitters,
     // detachable panels, UI scaling, touch targets, workspace swipe).
-    enum class DetachablePanel
-    {
-        arrangement = 0,
-        pianoRoll   = 1,
-        waveEditor  = 2,
-        mixer       = 3,
-        rack        = 4
-    };
+    // Owned by LayoutController; the alias keeps MainComponent::DetachablePanel
+    // valid at every existing call site.
+    using DetachablePanel = LayoutController::DetachablePanel;
 
-    void setFullScreenMode (bool shouldBeFullScreen);
-    void toggleFullScreenMode() { setFullScreenMode (! fullScreenActive); }
-    bool isFullScreenMode() const noexcept { return fullScreenActive; }
-    int getRealFullScreenCallCountForSmokeTest() const noexcept { return realFullScreenCallCount; }
-    std::function<void (bool /*enter*/, juce::Rectangle<int>& /*savedBoundsInOut*/)> onFullScreenChange;
-
-    void setLayoutFileForTesting (const juce::File& file);
-    juce::File getLayoutFile() const;
-    tcs::ui::LayoutState captureLayoutState() const;
-    void applyLayoutState (const tcs::ui::LayoutState& state);
-    bool saveLayoutState() const;
-    bool loadLayoutState();
-
-    void setPersistedWindowPlacement (juce::Rectangle<int> bounds, bool maximized);
-    juce::Rectangle<int> getPersistedWindowBounds() const noexcept { return persistedWindowBounds; }
-    bool isPersistedWindowMaximized() const noexcept { return persistedWindowMaximized; }
-    bool hasSavedWindowPlacement() const noexcept { return hasPersistedWindowBounds; }
-
-    void setSplitterWeights (std::array<double, 4> weights);
-    std::array<double, 4> getSplitterWeights() const noexcept { return splitWeights; }
-
-    bool detachPanel (DetachablePanel panel, juce::Rectangle<int> bounds = {});
-    bool redockPanel (DetachablePanel panel);
-    bool isPanelDetached (DetachablePanel panel) const noexcept;
-    DetachablePanelWindow* getDetachedPanelWindow (DetachablePanel panel) const noexcept;
-
-    void setUiScalePercent (int percent);
-    int getUiScalePercent() const noexcept { return uiScalePercent; }
-    void setTouchModeEnabled (bool enabled);
-    bool isTouchModeEnabled() const noexcept { return touchModeEnabled; }
-
+    // WO-039 layout API (fullscreen, layout.xml, splitters, detach, scale,
+    // touch) is exposed by LayoutController: see src/LayoutController.h.
     void cycleWorkspaceMode (int delta);
     void handleWorkspaceBarSwipe (int deltaX);
 
 private:
     friend class PluginScanController;
     friend class SessionController;
+    friend class LayoutController;
 
-    class SplitterBar;
     class WorkspaceSwipeListener;
-
-    juce::Component& getPanelComponent (DetachablePanel panel);
-    juce::String getPanelTitle (DetachablePanel panel) const;
-    void setPanelPopOutVisible (DetachablePanel panel, bool visible);
-    void setPanelVisible (DetachablePanel panel, bool visible);
-    void handleSplitterMoved();
-    void resetWindowLayout();
 
     // WP-01: command palette + reduced information architecture.
     void openCommandPalette();
@@ -264,25 +228,7 @@ private:
 
     // WO-039 layout & gesture state (strictly outside te::Edit / UndoManager).
     const bool headlessSmokeTest;
-    bool fullScreenActive = false;
-    juce::Rectangle<int> preFullScreenBounds { 0, 0, 1280, 840 };
-    int realFullScreenCallCount = 0;
-
-    juce::File customLayoutFile;
-    juce::File ownedSmokeLayoutDirectory;
-    bool hasPersistedWindowBounds = false;
-    juce::Rectangle<int> persistedWindowBounds { 0, 0, 1280, 840 };
-    bool persistedWindowMaximized = false;
-    int uiScalePercent = 100;
-    bool touchModeEnabled = false;
-    bool suppressLayoutSaves = false;
-
-    bool splitUserAdjusted = false;
-    std::array<double, 4> splitWeights { 0.30, 0.32, 0.19, 0.19 };
-    juce::StretchableLayoutManager verticalLayoutManager;
-    std::array<std::unique_ptr<SplitterBar>, 3> splitterBars;
-    std::array<int, 4> activeDockedSlots { -1, -1, -1, -1 };
-    int activeDockedCount = 0;
+    std::unique_ptr<LayoutController> layoutController;
 
     // Keep the pane minima and fixed dock heights even on small/scaled displays.
     // Overflow scrolls here instead of shrinking panes to unusable/zero heights.
@@ -293,12 +239,8 @@ private:
     WorkspaceSwipeBar workspaceSwipeBar;
     std::unique_ptr<WorkspaceSwipeListener> workspaceSwipeListener;
 
-    // Declared AFTER all panel components so windows tear down first if needed.
-    std::array<std::unique_ptr<DetachablePanelWindow>, tcs::ui::LayoutState::numPanels> detachedWindows;
-
     // WO-041: opt-in Python LAN companion (desktop-only; never in tcs_core).
     std::unique_ptr<LanCompanionController> lanCompanion;
-    std::array<juce::Rectangle<int>, tcs::ui::LayoutState::numPanels> detachedPanelBounds;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

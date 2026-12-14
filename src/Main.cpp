@@ -6520,10 +6520,10 @@ int MainComponent::runHeadlessSmokeTest()
 
     //--- WO-039: FL-Studio-Style Interface (Fullscreen, Layout Persistence, Splitters, Detach, Scroll/Overview, Touch/Swipe, UI Scaling) ---
     {
-        const auto originalLayoutFile = app.getLayoutFile();
+        const auto originalLayoutFile = app.layoutController->getLayoutFile();
         const auto wo39LayoutFile = originalLayoutFile.getSiblingFile ("wo039_layout.xml");
         wo39LayoutFile.deleteFile();
-        app.setLayoutFileForTesting (wo39LayoutFile);
+        app.layoutController->setLayoutFileForTesting (wo39LayoutFile);
         tcs::ui::LayoutState initialLayout;
         initialLayout.panelVisible = {
             { "mixer", true }, { "rack", true }, { "waveEditor", false },
@@ -6531,7 +6531,7 @@ int MainComponent::runHeadlessSmokeTest()
             { "gameForge", false }, { "rpgBoard", false }, { "ghost", false },
             { "guitarTab", false }, { "mixCd", false }, { "steps", false }
         };
-        app.applyLayoutState (initialLayout);
+        app.layoutController->applyLayoutState (initialLayout);
         app.session->snapshotSavedState();
         app.session->refreshDirtyFromSavedState();
 
@@ -6539,27 +6539,27 @@ int MainComponent::runHeadlessSmokeTest()
         const juce::Rectangle<int> origBounds (40, 50, 1280, 840);
         app.setBounds (origBounds);
         if (! app.keyPressed (juce::KeyPress (juce::KeyPress::F11Key))
-            || ! app.isFullScreenMode()
-            || app.getRealFullScreenCallCountForSmokeTest() != 0)
+            || ! app.layoutController->isFullScreenMode()
+            || app.layoutController->getRealFullScreenCallCountForSmokeTest() != 0)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 F11 fullscreen state machine failed" << std::endl;
             return 1;
         }
         if (! app.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey))
-            || app.isFullScreenMode()
+            || app.layoutController->isFullScreenMode()
             || app.getBounds() != origBounds
-            || app.getRealFullScreenCallCountForSmokeTest() != 0)
+            || app.layoutController->getRealFullScreenCallCountForSmokeTest() != 0)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 Esc fullscreen exit/bounds restore failed" << std::endl;
             return 1;
         }
 
         // 2. Layout save/load round-trip + off-screen display bounds clamping
-        app.setSplitterWeights ({ 0.35, 0.25, 0.22, 0.18 });
-        app.setPersistedWindowPlacement ({ 120, 90, 1440, 900 }, true);
-        app.setUiScalePercent (125);
-        if (! app.detachPanel (MainComponent::DetachablePanel::mixer, { 200, 160, 720, 380 })
-            || ! app.saveLayoutState())
+        app.layoutController->setSplitterWeights ({ 0.35, 0.25, 0.22, 0.18 });
+        app.layoutController->setPersistedWindowPlacement ({ 120, 90, 1440, 900 }, true);
+        app.layoutController->setUiScalePercent (125);
+        if (! app.layoutController->detachPanel (MainComponent::DetachablePanel::mixer, { 200, 160, 720, 380 })
+            || ! app.layoutController->saveLayoutState())
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 layout save failed" << std::endl;
             return 1;
@@ -6567,43 +6567,43 @@ int MainComponent::runHeadlessSmokeTest()
 
         {
             // Mutate memory, not the file being tested: normal UI actions autosave.
-            const juce::ScopedValueSetter<bool> guard (app.suppressLayoutSaves, true);
-            app.redockPanel (MainComponent::DetachablePanel::mixer);
-            app.setSplitterWeights ({ 0.25, 0.25, 0.25, 0.25 });
-            app.setUiScalePercent (100);
-            app.setPersistedWindowPlacement ({ 10, 10, 800, 600 }, false);
+            const juce::ScopedValueSetter<bool> guard (app.layoutController->suppressLayoutSaves, true);
+            app.layoutController->redockPanel (MainComponent::DetachablePanel::mixer);
+            app.layoutController->setSplitterWeights ({ 0.25, 0.25, 0.25, 0.25 });
+            app.layoutController->setUiScalePercent (100);
+            app.layoutController->setPersistedWindowPlacement ({ 10, 10, 800, 600 }, false);
         }
 
-        if (! app.loadLayoutState())
+        if (! app.layoutController->loadLayoutState())
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 layout reload failed" << std::endl;
             return 1;
         }
-        const auto reloadedWeights = app.getSplitterWeights();
+        const auto reloadedWeights = app.layoutController->getSplitterWeights();
         if (std::abs (reloadedWeights[0] - 0.35) > 1e-4
             || std::abs (reloadedWeights[1] - 0.25) > 1e-4
             || std::abs (reloadedWeights[2] - 0.22) > 1e-4
             || std::abs (reloadedWeights[3] - 0.18) > 1e-4
-            || app.getPersistedWindowBounds() != juce::Rectangle<int> (120, 90, 1440, 900)
-            || ! app.isPersistedWindowMaximized()
-            || app.getUiScalePercent() != 125
-            || ! app.isPanelDetached (MainComponent::DetachablePanel::mixer))
+            || app.layoutController->getPersistedWindowBounds() != juce::Rectangle<int> (120, 90, 1440, 900)
+            || ! app.layoutController->isPersistedWindowMaximized()
+            || app.layoutController->getUiScalePercent() != 125
+            || ! app.layoutController->isPanelDetached (MainComponent::DetachablePanel::mixer))
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 layout round-trip mismatch" << std::endl;
             return 1;
         }
         const auto layoutXml = juce::XmlDocument::parse (wo39LayoutFile);
         if (layoutXml == nullptr || layoutXml->hasAttribute ("fullscreen")
-            || app.getDetachedPanelWindow (DetachablePanel::mixer)->getBounds() != juce::Rectangle<int> (200, 160, 720, 380))
+            || app.layoutController->getDetachedPanelWindow (DetachablePanel::mixer)->getBounds() != juce::Rectangle<int> (200, 160, 720, 380))
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 detached bounds/fullscreen persistence" << std::endl;
             return 1;
         }
         // A corrupt layout must not partially replace the in-memory layout.
         {
-            const juce::ScopedValueSetter<bool> guard (app.suppressLayoutSaves, true);
+            const juce::ScopedValueSetter<bool> guard (app.layoutController->suppressLayoutSaves, true);
             wo39LayoutFile.replaceWithText ("<BROKEN/>");
-            if (app.loadLayoutState() || app.getSplitterWeights() != reloadedWeights)
+            if (app.layoutController->loadLayoutState() || app.layoutController->getSplitterWeights() != reloadedWeights)
             {
                 std::cerr << "[SMOKE_TEST] FAIL: WO-039 invalid layout rollback" << std::endl;
                 return 1;
@@ -6623,7 +6623,7 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         // 3. Detach/re-dock round-trip for Mixer with zero session mutations
-        app.redockPanel (MainComponent::DetachablePanel::mixer);
+        app.layoutController->redockPanel (MainComponent::DetachablePanel::mixer);
         app.mixerToggleButton.setToggleState (true, juce::dontSendNotification);
         app.mixerComponent.setVisible (true);
         app.resized();
@@ -6635,16 +6635,16 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
 
-        if (! app.detachPanel (MainComponent::DetachablePanel::mixer)
-            || app.getDetachedPanelWindow (MainComponent::DetachablePanel::mixer) == nullptr
-            || ! app.getDetachedPanelWindow (DetachablePanel::mixer)->isHostingPanel()
-            || app.getDetachedPanelWindow (DetachablePanel::mixer)->getPeer() != nullptr)
+        if (! app.layoutController->detachPanel (MainComponent::DetachablePanel::mixer)
+            || app.layoutController->getDetachedPanelWindow (MainComponent::DetachablePanel::mixer) == nullptr
+            || ! app.layoutController->getDetachedPanelWindow (DetachablePanel::mixer)->isHostingPanel()
+            || app.layoutController->getDetachedPanelWindow (DetachablePanel::mixer)->getPeer() != nullptr)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 mixer detach failed" << std::endl;
             return 1;
         }
-        if (! app.redockPanel (MainComponent::DetachablePanel::mixer)
-            || app.getDetachedPanelWindow (MainComponent::DetachablePanel::mixer) != nullptr
+        if (! app.layoutController->redockPanel (MainComponent::DetachablePanel::mixer)
+            || app.layoutController->getDetachedPanelWindow (MainComponent::DetachablePanel::mixer) != nullptr
             || app.mixerComponent.getParentComponent() != &app.dockedPanelContainer
             || ! app.mixerComponent.isVisible()
             || app.hasUnsavedChanges())
@@ -6658,12 +6658,12 @@ int MainComponent::runHeadlessSmokeTest()
         for (int i = 0; i < tcs::ui::LayoutState::numPanels; ++i)
         {
             const auto panel = static_cast<DetachablePanel> (i);
-            auto* componentIdentity = &app.getPanelComponent (panel);
+            auto* componentIdentity = &app.layoutController->getPanelComponent (panel);
             const bool wasVisible = componentIdentity->isVisible();
-            if (! app.detachPanel (panel) || ! app.detachPanel (panel)
-                || &app.getDetachedPanelWindow (panel)->getPanel() != componentIdentity
-                || ! app.redockPanel (panel)
-                || &app.getPanelComponent (panel) != componentIdentity
+            if (! app.layoutController->detachPanel (panel) || ! app.layoutController->detachPanel (panel)
+                || &app.layoutController->getDetachedPanelWindow (panel)->getPanel() != componentIdentity
+                || ! app.layoutController->redockPanel (panel)
+                || &app.layoutController->getPanelComponent (panel) != componentIdentity
                 || componentIdentity->getParentComponent() != &app.dockedPanelContainer
                 || componentIdentity->isVisible() != wasVisible)
             {
@@ -6788,7 +6788,7 @@ int MainComponent::runHeadlessSmokeTest()
 
         for (const int scalePct : { 100, 125, 150, 175, 200 })
         {
-            app.setUiScalePercent (scalePct);
+            app.layoutController->setUiScalePercent (scalePct);
             // Model a 1920x1080 physical window in the logical coordinates that
             // Desktop supplies at this scale; smoke never changes desktop scale.
             app.setSize (192000 / scalePct, 108000 / scalePct);
@@ -6842,9 +6842,9 @@ int MainComponent::runHeadlessSmokeTest()
         app.guitarTabRoll.setVisible (false);
         app.mixCdBlenderComponent.setVisible (false);
         app.stepSequencerComponent.setVisible (false);
-        app.setUiScalePercent (100);
+        app.layoutController->setUiScalePercent (100);
         app.setSize (1280, 840);
-        app.splitUserAdjusted = false;
+        app.layoutController->splitUserAdjusted = false;
         app.resized();
         const int defaultAvailable = app.dockedPanelContainer.getHeight() - (app.bgmGeneratorComponent.isVisible() ? 38 : 0);
         if (app.arrangementView.getHeight() != juce::roundToInt (static_cast<float> (defaultAvailable) * 0.30f)
@@ -6853,16 +6853,16 @@ int MainComponent::runHeadlessSmokeTest()
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 default 30/32/rest split changed" << std::endl;
             return 1;
         }
-        app.verticalLayoutManager.setItemPosition (1, 180);
-        app.handleSplitterMoved();
-        if (! app.splitUserAdjusted || app.arrangementView.getHeight() < 120
+        app.layoutController->verticalLayoutManager.setItemPosition (1, 180);
+        app.layoutController->handleSplitterMoved();
+        if (! app.layoutController->splitUserAdjusted || app.arrangementView.getHeight() < 120
             || app.pianoRoll.getHeight() < 120 || app.mixerComponent.getHeight() < 80
             || app.modularRackComponent.getHeight() < 80)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 splitter drag/minimum enforcement" << std::endl;
             return 1;
         }
-        app.setTouchModeEnabled (true);
+        app.layoutController->setTouchModeEnabled (true);
         // WP-01: the persistent header set. Workspace tabs are palette-only now.
         for (const auto* target : { &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
                                    &app.loopToggleButton, &app.fileButton, &app.commandButton,
@@ -6872,7 +6872,7 @@ int MainComponent::runHeadlessSmokeTest()
                 std::cerr << "[SMOKE_TEST] FAIL: WO-039 touch target height" << std::endl;
                 return 1;
             }
-        app.setTouchModeEnabled (false);
+        app.layoutController->setTouchModeEnabled (false);
 
         if (app.hasUnsavedChanges() || app.edit.get() != editIdentity
             || ! beforeLayoutEdit.isEquivalentTo (SessionController::getContentState (app.edit->state))
@@ -6882,11 +6882,11 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
 
-        app.setUiScalePercent (100);
+        app.layoutController->setUiScalePercent (100);
         app.setSize (1280, 840);
         app.resized();
         wo39LayoutFile.deleteFile();
-        app.setLayoutFileForTesting (originalLayoutFile);
+        app.layoutController->setLayoutFileForTesting (originalLayoutFile);
         std::cout << "[SMOKE_TEST] WO-039 FL-Studio interface (fullscreen, layout.xml, splitters, detach, scroll/minimap, swipe, scaling) PASS" << std::endl;
     }
 
@@ -7655,20 +7655,20 @@ int MainComponent::runHeadlessSmokeTest()
 
         for (int cycle = 0; cycle < 3; ++cycle)
         {
-            if (! app.detachPanel (MainComponent::DetachablePanel::mixer)
-                || ! app.isPanelDetached (MainComponent::DetachablePanel::mixer))
+            if (! app.layoutController->detachPanel (MainComponent::DetachablePanel::mixer)
+                || ! app.layoutController->isPanelDetached (MainComponent::DetachablePanel::mixer))
             {
                 std::cerr << "[SMOKE_TEST] FAIL: WO-043 detach before reload " << cycle << std::endl;
                 return 1;
             }
             if (! app.loadSessionFromFileSafely (stressFile)
-                || ! app.isPanelDetached (MainComponent::DetachablePanel::mixer))
+                || ! app.layoutController->isPanelDetached (MainComponent::DetachablePanel::mixer))
             {
                 std::cerr << "[SMOKE_TEST] FAIL: WO-043 detached state lost across reload " << cycle << std::endl;
                 return 1;
             }
-            if (! app.redockPanel (MainComponent::DetachablePanel::mixer)
-                || app.isPanelDetached (MainComponent::DetachablePanel::mixer))
+            if (! app.layoutController->redockPanel (MainComponent::DetachablePanel::mixer)
+                || app.layoutController->isPanelDetached (MainComponent::DetachablePanel::mixer))
             {
                 std::cerr << "[SMOKE_TEST] FAIL: WO-043 redock after reload " << cycle << std::endl;
                 return 1;
@@ -7677,18 +7677,18 @@ int MainComponent::runHeadlessSmokeTest()
         stressFile.deleteFile();
 
         // 7. Detached-window shortcuts forward to the main window's handlers.
-        if (! app.detachPanel (MainComponent::DetachablePanel::mixer))
+        if (! app.layoutController->detachPanel (MainComponent::DetachablePanel::mixer))
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-043 detach for shortcut test" << std::endl;
             return 1;
         }
-        auto* detachedWindow = app.getDetachedPanelWindow (MainComponent::DetachablePanel::mixer);
-        const bool wasFullScreen = app.isFullScreenMode();
+        auto* detachedWindow = app.layoutController->getDetachedPanelWindow (MainComponent::DetachablePanel::mixer);
+        const bool wasFullScreen = app.layoutController->isFullScreenMode();
         const bool forwarded = detachedWindow != nullptr && detachedWindow->onGlobalKeyPressed != nullptr
                                && detachedWindow->onGlobalKeyPressed (juce::KeyPress (juce::KeyPress::F11Key));
-        const bool toggled = app.isFullScreenMode() != wasFullScreen;
-        app.setFullScreenMode (false);
-        app.redockPanel (MainComponent::DetachablePanel::mixer);
+        const bool toggled = app.layoutController->isFullScreenMode() != wasFullScreen;
+        app.layoutController->setFullScreenMode (false);
+        app.layoutController->redockPanel (MainComponent::DetachablePanel::mixer);
         if (! forwarded || ! toggled)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-043 detached shortcut forwarding" << std::endl;
@@ -7696,12 +7696,12 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         // 8. Reset Layout redocks everything and rewrites a clean default file.
-        app.detachPanel (MainComponent::DetachablePanel::mixer);
-        app.setSplitterWeights ({ 0.5, 0.2, 0.2, 0.1 });
-        app.resetWindowLayout();
-        if (app.isPanelDetached (MainComponent::DetachablePanel::mixer)
-            || app.getSplitterWeights() != std::array<double, 4> { 0.30, 0.32, 0.19, 0.19 }
-            || ! app.getLayoutFile().existsAsFile())
+        app.layoutController->detachPanel (MainComponent::DetachablePanel::mixer);
+        app.layoutController->setSplitterWeights ({ 0.5, 0.2, 0.2, 0.1 });
+        app.layoutController->resetWindowLayout();
+        if (app.layoutController->isPanelDetached (MainComponent::DetachablePanel::mixer)
+            || app.layoutController->getSplitterWeights() != std::array<double, 4> { 0.30, 0.32, 0.19, 0.19 }
+            || ! app.layoutController->getLayoutFile().existsAsFile())
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-043 reset window layout" << std::endl;
             return 1;
@@ -7771,12 +7771,12 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         // A pre-WP-01 layout.xml without newer attributes must load, not crash.
-        const auto previousLayoutFile = app.getLayoutFile();
+        const auto previousLayoutFile = app.layoutController->getLayoutFile();
         const auto legacyFile = tempDir.getChildFile ("wp01_legacy_layout.xml");
         legacyFile.replaceWithText ("<?xml version=\"1.0\"?><LAYOUT mode=\"0\"><WINDOW x=\"10\" y=\"20\" w=\"900\" h=\"600\"/></LAYOUT>");
-        app.setLayoutFileForTesting (legacyFile);
-        const bool legacyLoaded = app.loadLayoutState();
-        app.setLayoutFileForTesting (previousLayoutFile);
+        app.layoutController->setLayoutFileForTesting (legacyFile);
+        const bool legacyLoaded = app.layoutController->loadLayoutState();
+        app.layoutController->setLayoutFileForTesting (previousLayoutFile);
         legacyFile.deleteFile();
 
         if (! legacyLoaded)
@@ -8070,7 +8070,7 @@ public:
             setResizable (true, true);
             setResizeLimits (640, 400, 16384, 16384);
 
-            mc->onFullScreenChange = [this] (bool enter, juce::Rectangle<int>& savedBounds)
+            mc->getLayoutController().onFullScreenChange = [this] (bool enter, juce::Rectangle<int>& savedBounds)
             {
                 {
                     const juce::ScopedValueSetter<bool> guard (changingFullScreen, true);
@@ -8092,11 +8092,11 @@ public:
                 recordPlacement();
             };
 
-            if (mc->hasSavedWindowPlacement())
+            if (mc->getLayoutController().hasSavedWindowPlacement())
             {
-                const auto clamped = tcs::ui::LayoutState::clampToConnectedDisplays (mc->getPersistedWindowBounds());
+                const auto clamped = tcs::ui::LayoutState::clampToConnectedDisplays (mc->getLayoutController().getPersistedWindowBounds());
                 setBounds (clamped);
-                if (mc->isPersistedWindowMaximized())
+                if (mc->getLayoutController().isPersistedWindowMaximized())
                     setFullScreen (true);
             }
             else
@@ -8115,8 +8115,8 @@ public:
             stopTimer();
             if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
             {
-                mc->saveLayoutState();
-                mc->onFullScreenChange = nullptr;
+                mc->getLayoutController().saveLayoutState();
+                mc->getLayoutController().onFullScreenChange = nullptr;
             }
             windowInitialised = false;
         }
@@ -8138,7 +8138,7 @@ public:
             if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
             {
                 recordPlacement();
-                mc->saveLayoutState();
+                mc->getLayoutController().saveLayoutState();
                 mc->guardUnsavedChanges ([] (bool proceed)
                 {
                     if (proceed)
@@ -8157,14 +8157,14 @@ public:
                 return;
             if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
             {
-                if (mc->isFullScreenMode())
+                if (mc->getLayoutController().isFullScreenMode())
                     return;
                 const bool maximized = isFullScreen();
                 const auto windowState = getWindowStateAsString();
                 const auto normalBounds = maximized
                                               ? juce::Rectangle<int>::fromString (windowState.substring (3))
                                               : getBounds();
-                mc->setPersistedWindowPlacement (normalBounds, maximized);
+                mc->getLayoutController().setPersistedWindowPlacement (normalBounds, maximized);
                 startTimer (400);
             }
         }
@@ -8173,7 +8173,7 @@ public:
         {
             stopTimer();
             if (auto* mc = dynamic_cast<MainComponent*> (getContentComponent()))
-                mc->saveLayoutState();
+                mc->getLayoutController().saveLayoutState();
         }
 
         bool windowInitialised = false;
