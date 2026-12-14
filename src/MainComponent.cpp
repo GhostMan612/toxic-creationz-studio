@@ -8,6 +8,7 @@
 #include "LanCompanionController.h"
 #include "CommandPaletteComponent.h"
 #include "StudioMonitorService.h"
+#include "SessionController.h"
 #include "PluginScanController.h"
 
 // B-M1: the CustomScanner type is not in the tracktion_engine umbrella
@@ -168,6 +169,7 @@ MainComponent::MainComponent()
     setLookAndFeel (&studioLookAndFeel);
     setWantsKeyboardFocus (true);
     scanController = std::make_unique<PluginScanController> (*this);
+    session = std::make_unique<SessionController> (*this);
 
     if (headlessSmokeTest)
     {
@@ -264,7 +266,7 @@ MainComponent::MainComponent()
         pianoRoll.setTarget (edit.get(), arrangementView.getSelectedClipID());
         waveformEditorComponent.setTarget (edit.get(), arrangementView.getSelectedClipID());
         mixerComponent.rebuildStrips();
-        markSessionDirty();
+        session->markDirty();
         statusLabel.setText (summary, juce::dontSendNotification);
     };
 
@@ -308,13 +310,13 @@ MainComponent::MainComponent()
 
     waveformEditorComponent.getTakesDirectoryCallback = [this]
     {
-        return WaveformEditorComponent::getDefaultTakesDirectory (currentEditFile);
+        return WaveformEditorComponent::getDefaultTakesDirectory (session->getCurrentFile());
     };
 
     // RPC bounces land in the same session Takes directory as UI bounces.
     ipcServer.getTakesDirectoryCallback = [this]
     {
-        return WaveformEditorComponent::getDefaultTakesDirectory (currentEditFile);
+        return WaveformEditorComponent::getDefaultTakesDirectory (session->getCurrentFile());
     };
 
     // RPC exports must never overwrite the open project file (recon6
@@ -322,7 +324,7 @@ MainComponent::MainComponent()
     // the Takes-directory callback above.
     ipcServer.getProjectFileCallback = [this]
     {
-        return currentEditFile;
+        return session->getCurrentFile();
     };
 
     // Q-09: the RPC audit log (ipc-audit.log) lives under the studio root
@@ -349,7 +351,7 @@ MainComponent::MainComponent()
         pianoRoll.setTarget (edit.get(), clipID);
         mixerComponent.rebuildStrips();
         midiKeyboardDock.syncFromEdit();
-        markSessionDirty();
+        session->markDirty();
         resized();
         statusLabel.setText ("Transcribed " + juce::String (noteCount) + " MIDI notes",
                              juce::dontSendNotification);
@@ -428,7 +430,7 @@ MainComponent::MainComponent()
     pianoRoll.onSequenceChanged = [this]
     {
         arrangementView.repaint();
-        markSessionDirty();
+        session->markDirty();
     };
     pianoRoll.onAuditionNote = [this] (int midiNote, bool noteOn)
     {
@@ -508,7 +510,7 @@ MainComponent::MainComponent()
         juce::String error;
 
         if (loadSessionFromFileSafely (defaultFile, &error))
-            statusLabel.setText ("Loaded: " + currentEditFile.getFileName(), juce::dontSendNotification);
+            statusLabel.setText ("Loaded: " + session->getCurrentFile().getFileName(), juce::dontSendNotification);
     }
 
     if (edit == nullptr)
@@ -541,7 +543,7 @@ MainComponent::MainComponent()
                                     .getNonexistentChildFile ("Untitled", ".tracktionedit", false);
 
             safeThis->createNewSession (target, true, true);
-            safeThis->statusLabel.setText ("New session: " + safeThis->currentEditFile.getFileName(),
+            safeThis->statusLabel.setText ("New session: " + safeThis->session->getCurrentFile().getFileName(),
                                            juce::dontSendNotification);
         });
     };
@@ -585,7 +587,7 @@ MainComponent::MainComponent()
                 arrangementView.setEdit (edit.get());
         }
 
-        markSessionDirty();
+        session->markDirty();
         mixerComponent.rebuildStrips();
         midiKeyboardDock.syncFromEdit();
     };
@@ -610,7 +612,7 @@ MainComponent::MainComponent()
         waveformEditorComponent.syncFromEdit();
         midiKeyboardDock.syncFromEdit();
         syncTransportControlsFromEdit();
-        refreshDirtyFromSavedState();
+        session->refreshDirtyFromSavedState();
     };
 
     redoButton.onClick = [this]
@@ -634,7 +636,7 @@ MainComponent::MainComponent()
         waveformEditorComponent.syncFromEdit();
         midiKeyboardDock.syncFromEdit();
         syncTransportControlsFromEdit();
-        refreshDirtyFromSavedState();
+        session->refreshDirtyFromSavedState();
     };
 
     playButton.onClick = [this]
@@ -1293,11 +1295,7 @@ MainComponent::MainComponent()
     startTimerHz (30);
     updateWindowTitle();
 
-    // T-02: the autosave clock starts now (not at epoch — an uninitialised
-    // lastAutosaveAt would fire an autosave on the first timer tick), and a
-    // recovery from a previous run is offered once the UI exists.
-    lastAutosaveAt = juce::Time::getCurrentTime();
-    maybeOfferAutosaveRecovery();
+    session->maybeOfferAutosaveRecovery();
 }
 
 void MainComponent::setWorkspaceMode (WorkspaceMode mode)
@@ -2129,7 +2127,7 @@ MainComponent::~MainComponent()
 
         edit->getTransport().stop (false, false);
         te::PluginWindowState::hideAllWindowsTemporarily (*edit);
-        detachStateListener (*edit);
+        session->detachFromEdit (*edit);
         edit->filePathResolver = nullptr;
         edit.reset();
     }
@@ -2142,118 +2140,6 @@ MainComponent::~MainComponent()
 //==============================================================================
 // Dirty-state tracking
 //==============================================================================
-bool MainComponent::isTransientEditSubtree (juce::ValueTree tree)
-{
-    while (tree.isValid())
-    {
-        const auto type = tree.getType();
-
-        if (type == juce::Identifier ("TRANSPORT") || type == juce::Identifier ("VIEWSTATE"))
-            return true;
-
-        tree = tree.getParent();
-    }
-
-    return false;
-}
-
-void MainComponent::valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasChanged,
-                                             const juce::Identifier&)
-{
-    // Transport/view-state churn (playhead, zoom, selection) is not a content edit.
-    if (! suppressDirtyTracking && ! isTransientEditSubtree (treeWhosePropertyHasChanged))
-        markSessionDirty();
-}
-
-void MainComponent::valueTreeChildAdded (juce::ValueTree& parentTree, juce::ValueTree&)
-{
-    if (! suppressDirtyTracking && ! isTransientEditSubtree (parentTree))
-        markSessionDirty();
-}
-
-void MainComponent::valueTreeChildRemoved (juce::ValueTree& parentTree, juce::ValueTree&, int)
-{
-    if (! suppressDirtyTracking && ! isTransientEditSubtree (parentTree))
-        markSessionDirty();
-}
-
-void MainComponent::valueTreeChildOrderChanged (juce::ValueTree& parentTree, int, int)
-{
-    if (! suppressDirtyTracking && ! isTransientEditSubtree (parentTree))
-        markSessionDirty();
-}
-
-void MainComponent::valueTreeParentChanged (juce::ValueTree& treeWhoseParentHasChanged)
-{
-    if (! suppressDirtyTracking && ! isTransientEditSubtree (treeWhoseParentHasChanged))
-        markSessionDirty();
-}
-
-void MainComponent::valueTreeRedirected (juce::ValueTree& treeWhichHasBeenChanged)
-{
-    if (! suppressDirtyTracking && ! isTransientEditSubtree (treeWhichHasBeenChanged))
-        markSessionDirty();
-}
-
-void MainComponent::markSessionDirty()
-{
-    if (suppressDirtyTracking || sessionDirty)
-        return;
-
-    sessionDirty = true;
-    updateWindowTitle();
-}
-
-void MainComponent::snapshotSavedState()
-{
-    savedEditState = (edit != nullptr) ? getContentState (edit->state) : juce::ValueTree();
-}
-
-void MainComponent::refreshDirtyFromSavedState()
-{
-    if (suppressDirtyTracking || edit == nullptr)
-        return;
-
-    // Undo/redo can return the Edit to exactly its saved content; compare
-    // against the snapshot instead of unconditionally flagging dirty.
-    // Note: this JUCE's isEquivalentTo is order-sensitive, which is safe here
-    // — the note list re-sorts by start beat in memory only, the ValueTree
-    // children stay in insertion order, and undo restores a removed child at
-    // its recorded index.
-    const bool clean = savedEditState.isValid()
-                       && getContentState (edit->state).isEquivalentTo (savedEditState);
-
-    if (sessionDirty == ! clean)
-        return;
-
-    sessionDirty = ! clean;
-    updateWindowTitle();
-}
-
-// The saved-state comparison covers content only: TRANSPORT (playhead) and
-// VIEWSTATE (selection/zoom) churn constantly at runtime and must never make
-// an otherwise-untouched session look dirty.
-juce::ValueTree MainComponent::getContentState (const juce::ValueTree& state)
-{
-    auto copy = state.createCopy();
-
-    for (auto type : { juce::Identifier ("TRANSPORT"), juce::Identifier ("VIEWSTATE") })
-        if (auto child = copy.getChildWithName (type); child.isValid())
-            copy.removeChild (child, nullptr);
-
-    return copy;
-}
-
-void MainComponent::attachStateListener (te::Edit& editToWatch)
-{
-    editToWatch.state.addListener (this);
-}
-
-void MainComponent::detachStateListener (te::Edit& editToUnwatch)
-{
-    editToUnwatch.state.removeListener (this);
-}
-
 //==============================================================================
 // Paths & plugin cache
 //==============================================================================
@@ -2296,6 +2182,11 @@ bool MainComponent::isVst3ScanRunning() const
     return scanController != nullptr && scanController->isRunning();
 }
 
+bool MainComponent::hasUnsavedChanges() const noexcept
+{
+    return session != nullptr && session->hasUnsavedChanges();
+}
+
 bool MainComponent::isScanAbortRequested() const noexcept
 {
     return scanController != nullptr && scanController->isAbortRequested();
@@ -2324,7 +2215,7 @@ void MainComponent::installEditFilePathResolver (te::Edit& targetEdit)
 
         if (safeThis != nullptr)
         {
-            const auto editDir = safeThis->currentEditFile.getParentDirectory();
+            const auto editDir = safeThis->session->getCurrentFile().getParentDirectory();
 
             if (editDir.isDirectory())
             {
@@ -2334,7 +2225,7 @@ void MainComponent::installEditFilePathResolver (te::Edit& targetEdit)
                     return relativeToEdit;
             }
 
-            const auto takesDir = WaveformEditorComponent::getDefaultTakesDirectory (safeThis->currentEditFile);
+            const auto takesDir = WaveformEditorComponent::getDefaultTakesDirectory (safeThis->session->getCurrentFile());
             const auto relativeToTakes = takesDir.getChildFile (path);
 
             if (relativeToTakes.existsAsFile())
@@ -2439,7 +2330,7 @@ void MainComponent::guardUnsavedChanges (std::function<void (bool)> onProceed)
                 // Discarding throws the unsaved work away — its autosave
                 // goes with it, or the next launch would offer to restore
                 // work the user explicitly discarded.
-                safeThis->deleteAutosaveFor (safeThis->currentEditFile);
+                safeThis->session->deleteAutosaveFor (safeThis->session->getCurrentFile());
                 onProceed (true);
             }
             // 0 == Cancel: abort the pending action.
@@ -2466,16 +2357,16 @@ void MainComponent::createNewSession (const juce::File& targetFile, bool seedDef
 
         edit->getTransport().stop (false, false);
         te::PluginWindowState::hideAllWindowsTemporarily (*edit);
-        detachStateListener (*edit);
+        session->detachFromEdit (*edit);
         edit->filePathResolver = nullptr;
         edit.reset();
     }
 
-    currentEditFile = targetFile;
-    sessionUntitled = untitled;
+    session->setCurrentFile (targetFile, session->isUntitled());
+    session->setUntitled (untitled);
 
     // Non-destructive: never delete targetFile here.
-    edit = te::createEmptyEdit (engine, currentEditFile);
+    edit = te::createEmptyEdit (engine, session->getCurrentFile());
     edit->ensureNumberOfAudioTracks (4);
     edit->tempoSequence.getTempo (0)->setBpm (124.0);
 
@@ -2510,15 +2401,14 @@ void MainComponent::createNewSession (const juce::File& targetFile, bool seedDef
         }
     }
 
-    suppressDirtyTracking = true;
-    attachStateListener (*edit);
+    session->setSuppressDirtyTracking (true);
+    session->attachToEdit (*edit);
     attachEdit (*edit);
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
-    sessionDirty = false;
-    hasAutosaveEpoch = false; // spec 06 (c): the epoch belongs to this Edit
-    snapshotSavedState();
-    suppressDirtyTracking = false;
+    session->resetForNewEdit();
+    session->snapshotSavedState();
+    session->setSuppressDirtyTracking (false);
 
     updateWindowTitle();
 }
@@ -2584,24 +2474,23 @@ bool MainComponent::loadSessionFromFileSafely (const juce::File& fileToLoad, juc
 
         edit->getTransport().stop (false, false);
         te::PluginWindowState::hideAllWindowsTemporarily (*edit);
-        detachStateListener (*edit);
+        session->detachFromEdit (*edit);
         edit->filePathResolver = nullptr;
         edit.reset();
     }
 
     edit = std::move (candidateEdit);
-    currentEditFile = fileToLoad;
-    sessionUntitled = false;
+    session->setCurrentFile (fileToLoad, session->isUntitled());
+    session->setUntitled (false);
 
-    suppressDirtyTracking = true;
-    attachStateListener (*edit);
+    session->setSuppressDirtyTracking (true);
+    session->attachToEdit (*edit);
     attachEdit (*edit);
     edit->getUndoManager().clearUndoHistory();
     edit->resetChangedStatus();
-    sessionDirty = false;
-    hasAutosaveEpoch = false; // spec 06 (c): the epoch belongs to this Edit
-    snapshotSavedState();
-    suppressDirtyTracking = false;
+    session->resetForNewEdit();
+    session->snapshotSavedState();
+    session->setSuppressDirtyTracking (false);
 
     updateWindowTitle();
     return true;
@@ -2616,20 +2505,20 @@ void MainComponent::saveSession (std::function<void (bool)> completion)
         return;
     }
 
-    if (sessionUntitled)
+    if (session->isUntitled())
     {
         saveSessionAsDialog (completion);
         return;
     }
 
-    if (currentEditFile == juce::File())
-        currentEditFile = getDefaultProjectFile();
+    if (session->getCurrentFile() == juce::File())
+        session->setCurrentFile (getDefaultProjectFile(), session->isUntitled());
 
-    currentEditFile.getParentDirectory().createDirectory();
+    session->getCurrentFile().getParentDirectory().createDirectory();
 
     // Suppress first: flushState() stamps appVersion/modifiedBy properties,
     // which would otherwise trip the listener and flip dirty momentarily.
-    suppressDirtyTracking = true;
+    session->setSuppressDirtyTracking (true);
     edit->flushState();
 
     // Atomic save (recon6 T-11): the XML is written to a `.tmp` sibling and
@@ -2641,38 +2530,38 @@ void MainComponent::saveSession (std::function<void (bool)> completion)
     bool saved = false;
     if (auto xml = edit->state.createXml())
     {
-        const auto tmpFile = tcs::tempSiblingFor (currentEditFile);
-        const auto bakFile = currentEditFile.withFileExtension (".bak");
+        const auto tmpFile = tcs::tempSiblingFor (session->getCurrentFile());
+        const auto bakFile = session->getCurrentFile().withFileExtension (".bak");
         tmpFile.deleteFile(); // stale .tmp from a crashed save is ours to remove
 
         if (xml->writeTo (tmpFile))
         {
-            if (currentEditFile.existsAsFile())
-                currentEditFile.copyFileTo (bakFile);
+            if (session->getCurrentFile().existsAsFile())
+                session->getCurrentFile().copyFileTo (bakFile);
 
-            saved = tcs::atomicReplaceFile (tmpFile, currentEditFile);
+            saved = tcs::atomicReplaceFile (tmpFile, session->getCurrentFile());
             if (! saved)
                 tmpFile.deleteFile();
         }
     }
 
-    suppressDirtyTracking = false;
+    session->setSuppressDirtyTracking (false);
 
     if (saved)
     {
         edit->resetChangedStatus();
-        sessionDirty = false;
-        snapshotSavedState();
+        session->clearDirty();
+        session->snapshotSavedState();
 
         // T-02: a real save supersedes any autosave of this session.
-        deleteAutosaveFor (currentEditFile);
+        session->deleteAutosaveFor (session->getCurrentFile());
 
-        statusLabel.setText ("Saved: " + currentEditFile.getFileName(), juce::dontSendNotification);
+        statusLabel.setText ("Saved: " + session->getCurrentFile().getFileName(), juce::dontSendNotification);
         updateWindowTitle();
     }
     else
     {
-        statusLabel.setText ("Save failed: " + currentEditFile.getFullPathName(), juce::dontSendNotification);
+        statusLabel.setText ("Save failed: " + session->getCurrentFile().getFullPathName(), juce::dontSendNotification);
     }
 
     if (completion != nullptr)
@@ -2688,8 +2577,8 @@ void MainComponent::saveSessionAsDialog (std::function<void (bool)> completion)
         return;
     }
 
-    const auto suggested = currentEditFile.existsAsFile()
-                               ? currentEditFile
+    const auto suggested = session->getCurrentFile().existsAsFile()
+                               ? session->getCurrentFile()
                                : getProjectsDir().getChildFile ("untitled.tracktionedit");
 
     activeFileChooser = std::make_unique<juce::FileChooser> (
@@ -2721,8 +2610,7 @@ void MainComponent::saveSessionAsDialog (std::function<void (bool)> completion)
             if (! target.hasFileExtension (".tracktionedit"))
                 target = target.withFileExtension (".tracktionedit");
 
-            safeThis->currentEditFile = target;
-            safeThis->sessionUntitled = false;
+            safeThis->session->setCurrentFile (target, false);
             if (safeThis->edit != nullptr)
                 safeThis->installEditFilePathResolver (*safeThis->edit);
             safeThis->saveSession (completion);
@@ -2732,199 +2620,6 @@ void MainComponent::saveSessionAsDialog (std::function<void (bool)> completion)
 //==============================================================================
 // T-02: periodic autosave + crash recovery
 //==============================================================================
-juce::File MainComponent::getAutosaveFileFor (const juce::File& sessionFile) const
-{
-    // The parent-path hash keeps two same-named sessions in different
-    // folders from sharing (and silently overwriting) one recovery file.
-    const auto tag = sessionFile.getFileNameWithoutExtension() + "_"
-                     + juce::String::toHexString (sessionFile.getParentDirectory().getFullPathName().hashCode());
-    return getProjectsDir().getChildFile (".autosave")
-        .getChildFile (tag + ".recovery.tracktionedit");
-}
-
-juce::File MainComponent::getAutosaveSidecarFor (const juce::File& sessionFile) const
-{
-    const auto tag = sessionFile.getFileNameWithoutExtension() + "_"
-                     + juce::String::toHexString (sessionFile.getParentDirectory().getFullPathName().hashCode());
-    return getProjectsDir().getChildFile (".autosave")
-        .getChildFile (tag + ".recovery.txt");
-}
-
-void MainComponent::writeAutosave()
-{
-    if (edit == nullptr || currentEditFile == juce::File())
-        return;
-
-    const auto recoveryFile = getAutosaveFileFor (currentEditFile);
-    recoveryFile.getParentDirectory().createDirectory();
-
-    // Same snapshot as saveSession (flushState stamps version metadata),
-    // but a recovery copy only: dirty state, the saved snapshot and the
-    // status line are all untouched, and a failed write is silent — the
-    // next interval retries and the real session file is never at risk.
-    // Spec 06, criterion 2: the recovery write is atomic — the XML goes
-    // to a `.tmp` sibling (tcs::tempSiblingFor) and is renamed into place
-    // (tcs::atomicReplaceFile), so a crash mid-write leaves either the old
-    // recovery or the new one, never a half-file. Only the temp-sibling +
-    // atomic-replace primitives are reused here, NOT the guard's
-    // audio-extension validators: the recovery file is .tracktionedit.
-    // This does not touch T-11, which owns atomic saves for the REAL
-    // session file; making the recovery write atomic is a separate path.
-    // On failure only the `.tmp` is deleted, never the destination, so a
-    // failed write leaves the previous good recovery intact.
-    suppressDirtyTracking = true;
-    edit->flushState();
-
-    bool written = false;
-    const auto tmpFile = tcs::tempSiblingFor (recoveryFile);
-    tmpFile.deleteFile(); // stale .tmp from a crashed write is ours to remove
-    if (auto xml = edit->state.createXml())
-        written = xml->writeTo (tmpFile);
-
-    suppressDirtyTracking = false;
-
-    if (written && tcs::atomicReplaceFile (tmpFile, recoveryFile))
-    {
-        // One-line sidecar: the session file this recovery was taken from.
-        getAutosaveSidecarFor (currentEditFile).replaceWithText (currentEditFile.getFullPathName());
-        // Spec 06 (c): remember the edit epoch at this write, so the
-        // timer can skip the next interval when nothing changed since.
-        lastAutosaveEpoch = MixdownExporter::captureEditEpoch (*edit);
-        hasAutosaveEpoch = true;
-    }
-    else
-    {
-        tmpFile.deleteFile();
-    }
-}
-
-void MainComponent::deleteAutosaveFor (const juce::File& sessionFile)
-{
-    if (sessionFile == juce::File())
-        return;
-
-    getAutosaveFileFor (sessionFile).deleteFile();
-    getAutosaveSidecarFor (sessionFile).deleteFile();
-}
-
-void MainComponent::maybeOfferAutosaveRecovery()
-{
-    if (headlessSmokeTest)
-        return;
-
-    const auto recoveryDir = getProjectsDir().getChildFile (".autosave");
-    if (! recoveryDir.isDirectory())
-        return;
-
-    // Offer the newest recovery only; an older one for another project
-    // stays on disk for a later launch.
-    juce::File newestRecovery;
-    juce::Time newestTime;
-    for (const auto& candidate : recoveryDir.findChildFiles (juce::File::findFiles, false, "*.recovery.tracktionedit"))
-    {
-        const auto modified = candidate.getLastModificationTime();
-        if (newestRecovery == juce::File() || modified > newestTime)
-        {
-            newestRecovery = candidate;
-            newestTime = modified;
-        }
-    }
-
-    if (newestRecovery == juce::File())
-        return;
-
-    // The sidecar names the session this recovery was taken from. A
-    // recovery without one is unattributable — it could belong to any
-    // same-named session — so it is skipped rather than risk restoring the
-    // wrong project. (writeAutosave always writes the sidecar alongside.)
-    // NOTE: the recovery file is <tag>.recovery.tracktionedit, so the sidecar
-    // is <tag>.recovery.txt — strip the ".recovery" segment too, not just
-    // the last extension (getFileNameWithoutExtension() alone would give
-    // "<tag>.recovery.recovery.txt", which never exists).
-    const auto sidecar = newestRecovery.getSiblingFile (
-        newestRecovery.getFileNameWithoutExtension().upToLastOccurrenceOf (".recovery", false, false)
-        + ".recovery.txt");
-    if (! sidecar.existsAsFile())
-        return;
-
-    const auto recorded = sidecar.loadFileAsString().trim();
-    if (recorded.isEmpty())
-        return;
-
-    const juce::File sessionFile (recorded);
-
-    // A recovery older than its session file is superseded: the session was
-    // saved after the autosave was taken, so it already contains everything
-    // the recovery has. Drop it silently instead of offering a stale restore.
-    if (sessionFile.existsAsFile() && sessionFile.getLastModificationTime() >= newestTime)
-    {
-        newestRecovery.deleteFile();
-        sidecar.deleteFile();
-        return;
-    }
-
-    juce::Component::SafePointer<MainComponent> safeThis (this);
-
-    auto options = juce::MessageBoxOptions()
-                       .withIconType (juce::MessageBoxIconType::QuestionIcon)
-                       .withTitle ("Recover Autosave?")
-                       .withMessage ("An autosave of \"" + sessionFile.getFileName()
-                                     + "\" from " + newestTime.toString (true, true)
-                                     + " is newer than the last save. Restore it?")
-                       .withButton (juce::MessageBoxButtonOptions ("Restore", 1).withPreferredAction())
-                       .withButton (juce::MessageBoxButtonOptions ("Discard", 2)
-                                        .withRole (juce::MessageBoxButtonRole::destroy))
-                       .withAssociatedComponent (this);
-
-    alertBox = juce::AlertWindow::showScopedAsync (options,
-        [safeThis, newestRecovery, sessionFile] (int result)
-        {
-            if (safeThis == nullptr)
-                return;
-
-            if (result == 2)  // Discard
-            {
-                newestRecovery.deleteFile();
-                safeThis->deleteAutosaveFor (sessionFile);
-                return;
-            }
-
-            if (result != 1)  // dismissed: keep the recovery for next launch
-                return;
-
-            // The startup session is freshly loaded and clean, but the user
-            // may have started editing before answering — route through the
-            // same guard as every other session switch.
-            safeThis->guardUnsavedChanges ([safeThis, newestRecovery, sessionFile] (bool proceed)
-            {
-                if (safeThis == nullptr || ! proceed)
-                    return;
-
-                juce::String error;
-                if (! safeThis->loadSessionFromFileSafely (newestRecovery, &error))
-                {
-                    safeThis->statusLabel.setText (error, juce::dontSendNotification);
-                    return;
-                }
-
-                // The recovery is the session's content, not its file: keep
-                // saving to the real session file. The saved snapshot is
-                // invalidated (not re-pointed at the recovery) so undo/redo
-                // can never mistake restored content for saved content —
-                // refreshDirtyFromSavedState() treats an invalid snapshot
-                // as dirty, which is exactly right until the next save.
-                safeThis->currentEditFile = sessionFile;
-                safeThis->sessionUntitled = false;
-                safeThis->installEditFilePathResolver (*safeThis->edit);
-                safeThis->savedEditState = juce::ValueTree();
-                safeThis->sessionDirty = true;
-                safeThis->updateWindowTitle();
-                safeThis->statusLabel.setText ("Recovered autosave: " + sessionFile.getFileName(),
-                                              juce::dontSendNotification);
-            });
-        });
-}
-
 void MainComponent::openSessionDialog()
 {
     activeFileChooser = std::make_unique<juce::FileChooser> (
@@ -2961,8 +2656,8 @@ void MainComponent::exportMixdownDialog()
     if (edit == nullptr)
         return;
 
-    const auto startDir = currentEditFile.getParentDirectory().isDirectory()
-                              ? currentEditFile.getParentDirectory()
+    const auto startDir = session->getCurrentFile().getParentDirectory().isDirectory()
+                              ? session->getCurrentFile().getParentDirectory()
                               : getProjectsDir();
 
     activeFileChooser = std::make_unique<juce::FileChooser> (
@@ -3005,7 +2700,7 @@ void MainComponent::exportMixdownDialog()
             // confinement here: the user chose this file in the dialog.
             // (The render itself also refuses `protectedFile`, below.)
             const auto safeTarget = tcs::resolveSafeExportPath (
-                target, safeThis->currentEditFile, {});
+                target, safeThis->session->getCurrentFile(), {});
             if (! safeTarget.ok)
             {
                 safeThis->statusLabel.setText ("Export refused: " + safeTarget.error,
@@ -3022,7 +2717,7 @@ void MainComponent::exportMixdownDialog()
 
             MixdownExporter::RenderOptions options;
             options.onProgress = progressWindow.makeProgressCallback();
-            options.protectedFile = safeThis->currentEditFile;
+            options.protectedFile = safeThis->session->getCurrentFile();
 
             const auto outcome = MixdownExporter::renderEditToFile (*safeThis->edit, target, range,
                                                                     format, 44100.0, options);
@@ -3050,10 +2745,10 @@ void MainComponent::updateWindowTitle()
 {
     if (auto* topWindow = findParentComponentOfClass<juce::DocumentWindow>())
     {
-        const auto suffix = currentEditFile.exists() ? (" — " + currentEditFile.getFileName())
+        const auto suffix = session->getCurrentFile().exists() ? (" — " + session->getCurrentFile().getFileName())
                                                      : juce::String();
 
-        topWindow->setName (JUCE_APPLICATION_NAME_STRING + suffix + (sessionDirty ? " •" : ""));
+        topWindow->setName (JUCE_APPLICATION_NAME_STRING + suffix + (session->hasUnsavedChanges() ? " •" : ""));
     }
 }
 
@@ -3113,31 +2808,13 @@ void MainComponent::timerCallback()
         arrangementView.repaint();
     }
 
-    // T-02: periodic autosave — best-effort crash recovery, never a save.
-    // Fires on the existing 30 Hz timer when the session is dirty and the
-    // interval has elapsed. Skipped while recording (never snapshot a live
-    // take) and in headless smoke-test runs. The dirty flag, the saved
-    // snapshot and the status line are untouched: only a manual save clears
-    // them, so an autosave can never masquerade as a save.
-    // Spec 06, criterion 5 — further safety gates. A blocked gate leaves
-    // lastAutosaveAt untouched, so the write fires on the next tick once
-    // the gate clears instead of waiting out another full interval:
-    // (a) a modal dialog is open (JUCE ModalComponentManager); (b) a
-    // mixdown/stem render is in progress (MixdownExporter flag — the
-    // render wait pumps the message loop, so the timer can fire
-    // mid-render); (c) nothing changed since the last autosave (edit
-    // epoch, undo-time only). NOT gated: mid-action — no clean
-    // UndoManager signal exists for "a user gesture is open" (see the
-    // PR body); the epoch gate is the closest available signal.
-    if (! headlessSmokeTest && edit != nullptr && sessionDirty
-        && ! recordingManager.isRecording()
-        && juce::Time::getCurrentTime() > lastAutosaveAt + juce::RelativeTime::seconds (autosaveIntervalSeconds)
-        && juce::ModalComponentManager::getInstance()->getNumModalComponents() == 0
-        && ! MixdownExporter::isRenderInProgress()
-        && (! hasAutosaveEpoch || MixdownExporter::captureEditEpoch (*edit).movedSince (lastAutosaveEpoch)))
+    // T-02: periodic autosave is owned by SessionController.
+    if (session != nullptr
+        && session->shouldAutosaveNow (recordingManager.isRecording(),
+                                       MixdownExporter::isRenderInProgress()))
     {
-        lastAutosaveAt = juce::Time::getCurrentTime();
-        writeAutosave();
+        session->noteAutosaveAttempt();
+        session->writeAutosave();
     }
 }
 

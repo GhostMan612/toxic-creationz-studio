@@ -175,6 +175,7 @@ set(TCS_OWN_CXX_SOURCES
     src/RpgSoundboardComponent.cpp
     src/RpgSoundboardPlugin.cpp
     src/ScriptPrompterComponent.cpp
+    src/SessionController.cpp
     src/SfxForgeEngine.cpp
     src/StepSequencerComponent.cpp
     src/StepVoiceRouter.cpp
@@ -449,6 +450,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/MidiKeyboardDock.cpp
         src/ScriptPrompterComponent.h
         src/ScriptPrompterComponent.cpp
+        src/SessionController.h
+        src/SessionController.cpp
         src/RecordingManager.h
         src/RecordingManager.cpp
         src/StudioLookAndFeel.h
