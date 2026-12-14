@@ -3,6 +3,7 @@
 #include "CommandPaletteComponent.h"
 #include "PluginScanController.h"
 #include "SessionController.h"
+#include "TransportController.h"
 #include "AudioToMidiTranscriber.h"
 #include "CoreIsolationCheck.h"
 #include "AdrCueGenerator.h"
@@ -2039,7 +2040,7 @@ int MainComponent::runHeadlessSmokeTest()
             // is palette-only and must not be visible.
             const std::vector<juce::Component*> row1Items {
                 &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
-                &app.loopToggleButton, &app.bpmSlider, &app.transportPosLabel,
+                &app.loopToggleButton, &app.transportController->getBpmSlider(), &app.transportController->getPositionLabel(),
                 &app.statusLabel, &app.fileButton, &app.commandButton
             };
 
@@ -6773,7 +6774,7 @@ int MainComponent::runHeadlessSmokeTest()
         // WP-01: only the eight persistent controls are laid out.
         const std::vector<juce::Component*> allHeaderItems {
             &app.rtzButton, &app.playButton, &app.stopButton, &app.recordButton,
-            &app.loopToggleButton, &app.bpmSlider, &app.transportPosLabel,
+            &app.loopToggleButton, &app.transportController->getBpmSlider(), &app.transportController->getPositionLabel(),
             &app.statusLabel, &app.fileButton, &app.commandButton,
             &app.workspaceMenuButton
         };

@@ -182,6 +182,7 @@ set(TCS_OWN_CXX_SOURCES
     src/StepVoiceRouter.cpp
     src/StudioMonitorService.cpp
     src/Tr808SequencerComponent.cpp
+    src/TransportController.cpp
     src/UiSoundService.cpp
     src/Voice808Engine.cpp
     src/WaveformEditorComponent.cpp
@@ -407,6 +408,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/Tr808SequencerState.h
         src/Tr808SequencerComponent.h
         src/Tr808SequencerComponent.cpp
+        src/TransportController.h
+        src/TransportController.cpp
         src/SidechainCompressorPlugin.h
         src/VocalChannelPlugin.h
         src/VocalPitchTunerPlugins.h

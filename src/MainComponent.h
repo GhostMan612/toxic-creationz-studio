@@ -48,6 +48,7 @@ class CommandPaletteComponent;
 class StudioMonitorService;
 class PluginScanController;
 class SessionController;
+class TransportController;
 
 class MainComponent : public juce::Component,
                       private juce::Timer
@@ -100,6 +101,7 @@ private:
     friend class PluginScanController;
     friend class SessionController;
     friend class LayoutController;
+    friend class TransportController;
 
     class WorkspaceSwipeListener;
 
@@ -127,8 +129,6 @@ private:
 
     void installEditFilePathResolver (te::Edit& targetEdit);
     void attachEdit (te::Edit& editToAttach);
-    void syncTransportControlsFromEdit();
-    void updateTransportPositionReadout();
 
     void createNewSession (const juce::File& targetFile, bool seedDefaultContent, bool untitled);
     bool loadSessionFromFileSafely (const juce::File& fileToLoad, juce::String* errorOut = nullptr);
@@ -222,13 +222,12 @@ private:
     WorkspaceMode workspaceMode = WorkspaceMode::studio;
     juce::TextButton audioSettingsButton { "Audio Settings" };
     juce::TextButton fullscreenButton    { "Fullscreen" };
-    juce::Slider bpmSlider;
-    juce::Label transportPosLabel      { {}, "Bar 1.1" };
     juce::Label statusLabel            { {}, "Ready" };
 
     // WO-039 layout & gesture state (strictly outside te::Edit / UndoManager).
     const bool headlessSmokeTest;
     std::unique_ptr<LayoutController> layoutController;
+    std::unique_ptr<TransportController> transportController;
 
     // Keep the pane minima and fixed dock heights even on small/scaled displays.
     // Overflow scrolls here instead of shrinking panes to unusable/zero heights.
