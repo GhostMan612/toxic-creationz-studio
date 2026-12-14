@@ -45,6 +45,7 @@ namespace te = tracktion::engine;
 class LanCompanionController;
 class CommandPaletteComponent;
 class StudioMonitorService;
+class PluginScanController;
 
 class MainComponent : public juce::Component,
                       private juce::Timer,
@@ -60,14 +61,14 @@ public:
 
     bool hasUnsavedChanges() const noexcept { return sessionDirty; }
     bool isVst3ScanRunning() const;
-    bool isScanAbortRequested() const noexcept { return scanAbortRequested.load(); }
+    bool isScanAbortRequested() const noexcept;
 
     // Smoke-test seams (A-07): the scan button's enabled state and the
     // current scan generation. The button is the user-visible half of the
     // scan lifecycle (it must re-enable when no scan is running); the
     // generation proves a superseding start actually bumped the guard.
     bool isScanButtonEnabled() const { return scanPluginsButton.isEnabled(); }
-    int getScanGeneration() const noexcept { return scanGeneration.load (std::memory_order_acquire); }
+    int getScanGeneration() const noexcept;
 
     // Headless regression harness, invoked by AI DAW.exe --smoke-test.
     static int runHeadlessSmokeTest();
@@ -125,7 +126,8 @@ public:
     void handleWorkspaceBarSwipe (int deltaX);
 
 private:
-    class Vst3ScanThread;
+    friend class PluginScanController;
+
     class SplitterBar;
     class WorkspaceSwipeListener;
 
@@ -168,20 +170,8 @@ private:
     juce::File getDefaultProjectFile() const;
     juce::File getPluginCacheFile() const;
 
-    // B-M1: the scan pedal file (JUCE dead-man's pedal, next to the plugin
-    // cache). PluginDirectoryScanner writes the file currently being
-    // scanned into it and removes it on success; a leftover entry means
-    // the app died mid-scan. adoptLeftoverScanPedal() moves any leftover
-    // entry into the engine list's blacklist (see MainComponent.cpp).
-    juce::File getPluginScanPedalFile() const;
-    void adoptLeftoverScanPedal();
-
-    void loadCachedPlugins();
-    void saveCachedPlugins();
-
-    void startVst3Scan();
-    void stopVst3Scan (int timeoutMs = 3000);
-    void reapRetiredScanThreads();
+    // B-M1 scan lifecycle (pedal file, cache, start/stop/reap) is owned by
+    // PluginScanController; see src/PluginScanController.h.
 
     void attachStateListener (te::Edit& edit);
     void detachStateListener (te::Edit& edit);
@@ -269,10 +259,7 @@ private:
     // line fires once per crossing, not every 30 Hz tick.
     bool cpuOver50Logged = false;
 
-    std::unique_ptr<Vst3ScanThread> scanThread;
-    std::vector<std::unique_ptr<Vst3ScanThread>> retiredScanThreads;
-    std::atomic<bool> scanAbortRequested { false };
-    std::atomic<int> scanGeneration { 0 };
+    std::unique_ptr<PluginScanController> scanController;
     std::unique_ptr<juce::FileChooser> activeFileChooser;
     juce::ScopedMessageBox alertBox;
 

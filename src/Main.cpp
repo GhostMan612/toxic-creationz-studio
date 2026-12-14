@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "LanCompanionController.h"
 #include "CommandPaletteComponent.h"
+#include "PluginScanController.h"
 #include "AudioToMidiTranscriber.h"
 #include "CoreIsolationCheck.h"
 #include "AdrCueGenerator.h"
@@ -209,10 +210,10 @@ int MainComponent::runHeadlessSmokeTest()
     // child-crash -> blacklist path is verified by CI's build plus a
     // manual Windows run; this block covers the adoption half.)
     {
-        const auto pedalFile = app.getPluginScanPedalFile();
+        const auto pedalFile = app.scanController->getPedalFile();
         const juce::String crasher = tempDir.getChildFile ("fake_crasher.vst3").getFullPathName();
         pedalFile.replaceWithText (crasher);
-        app.adoptLeftoverScanPedal();
+        app.scanController->adoptLeftoverPedal();
 
         if (! app.engine.getPluginManager().knownPluginList.getBlacklistedFiles().contains (crasher))
         {
@@ -7855,8 +7856,8 @@ int MainComponent::runHeadlessSmokeTest()
     }
 
     //--- WO-002 (3): cooperative VST3 scanner shutdown -------------------------
-    app.startVst3Scan();
-    app.stopVst3Scan (10000);
+    app.scanController->startScan();
+    app.scanController->stopScan (10000);
 
     if (app.isVst3ScanRunning())
     {
@@ -7864,7 +7865,7 @@ int MainComponent::runHeadlessSmokeTest()
         return 1;
     }
 
-    app.stopVst3Scan();  // idempotent no-op
+    app.scanController->stopScan();  // idempotent no-op
 
     if (app.isVst3ScanRunning())
     {
@@ -7879,8 +7880,8 @@ int MainComponent::runHeadlessSmokeTest()
     // (a) Cancel: start, stop immediately, button must re-enable.
     {
         const int genBeforeCancel = app.getScanGeneration();
-        app.startVst3Scan();
-        app.stopVst3Scan (10000);
+        app.scanController->startScan();
+        app.scanController->stopScan (10000);
 
         if (app.isVst3ScanRunning())
         {
@@ -7912,10 +7913,10 @@ int MainComponent::runHeadlessSmokeTest()
     // distinguish which generation published.
     {
         const int genBeforeSupersede = app.getScanGeneration();
-        app.startVst3Scan();
-        app.startVst3Scan();
-        app.stopVst3Scan (10000);
-        app.reapRetiredScanThreads();
+        app.scanController->startScan();
+        app.scanController->startScan();
+        app.scanController->stopScan (10000);
+        app.scanController->reapRetiredThreads();
 
         if (app.isVst3ScanRunning())
         {

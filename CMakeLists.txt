@@ -168,6 +168,7 @@ set(TCS_OWN_CXX_SOURCES
     src/PianoRollComponent.cpp
     src/PluginLinksComponent.cpp
     src/PluginPresetManager.cpp
+    src/PluginScanController.cpp
     src/RecordingManager.cpp
     src/RenderProgressWindow.cpp
     src/RiffLibrary.cpp
@@ -468,6 +469,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/HardwarePluginEditors.cpp
         src/PluginPresetManager.h
         src/PluginPresetManager.cpp
+        src/PluginScanController.h
+        src/PluginScanController.cpp
         src/AutomationManager.h
         src/AutomationManager.cpp
         src/AudioToMidiTranscriber.h
