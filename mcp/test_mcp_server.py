@@ -1517,10 +1517,12 @@ class McpWorkerTests(unittest.TestCase):
         a failed voice re-enrollment leaves the previous enrollment intact.
         """
         main = (_MCP_DIR.parent / "src" / "MainComponent.cpp").read_text(encoding="utf-8")
-        for marker in ("tempSiblingFor (currentEditFile)", 'withFileExtension (".bak")',
-                       "atomicReplaceFile (tmpFile, currentEditFile)", "copyFileTo (bakFile)"):
+        # WP-02: the session file is owned by SessionController; the atomic-save
+        # shape is unchanged, only the file accessor moved.
+        for marker in ("tempSiblingFor (session->getCurrentFile())", 'withFileExtension (".bak")',
+                       "atomicReplaceFile (tmpFile, session->getCurrentFile())", "copyFileTo (bakFile)"):
             self.assertIn(marker, main)
-        self.assertNotIn("xml->writeTo (currentEditFile)", main)
+        self.assertNotIn("xml->writeTo (session->getCurrentFile())", main)
 
         import voice_clone_worker as vc
 

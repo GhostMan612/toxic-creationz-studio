@@ -46,10 +46,10 @@ class LanCompanionController;
 class CommandPaletteComponent;
 class StudioMonitorService;
 class PluginScanController;
+class SessionController;
 
 class MainComponent : public juce::Component,
-                      private juce::Timer,
-                      private juce::ValueTree::Listener
+                      private juce::Timer
 {
 public:
     MainComponent();
@@ -59,7 +59,7 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress& key) override;
 
-    bool hasUnsavedChanges() const noexcept { return sessionDirty; }
+    bool hasUnsavedChanges() const noexcept;
     bool isVst3ScanRunning() const;
     bool isScanAbortRequested() const noexcept;
 
@@ -127,6 +127,7 @@ public:
 
 private:
     friend class PluginScanController;
+    friend class SessionController;
 
     class SplitterBar;
     class WorkspaceSwipeListener;
@@ -148,19 +149,6 @@ private:
     tcs::ui::CommandRegistry commandRegistry;
     std::unique_ptr<CommandPaletteComponent> commandPalette;
 
-    // juce::ValueTree::Listener
-    void valueTreePropertyChanged (juce::ValueTree& treeWhosePropertyHasChanged,
-                                   const juce::Identifier& property) override;
-    void valueTreeChildAdded (juce::ValueTree& parentTree,
-                              juce::ValueTree& childWhichHasBeenAdded) override;
-    void valueTreeChildRemoved (juce::ValueTree& parentTree,
-                                juce::ValueTree& childWhichHasBeenRemoved,
-                                int indexFromWhichChildWasRemoved) override;
-    void valueTreeChildOrderChanged (juce::ValueTree& parentTreeWhoseChildrenHaveMoved,
-                                     int oldIndex, int newIndex) override;
-    void valueTreeParentChanged (juce::ValueTree& treeWhoseParentHasChanged) override;
-    void valueTreeRedirected (juce::ValueTree& treeWhichHasBeenChanged) override;
-
     void timerCallback() override;
     void loadWorkspaceMode();
     void saveWorkspaceMode() const;
@@ -173,18 +161,10 @@ private:
     // B-M1 scan lifecycle (pedal file, cache, start/stop/reap) is owned by
     // PluginScanController; see src/PluginScanController.h.
 
-    void attachStateListener (te::Edit& edit);
-    void detachStateListener (te::Edit& edit);
-    void markSessionDirty();
-    void snapshotSavedState();
-    void refreshDirtyFromSavedState();
-    static juce::ValueTree getContentState (const juce::ValueTree& state);
-
     void installEditFilePathResolver (te::Edit& targetEdit);
     void attachEdit (te::Edit& editToAttach);
     void syncTransportControlsFromEdit();
     void updateTransportPositionReadout();
-    static bool isTransientEditSubtree (juce::ValueTree tree);
 
     void createNewSession (const juce::File& targetFile, bool seedDefaultContent, bool untitled);
     bool loadSessionFromFileSafely (const juce::File& fileToLoad, juce::String* errorOut = nullptr);
@@ -194,20 +174,7 @@ private:
     void exportMixdownDialog();
     void updateWindowTitle();
 
-    // T-02: periodic autosave + crash recovery. A recovery file lives in
-    // Projects/.autosave/<stem>_<parent-hash>.recovery.tracktionedit with a
-    // one-line sidecar (<stem>_<parent-hash>.recovery.txt) holding the
-    // session file it was taken from, so a recovery can be offered for any
-    // project, not just the startup one, and same-named sessions in
-    // different folders never share one recovery file. Autosave interval is
-    // 60 s — Glenn's call whether that should stay 60 s or become 5 min
-    // (see autosaveIntervalSeconds).
-    static constexpr int autosaveIntervalSeconds = 60;
-    juce::File getAutosaveFileFor (const juce::File& sessionFile) const;
-    juce::File getAutosaveSidecarFor (const juce::File& sessionFile) const;
-    void writeAutosave();
-    void deleteAutosaveFor (const juce::File& sessionFile);
-    void maybeOfferAutosaveRecovery();
+    // T-02 autosave/recovery lives in SessionController (see SessionController.h).
 
     StudioLookAndFeel studioLookAndFeel;
     // B-M1: the EngineBehaviour override (canScanPluginsOutOfProcess ->
@@ -236,30 +203,12 @@ private:
     // WP-02: the monitor callback lives in its own service.
     std::unique_ptr<StudioMonitorService> monitorService;
 
-    juce::File currentEditFile;
-    bool sessionUntitled = false;
-    bool sessionDirty = false;
-    bool suppressDirtyTracking = false;
-    juce::ValueTree savedEditState;
-    juce::Time lastAutosaveAt;  // T-02: last periodic-autosave attempt.
-
-    // Spec 06 (c): undo-time epoch captured at the last successful
-    // autosave write. sessionDirty means "dirty since the last SAVE", so
-    // without this the timer rewrote an identical recovery every
-    // interval; the epoch lets the timer skip when nothing changed since
-    // the last autosave. Undo-time-only via
-    // MixdownExporter::EditEpoch::movedSince (round-5 rule) — a bare
-    // transaction-begin that flips the action count without moving undo
-    // time is not an edit. Reset on every session switch: the epoch
-    // belongs to one Edit.
-    MixdownExporter::EditEpoch lastAutosaveEpoch;
-    bool hasAutosaveEpoch = false; // false until the first autosave of this session
-
     // P-07: edge latch for the >50% CPU log line in timerCallback — the
     // line fires once per crossing, not every 30 Hz tick.
     bool cpuOver50Logged = false;
 
     std::unique_ptr<PluginScanController> scanController;
+    std::unique_ptr<SessionController> session;
     std::unique_ptr<juce::FileChooser> activeFileChooser;
     juce::ScopedMessageBox alertBox;
 

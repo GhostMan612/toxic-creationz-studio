@@ -2,6 +2,7 @@
 #include "LanCompanionController.h"
 #include "CommandPaletteComponent.h"
 #include "PluginScanController.h"
+#include "SessionController.h"
 #include "AudioToMidiTranscriber.h"
 #include "CoreIsolationCheck.h"
 #include "AdrCueGenerator.h"
@@ -355,7 +356,7 @@ int MainComponent::runHeadlessSmokeTest()
         um.undo();
 
         // The round-trip returns the Edit to its saved content.
-        app.refreshDirtyFromSavedState();
+        app.session->refreshDirtyFromSavedState();
 
         if (app.hasUnsavedChanges())
         {
@@ -388,7 +389,7 @@ int MainComponent::runHeadlessSmokeTest()
 
         // ...and undoing that edit must return to clean (undo-to-saved).
         um.undo();
-        app.refreshDirtyFromSavedState();
+        app.session->refreshDirtyFromSavedState();
 
         if (app.hasUnsavedChanges())
         {
@@ -541,11 +542,11 @@ int MainComponent::runHeadlessSmokeTest()
 
         const auto mixerTestFile = mixerDir.getChildFile ("MixerRoundTrip.tracktionedit");
 
-        const auto prevEditFile = app.currentEditFile;
-        const bool prevUntitled = app.sessionUntitled;
+        const auto prevEditFile = app.session->getCurrentFile();
+        const bool prevUntitled = app.session->isUntitled();
 
-        app.currentEditFile = mixerTestFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (mixerTestFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! app.loadSessionFromFileSafely (mixerTestFile))
@@ -591,8 +592,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         // Restore the app's file pointer: the round-trip file is deleted below.
-        app.currentEditFile = prevEditFile;
-        app.sessionUntitled = prevUntitled;
+        app.session->setCurrentFile (prevEditFile, app.session->isUntitled());
+        app.session->setUntitled (prevUntitled);
 
         mixerDir.deleteRecursively();
     }
@@ -645,8 +646,8 @@ int MainComponent::runHeadlessSmokeTest()
 
         const auto rackTestFile = rackDir.getChildFile ("RackRoundTrip.tracktionedit");
 
-        app.currentEditFile = rackTestFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (rackTestFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         //--- Regression (Muse finding 1): syncFromEdit() must be read-only ---
@@ -907,8 +908,8 @@ int MainComponent::runHeadlessSmokeTest()
 
         const auto bgmSessionFile = riffTempDir.getChildFile ("BgmRoundTrip.tracktionedit");
 
-        app.currentEditFile = bgmSessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (bgmSessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! app.loadSessionFromFileSafely (bgmSessionFile))
@@ -1120,8 +1121,8 @@ int MainComponent::runHeadlessSmokeTest()
 
         const auto ipcSessionFile = ipcTempDir.getChildFile ("IpcRoundTrip.tracktionedit");
 
-        app.currentEditFile = ipcSessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (ipcSessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! ipcSessionFile.existsAsFile() || ! app.loadSessionFromFileSafely (ipcSessionFile))
@@ -1325,8 +1326,8 @@ int MainComponent::runHeadlessSmokeTest()
         // Release the clip smart pointer before the reload destroys its Edit.
         insertedClip = nullptr;
 
-        app.currentEditFile = waveSessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (waveSessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! waveSessionFile.existsAsFile() || ! app.loadSessionFromFileSafely (waveSessionFile))
@@ -1421,8 +1422,8 @@ int MainComponent::runHeadlessSmokeTest()
                 wc->state.setProperty (te::IDs::source, "Audio/RelativeStem.wav", nullptr);
         }
 
-        app.currentEditFile = relSessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (relSessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! app.loadSessionFromFileSafely (relSessionFile))
@@ -2078,8 +2079,8 @@ int MainComponent::runHeadlessSmokeTest()
         wo010TempDir.createDirectory();
         const auto wo010SessionFile = wo010TempDir.getChildFile ("ClickLoopRoundTrip.tracktionedit");
 
-        app.currentEditFile = wo010SessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (wo010SessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! app.loadSessionFromFileSafely (wo010SessionFile)
@@ -2284,8 +2285,8 @@ int MainComponent::runHeadlessSmokeTest()
 
         // 3. Save/load round-trip persistence for both EQ & CvUtilityPlugin + read-only meter polling
         const auto wo011SessionFile = wo011TempDir.getChildFile ("EqCvRoundTrip.tracktionedit");
-        app.currentEditFile = wo011SessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (wo011SessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! app.loadSessionFromFileSafely (wo011SessionFile))
@@ -2628,8 +2629,8 @@ int MainComponent::runHeadlessSmokeTest()
 
         // 5. Save/reload persistence check for armed state, count-in, and committed audio take
         const auto recSessionFile = recTempDir.getChildFile ("RecordingRoundTrip.tracktionedit");
-        app.currentEditFile = recSessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (recSessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! app.loadSessionFromFileSafely (recSessionFile))
@@ -2767,8 +2768,8 @@ int MainComponent::runHeadlessSmokeTest()
         wo013TempDir.createDirectory();
         const auto wo013SessionFile = wo013TempDir.getChildFile ("AutoFxRoundTrip.tracktionedit");
 
-        app.currentEditFile = wo013SessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (wo013SessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! app.loadSessionFromFileSafely (wo013SessionFile))
@@ -2949,8 +2950,8 @@ int MainComponent::runHeadlessSmokeTest()
 
         // 5. Verify transcribed MidiClip persists across save/load round-trip
         const auto wo014SessionFile = wo014TempDir.getChildFile ("TranscribeRoundTrip.tracktionedit");
-        app.currentEditFile = wo014SessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (wo014SessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         if (! app.loadSessionFromFileSafely (wo014SessionFile))
@@ -3659,8 +3660,8 @@ int MainComponent::runHeadlessSmokeTest()
                 }
             }
 
-            app.currentEditFile = targetFile;
-            app.sessionUntitled = false;
+            app.session->setCurrentFile (targetFile, app.session->isUntitled());
+            app.session->setUntitled (false);
             app.saveSession();
 
             if (! targetFile.existsAsFile())
@@ -3829,8 +3830,8 @@ int MainComponent::runHeadlessSmokeTest()
             return 1;
         }
 
-        app.currentEditFile = wo018File;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (wo018File, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         juce::String loadError;
@@ -4065,8 +4066,8 @@ int MainComponent::runHeadlessSmokeTest()
             }
             compReader.reset();
 
-            app.currentEditFile = wo019File;
-            app.sessionUntitled = false;
+            app.session->setCurrentFile (wo019File, app.session->isUntitled());
+            app.session->setUntitled (false);
             app.saveSession();
             juce::String wo019LoadError;
             if (! app.loadSessionFromFileSafely (wo019File, &wo019LoadError))
@@ -4455,8 +4456,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto voSession = voDir.getChildFile ("wo021_vo.tracktionedit");
-        app.currentEditFile = voSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (voSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! app.loadSessionFromFileSafely (voSession))
         {
@@ -4612,8 +4613,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto voSession = voDir.getChildFile ("wo022_booth.tracktionedit");
-        app.currentEditFile = voSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (voSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! app.loadSessionFromFileSafely (voSession))
         {
@@ -4916,7 +4917,7 @@ int MainComponent::runHeadlessSmokeTest()
         // tcs_wo021_smoke). Nest the pack under the current project dir,
         // an allowed root; the guard is unchanged. Same class of fix as
         // WO-023 (round 3), which dropped its caller-chosen temp dir.
-        const auto packDir = app.currentEditFile.getParentDirectory().getChildFile ("tcs_wo024_smoke");
+        const auto packDir = app.session->getCurrentFile().getParentDirectory().getChildFile ("tcs_wo024_smoke");
         packDir.deleteRecursively();
         packDir.createDirectory();
         app.edit->ensureNumberOfAudioTracks (3);
@@ -5162,8 +5163,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto theorySessionFile = tempDir.getChildFile ("aidaw_wo024b_theory.tracktionedit");
-        app.currentEditFile = theorySessionFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (theorySessionFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! theorySessionFile.existsAsFile() || ! app.loadSessionFromFileSafely (theorySessionFile))
         {
@@ -5297,8 +5298,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto rpgSession = tempDir.getChildFile ("aidaw_wo025_rpg.tracktionedit");
-        app.currentEditFile = rpgSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (rpgSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! app.loadSessionFromFileSafely (rpgSession))
         {
@@ -5422,8 +5423,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto rpg26Session = tempDir.getChildFile ("aidaw_wo026_rpg.tracktionedit");
-        app.currentEditFile = rpg26Session;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (rpg26Session, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! app.loadSessionFromFileSafely (rpg26Session))
         {
@@ -5516,8 +5517,8 @@ int MainComponent::runHeadlessSmokeTest()
         ghostState.setProperty ("proactive", true, nullptr);
 
         const auto ghostSession = tempDir.getChildFile ("aidaw_wo027_ghost.tracktionedit");
-        app.currentEditFile = ghostSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (ghostSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! app.loadSessionFromFileSafely (ghostSession))
         {
@@ -5627,8 +5628,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto brainSession = tempDir.getChildFile ("aidaw_wo028_brain.tracktionedit");
-        app.currentEditFile = brainSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (brainSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! app.loadSessionFromFileSafely (brainSession))
         {
@@ -5724,8 +5725,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto faceSession = tempDir.getChildFile ("aidaw_wo029_faces.tracktionedit");
-        app.currentEditFile = faceSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (faceSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         drumEditor.reset();
         tapeEditor.reset();
@@ -5987,8 +5988,8 @@ int MainComponent::runHeadlessSmokeTest()
         AiBrainSettingsComponent::clearSettingsFileOverrideForTesting();
 
         const auto brainSession = tempDir.getChildFile ("aidaw_wo032_brain.tracktionedit");
-        app.currentEditFile = brainSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (brainSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         const auto savedXml = app.edit->state.toXmlString();
         if (savedXml.containsIgnoreCase ("api_key")
@@ -6092,8 +6093,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto boardSession = tempDir.getChildFile ("aidaw_wo033_board.tracktionedit");
-        app.currentEditFile = boardSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (boardSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! app.loadSessionFromFileSafely (boardSession))
         {
@@ -6194,8 +6195,8 @@ int MainComponent::runHeadlessSmokeTest()
         }
 
         const auto fxSession = tempDir.getChildFile ("aidaw_wo034_fx.tracktionedit");
-        app.currentEditFile = fxSession;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (fxSession, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
         if (! app.loadSessionFromFileSafely (fxSession))
         {
@@ -6531,8 +6532,8 @@ int MainComponent::runHeadlessSmokeTest()
             { "guitarTab", false }, { "mixCd", false }, { "steps", false }
         };
         app.applyLayoutState (initialLayout);
-        app.snapshotSavedState();
-        app.refreshDirtyFromSavedState();
+        app.session->snapshotSavedState();
+        app.session->refreshDirtyFromSavedState();
 
         // 1. F11 & Esc fullscreen state machine (zero real fullscreen calls under --smoke-test)
         const juce::Rectangle<int> origBounds (40, 50, 1280, 840);
@@ -6626,8 +6627,8 @@ int MainComponent::runHeadlessSmokeTest()
         app.mixerToggleButton.setToggleState (true, juce::dontSendNotification);
         app.mixerComponent.setVisible (true);
         app.resized();
-        app.snapshotSavedState();
-        app.refreshDirtyFromSavedState();
+        app.session->snapshotSavedState();
+        app.session->refreshDirtyFromSavedState();
         if (app.hasUnsavedChanges())
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 fixture is dirty before detach" << std::endl;
@@ -6651,7 +6652,7 @@ int MainComponent::runHeadlessSmokeTest()
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 mixer re-dock or dirty check failed" << std::endl;
             return 1;
         }
-        const auto beforeLayoutEdit = getContentState (app.edit->state);
+        const auto beforeLayoutEdit = SessionController::getContentState (app.edit->state);
         const auto* editIdentity = app.edit.get();
         const auto undoActionCount = app.edit->getUndoManager().getNumActionsInCurrentTransaction();
         for (int i = 0; i < tcs::ui::LayoutState::numPanels; ++i)
@@ -6874,7 +6875,7 @@ int MainComponent::runHeadlessSmokeTest()
         app.setTouchModeEnabled (false);
 
         if (app.hasUnsavedChanges() || app.edit.get() != editIdentity
-            || ! beforeLayoutEdit.isEquivalentTo (getContentState (app.edit->state))
+            || ! beforeLayoutEdit.isEquivalentTo (SessionController::getContentState (app.edit->state))
             || app.edit->getUndoManager().getNumActionsInCurrentTransaction() != undoActionCount)
         {
             std::cerr << "[SMOKE_TEST] FAIL: WO-039 layout actions dirtied session" << std::endl;
@@ -7648,8 +7649,8 @@ int MainComponent::runHeadlessSmokeTest()
         // 6. Detach -> reload -> redock stress (3 cycles) keeps the window alive
         //    and rebinds the hosted panel to the new Edit without dangling state.
         const auto stressFile = tempDir.getChildFile ("wo043_reload_stress.tracktionedit");
-        app.currentEditFile = stressFile;
-        app.sessionUntitled = false;
+        app.session->setCurrentFile (stressFile, app.session->isUntitled());
+        app.session->setUntitled (false);
         app.saveSession();
 
         for (int cycle = 0; cycle < 3; ++cycle)
