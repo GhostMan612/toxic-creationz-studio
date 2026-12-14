@@ -177,6 +177,7 @@ set(TCS_OWN_CXX_SOURCES
     src/SfxForgeEngine.cpp
     src/StepSequencerComponent.cpp
     src/StepVoiceRouter.cpp
+    src/StudioMonitorService.cpp
     src/Tr808SequencerComponent.cpp
     src/UiSoundService.cpp
     src/Voice808Engine.cpp
@@ -451,6 +452,8 @@ if(TCS_BUILD_DESKTOP_APP)
         src/RecordingManager.cpp
         src/StudioLookAndFeel.h
         src/StudioPluginWindow.h
+        src/StudioMonitorService.h
+        src/StudioMonitorService.cpp
         src/FuzzyScorer.h
         src/CommandRegistry.h
         src/CommandPaletteComponent.h

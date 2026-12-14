@@ -7,6 +7,7 @@
 #include "VocalPitchTunerPlugins.h"
 #include "LanCompanionController.h"
 #include "CommandPaletteComponent.h"
+#include "StudioMonitorService.h"
 
 // B-M1: the CustomScanner type is not in the tracktion_engine umbrella
 // header — it lives in plugins/tracktion_PluginScanHelpers.h (included by
@@ -306,11 +307,12 @@ MainComponent::MainComponent()
     // A live WASAPI real-time callback thread races the rapid headless
     // Edit/RackType teardown that --smoke-test performs, so don't open audio
     // devices on that path.
+    monitorService = std::make_unique<StudioMonitorService> (uiSoundService, scriptPrompter);
+
     if (! headlessSmokeTest)
     {
         engine.getDeviceManager().initialise (2, 2);
-        engine.getDeviceManager().deviceManager.addAudioCallback (&studioMonitorCallback);
-        monitorCallbackRegistered = true;
+        monitorService->registerWith (engine.getDeviceManager().deviceManager);
     }
 
     registerCvRackPlugins (engine);
@@ -2213,10 +2215,10 @@ MainComponent::~MainComponent()
     }
     workspaceViewport.setViewedComponent (nullptr, false);
 
-    if (monitorCallbackRegistered)
+    if (monitorService != nullptr)
     {
-        engine.getDeviceManager().deviceManager.removeAudioCallback (&studioMonitorCallback);
-        monitorCallbackRegistered = false;
+        monitorService->unregister();
+        monitorService.reset();
     }
     setLookAndFeel (nullptr);
     stopTimer();
@@ -3303,15 +3305,17 @@ void MainComponent::timerCallback()
     updateTransportPositionReadout();
     mixerComponent.refreshMeters();
 
-    if (edit != nullptr)
+    if (monitorService != nullptr)
     {
-        const auto& t = edit->getTransport();
-        studioMonitorCallback.transportSec.store (t.getPosition().inSeconds(), std::memory_order_relaxed);
-        studioMonitorCallback.transportPlaying.store (t.isPlaying(), std::memory_order_release);
-    }
-    else
-    {
-        studioMonitorCallback.transportPlaying.store (false, std::memory_order_release);
+        if (edit != nullptr)
+        {
+            const auto& t = edit->getTransport();
+            monitorService->setTransport (t.getPosition().inSeconds(), t.isPlaying());
+        }
+        else
+        {
+            monitorService->setTransport (0.0, false);
+        }
     }
 
     if (edit != nullptr && (edit->getTransport().isPlaying() || recordingManager.isRecording()))

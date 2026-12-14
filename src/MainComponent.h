@@ -44,6 +44,7 @@ namespace te = tracktion::engine;
 
 class LanCompanionController;
 class CommandPaletteComponent;
+class StudioMonitorService;
 
 class MainComponent : public juce::Component,
                       private juce::Timer,
@@ -242,57 +243,8 @@ private:
     StepSequencerComponent stepSequencerComponent;
     tcs::ui::UiSoundService uiSoundService;
 
-    struct StudioMonitorCallback : public juce::AudioIODeviceCallback
-    {
-        tcs::ui::UiSoundService& sounds;
-        ScriptPrompterComponent& prompter;
-        std::atomic<double> transportSec { 0.0 };
-        std::atomic<bool> transportPlaying { false };
-        double sampleRate { 44100.0 };
-
-        StudioMonitorCallback (tcs::ui::UiSoundService& s, ScriptPrompterComponent& p)
-            : sounds (s), prompter (p) {}
-
-        void audioDeviceAboutToStart (juce::AudioIODevice* device) override
-        {
-            if (device != nullptr && device->getCurrentSampleRate() > 0.0)
-                sampleRate = device->getCurrentSampleRate();
-        }
-
-        void audioDeviceStopped() override {}
-
-        void audioDeviceIOCallbackWithContext (const float* const*, int,
-                                               float* const* outputs, int numOutputs,
-                                               int numSamples,
-                                               const juce::AudioIODeviceCallbackContext&) override
-        {
-            sounds.renderCallbackBlock (outputs, numOutputs, numSamples);
-            ScriptPrompterComponent::MonitorSnapshot snap;
-            prompter.getMonitorSnapshot (snap);
-            if (snap.enabled && transportPlaying.load (std::memory_order_acquire)
-                && numOutputs > 0 && outputs != nullptr && numSamples > 0)
-            {
-                const double startCursorSec = transportSec.load (std::memory_order_relaxed);
-                const double dt = 1.0 / std::max (8000.0, sampleRate);
-                for (int i = 0; i < numSamples; ++i)
-                {
-                    const float beep = tcs::vo::AdrCueGenerator::getMonitorSample (
-                        startCursorSec + static_cast<double> (i) * dt, snap.lineStartSec, snap.config);
-                    // Exact-zero test would trip -Wfloat-equal; a 1e-6f epsilon
-                    // is inaudible here and keeps the "cue is silent" meaning.
-                    if (std::abs (beep) > 1e-6f)
-                        for (int ch = 0; ch < numOutputs; ++ch)
-                            if (outputs[ch] != nullptr)
-                                outputs[ch][i] += beep;
-                }
-            }
-        }
-
-        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StudioMonitorCallback)
-    };
-
-    StudioMonitorCallback studioMonitorCallback { uiSoundService, scriptPrompter };
-    bool monitorCallbackRegistered = false;
+    // WP-02: the monitor callback lives in its own service.
+    std::unique_ptr<StudioMonitorService> monitorService;
 
     juce::File currentEditFile;
     bool sessionUntitled = false;
